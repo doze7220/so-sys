@@ -3,12 +3,10 @@
  */
 
 import { PAGE_KIND } from '../core/pageKind.js';
-import { spreadOf } from './pageOrder.js';
 import { maxTurned, pageOfTurned, turnedSheets } from './sheetOrder.js';
 
 /** @typedef {import('../data/bookFormat.js').Book} Book */
 /** @typedef {import('../data/bookFormat.js').Page} Page */
-/** @typedef {import('./pageOrder.js').Spread} Spread */
 /** @typedef {import('./sheetOrder.js').SheetMode} SheetMode */
 
 /**
@@ -23,10 +21,7 @@ const ENDPAPER_PAGE = Object.freeze({ type: PAGE_KIND.ENDPAPER });
  * @typedef {object} BookState
  * @property {number} current いま読んでいるページ（読み取り専用。ページが1枚もない本では 0）
  * @property {number} pageCount 本のページ数（読み取り専用。必ず偶数）
- * @property {() => Spread} spread いま読んでいるページを含む見開きを返す
  * @property {(n: number) => Readonly<Page>} pageAt n ページ目を返す（1〜pageCount の外は見返し）
- * @property {(direction: number) => boolean} moveSpread 見開き単位で1つ動く（進むとき +1、戻るとき -1）
- * @property {(direction: number) => boolean} movePage 1ページ動く（進むとき +1、戻るとき -1）
  * @property {(page: number) => boolean} goTo 指定のページへ動く
  * @property {(mode: SheetMode, direction: number) => number | null} pageAfterTurn 紙を1枚めくった先のページを返す（本の端より先なら null）
  */
@@ -72,14 +67,6 @@ export function createBookState(book) {
     },
 
     /**
-     * いま読んでいるページを含む見開き。
-     * @returns {Spread} 見開き
-     */
-    spread() {
-      return spreadOf(current);
-    },
-
-    /**
      * n ページ目。
      * @param {number} n ページ番号
      * @returns {Readonly<Page>} そのページ（1〜pageCount の外は見返し）
@@ -100,36 +87,6 @@ export function createBookState(book) {
         return null;
       }
       return pageOfTurned(mode, turned);
-    },
-
-    /**
-     * 見開き単位で1つ動く。本の端より先へは動かない。
-     * @param {number} direction 進むとき +1、戻るとき -1
-     * @returns {boolean} いま読んでいるページが変わったら true、変わらなければ false
-     */
-    moveSpread(direction) {
-      if (pageCount === 0) {
-        return false;
-      }
-      const next = spreadOf(current).right + 2 * direction;
-      if (next < 0 || next > pageCount) {
-        return false;
-      }
-      // 表紙の裏の見開き（右が 0）へ戻るときは、1ページ目を読んでいることにする
-      return setCurrent(next === 0 ? 1 : next);
-    },
-
-    /**
-     * 1ページ動く。本の端より先へは動かない。
-     * @param {number} direction 進むとき +1、戻るとき -1
-     * @returns {boolean} いま読んでいるページが変わったら true、変わらなければ false
-     */
-    movePage(direction) {
-      const next = current + direction;
-      if (next < 1 || next > pageCount) {
-        return false;
-      }
-      return setCurrent(next);
     },
 
     /**

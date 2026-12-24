@@ -3,10 +3,11 @@
  */
 
 import { createBookState } from './book/bookState.js';
+import { createPageTurn } from './book/pageTurn.js';
 import { createLoop } from './core/loop.js';
 import { PAGE_GRID } from './core/pageSpec.js';
 import { loadBook } from './data/bookLoader.js';
-import { attachTempControls } from './input/tempControls.js';
+import { attachTurnInput } from './input/turnInput.js';
 import { loadBookFont } from './view/bookFont.js';
 import { computeLayout, readScreen, watchScreen } from './view/layout.js';
 import { createScreenView } from './view/screenView.js';
@@ -29,6 +30,8 @@ import { createScreenView } from './view/screenView.js';
 export function startBook({ canvas, bookDir, onDraw }) {
   let layout = computeLayout(readScreen());
   let book = null;
+  /** いまの本のめくりの状態。book と組で作り替える（本を読み込む前は null） */
+  let turn = null;
   /** openBook を呼んだ通し番号。読み終えた順ではなく、呼んだ順で採用する本を決める */
   let openCount = 0;
 
@@ -41,14 +44,32 @@ export function startBook({ canvas, bookDir, onDraw }) {
    * いま画面に描くもの。
    * @returns {Parameters<typeof screen.draw>[0]} 画面の組み立てに渡す値
    */
-  const scene = () => ({ layout, book, turn: null, grid: PAGE_GRID, fontLoaded });
+  const scene = () => ({
+    layout, book, turn: turn?.active ?? null, grid: PAGE_GRID, fontLoaded,
+  });
 
   const loop = createLoop({
-    step: () => false,
+    step: (dt) => turn?.advance(dt) ?? false,
     draw: () => screen.draw(scene()),
     prepare: () => screen.prepare(scene()),
     onDraw,
   });
+
+  const input = attachTurnInput({
+    canvas,
+    getLayout: () => layout,
+    getTurn: () => turn,
+    requestDraw: loop.request,
+  });
+
+  /**
+   * 指の操作のほかでページや配置が変わる前に、いまの指を無視させ、めくりを終わらせる。
+   * @returns {boolean} 紙の動きを終わらせたら true
+   */
+  function endTurn() {
+    input.cancel();
+    return turn?.finish() ?? false;
+  }
 
   /**
    * 本を読んで、1ページ目から表示する。読み終えるまでは、いまの表示のままにする。
@@ -61,21 +82,17 @@ export function startBook({ canvas, bookDir, onDraw }) {
     const serial = openCount;
     const data = await loadBook(dir);
     if (serial !== openCount) return;
+    endTurn();
     book = createBookState(data);
+    turn = createPageTurn(book);
     loop.request();
   }
 
   watchScreen(() => {
+    endTurn();
     layout = computeLayout(readScreen());
     loop.request();
   });
-  attachTempControls({
-    canvas,
-    getLayout: () => layout,
-    getBook: () => book,
-    requestDraw: loop.request,
-  });
-
   loop.request();
   openBook(bookDir);
   loadBookFont().then((loaded) => {
@@ -93,7 +110,11 @@ export function startBook({ canvas, bookDir, onDraw }) {
      * @returns {void}
      */
     goToPage(page) {
-      if (book && book.goTo(page)) loop.request();
+      if (!book) return;
+      // finish だけでページや紙が動くことがあるので、両方を呼んでから判断する
+      const finished = endTurn();
+      const moved = book.goTo(page);
+      if (finished || moved) loop.request();
     },
   };
 }
