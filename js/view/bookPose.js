@@ -1,12 +1,12 @@
 /**
- * @file 配置・本・めくり・ずらし・指から、本の各部（挟んだ指を含む）をいま描く位置と、見せる厚みを求める
+ * @file 配置・本・めくり・ずらし・指から、本の各部（挟んだ指と紙の隙間を含む）をいま描く位置と、見せる厚みを求める
  * （描画はしない）。影の範囲（机と、めくっている紙の影）、本をずらすときの動かす幅、
  * めくり終えるまでに綴じ目が動く幅も求める。
  */
 
 import { bundleFaces, openSheets, totalSheets } from '../book/sheetOrder.js';
 import { feel } from '../core/feel.js';
-import { openFingerX, placeFingers } from './fingerPlace.js';
+import { openFingerX, placeFingers, placeGaps } from './fingerPlace.js';
 import { closedSpineX, FOOT_ROOM, peekOffset, shiftLayout } from './layout.js';
 import { closedStack, stackLines } from './stackView.js';
 
@@ -322,11 +322,50 @@ export function bookPose({ layout: base, book, turn, shift, fingers, slide }) {
     });
   }
 
+  // 指と隙間の位置を求めるのに使う、本のいまの形
+  const fingerScene = {
+    layout,
+    moved: layout.spineX - base.spineX,
+    first,
+    end,
+    turning: turn !== null,
+    lean,
+    fallen,
+    total,
+    stacks,
+    left,
+    right,
+    readShown: behind ? amount : 0,
+    share,
+    travel: fingerTravel(layout),
+    pages: fingers,
+    slide,
+  };
+  // ずらしが効ききっているときの倍率。止まっているときに広げる側は、'ahead' が左、'behind' が右
+  const spreadFull = shift ? 1 + (feel.peekSpread - 1) * shift.amount : 1;
+  const gaps = placeGaps({
+    ...fingerScene,
+    // 束の帯の隙間の位置は、止まっているときの厚み（左は first、右は end）から求める
+    rest: turn && {
+      left: stackLines(layout, total - stacks.right, total, ahead ? spreadFull : 1),
+      right: stackLines(layout, total - stacks.left, total, behind ? spreadFull : 1),
+    },
+    band: leafStack,
+  });
+
+  /**
+   * 厚みに隙間を入れる。
+   * @param {PoseSide} pose 片側の厚み
+   * @param {import('./stackView.js').StackGap[]} list 隙間
+   * @returns {PoseSide} 隙間を入れた厚み
+   */
+  const gapped = (pose, list) => ({ ...pose, stack: { ...pose.stack, gaps: list } });
+
   return {
     layout,
     places,
-    left,
-    right,
+    left: gapped(left, gaps.left),
+    right: right && gapped(right, gaps.right),
     readSide,
     shadows,
     leaf: turn && {
@@ -335,28 +374,11 @@ export function bookPose({ layout: base, book, turn, shift, fingers, slide }) {
       sheets: Math.max(1, floating),
       rigid: board !== null,
       faces: bundleFaces(mode, pageCount, first, end),
-      stack: leafStack,
+      stack: { ...leafStack, gaps: gaps.band },
       exit,
       over,
     },
-    fingers: placeFingers({
-      layout,
-      moved: layout.spineX - base.spineX,
-      first,
-      end,
-      turning: turn !== null,
-      lean,
-      fallen,
-      total,
-      stacks,
-      left,
-      right,
-      readShown: behind ? amount : 0,
-      share,
-      travel: fingerTravel(layout),
-      pages: fingers,
-      slide,
-    }),
+    fingers: placeFingers(fingerScene),
     entryX: turn || closed ? null : openFingerX(layout),
   };
 }

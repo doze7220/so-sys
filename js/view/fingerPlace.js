@@ -1,12 +1,14 @@
 /**
- * @file 厚みの位置・紙の範囲・傾きから、指しおりの指を描く位置を求める（描画はしない）。
+ * @file 厚みの位置・紙の範囲・傾きから、指しおりの指を描く位置と、挟んだ所の紙の隙間
+ * （どの厚みか帯に、どれだけ開くか）を求める（描画はしない）。
  */
 
 import { turnedSheets } from '../book/sheetOrder.js';
 import { feel } from '../core/feel.js';
+import { gapAt } from './stackView.js';
 
 /*
- * このファイルを呼ぶのは bookPose.js だけ。ほかは BookPose の fingers と entryX を読む。
+ * このファイルを呼ぶのは bookPose.js だけ。ほかは BookPose の fingers・entryX と、厚みの gaps を読む。
  * 長さと位置の単位は CSS ピクセル。
  */
 
@@ -36,7 +38,7 @@ const SCREEN_MARGIN = 1;
  */
 
 /**
- * 指の位置を求めるのに使う、本のいまの形。
+ * 指と隙間の位置を求めるのに使う、本のいまの形。
  * @typedef {object} FingerScene
  * @property {import('./layout.js').Layout} layout 本を描く配置（動いたあと）
  * @property {number} moved 綴じ目が、ずらす前の配置から横へ動いた幅（右が正）
@@ -54,6 +56,16 @@ const SCREEN_MARGIN = 1;
  * @property {number} travel 指が抜けきるまでに動く長さ
  * @property {ReadonlyArray<number>} pages 指を挟んだページの番号
  * @property {Readonly<import('./fingerSlide.js').ActiveSlide> | null} slide 出し入れしている指
+ */
+
+/**
+ * 隙間の位置を求めるのに使う、本のいまの形。
+ * @typedef {FingerScene & {
+ *   rest: { left: import('./stackView.js').Stack, right: import('./stackView.js').Stack } | null,
+ *   band: import('./stackView.js').Stack | null,
+ * }} GapScene
+ * rest は、左の厚みが first で、右の厚みが end で止まっているときの形。band はめくっている束の帯。
+ * どちらも、めくっていなければ null
  */
 
 /**
@@ -188,16 +200,36 @@ function spread(xs, spaces, low, high) {
 }
 
 /**
+ * 指と隙間を描くページを返す。挟んである指と、出し入れしている指（まだ挟んでいないか、もう抜いた指を含む）。
+ * @param {FingerScene} scene 本のいまの形
+ * @returns {number[]} ページ番号（大きい順）
+ */
+function shownPages({ pages, slide }) {
+  const shown = slide && !pages.includes(slide.page) ? [...pages, slide.page] : [...pages];
+  return shown.sort((a, b) => b - a);
+}
+
+/**
+ * 指の抜けている度合い。出し入れの抜け具合と、本が閉じる分の抜け具合を重ねる。
+ * @param {FingerScene} scene 本のいまの形
+ * @param {number} page 指のページ
+ * @returns {number} 0（挟まった位置）〜1（すっかり外）
+ */
+function outOf({ slide, share }, page) {
+  const sliding = slide?.page === page ? slide.out : 0;
+  return 1 - (1 - sliding) * (1 - share);
+}
+
+/**
  * 描く指の位置を求める。描く指は、挟んである指と、出し入れしている指。
  * @param {FingerScene} scene 本のいまの形
  * @returns {import('./bookPose.js').PoseFinger[]} 指（ページの大きい順。左から右の並び）
  */
 export function placeFingers(scene) {
-  const { layout, moved, first, turning, share, travel, pages, slide } = scene;
+  const { layout, moved, first, turning, travel, slide } = scene;
   const { mode, scale, width: screenWidth, pageHeight, slots } = layout;
-  const shown = slide && !pages.includes(slide.page) ? [...pages, slide.page] : [...pages];
+  const shown = shownPages(scene);
   if (shown.length === 0) return [];
-  shown.sort((a, b) => b - a);
 
   const width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, WIDTH_MM * scale));
   const tip = slots[0].y + pageHeight - feel.fingerDepth * scale;
@@ -205,14 +237,11 @@ export function placeFingers(scene) {
 
   const fingers = shown.map((page) => {
     const t = turnedSheets(mode, page);
-    const sliding = slide?.page === page ? slide : null;
-    // 出し入れの抜け具合と、本が閉じる分の抜け具合を重ねる
-    const out = 1 - (1 - (sliding?.out ?? 0)) * (1 - share);
     return {
       page,
       ...spotOf(t),
-      out,
-      dx: sliding?.dx ?? 0,
+      out: outOf(scene, page),
+      dx: slide?.page === page ? slide.dx : 0,
       above: turning && t === first,
     };
   });
@@ -236,4 +265,64 @@ export function placeFingers(scene) {
     alpha: Math.min(1, 2 * (1 - out)),
     above,
   }));
+}
+
+/**
+ * 挟んだ所の紙の隙間を、左右の厚みと、めくっている束の帯に分けて求める。
+ * 幅と中心は stackView.js の gapAt で求め、幅に開き具合を掛ける。
+ * めくっている間も同じ側に残る指の開き具合は 1、左から離れる・左へ着く指は紙が左へ傾いている分、
+ * 右は右へ傾いている分。どれも、指が抜けている分だけ閉じる。
+ * 束の帯の隙間は、紙が左へ傾いていれば first で止まっているときの左の隙間、右へ傾いていれば
+ * end で止まっているときの右の隙間を写す（引き始めと倒れきりで、帯に重なる厚みの隙間と一致させる）。
+ * @param {GapScene} scene 本のいまの形
+ * @returns {{ left: import('./stackView.js').StackGap[], right: import('./stackView.js').StackGap[],
+ *   band: import('./stackView.js').StackGap[] }} 左の厚み・右の厚み・束の帯の隙間（開いていないものは入れない）。
+ *   束の帯の center は、表が見えているときの、ページの外の端からの距離
+ */
+export function placeGaps(scene) {
+  const { layout, first, end, lean, total, stacks, left, right, rest, band } = scene;
+  const { scale } = layout;
+  // 浮いている紙の枚数（板は数えない）と、紙の枚数に丸めた first と end
+  const floating = total - stacks.left - stacks.right;
+  const lowest = stacks.right;
+  const highest = total - stacks.left;
+  const gaps = { left: [], right: [], band: [] };
+
+  /**
+   * 開いている隙間を1つ足す。
+   * @param {import('./stackView.js').StackGap[]} list 足す先
+   * @param {import('./stackView.js').Stack} stack 隙間の位置を求める厚みの形
+   * @param {number} sheets ページの外の端から、挟んだ所までの紙の枚数
+   * @param {number} openness 開き具合（0〜1）
+   * @param {number | null} [across] 中心を厚みの反対の端から測り直すときの、厚みの幅（直さないときは null）
+   * @returns {void}
+   */
+  const add = (list, stack, sheets, openness, across = null) => {
+    const { center, width } = gapAt(stack, sheets, scale);
+    if (width * openness <= 0) return;
+    list.push({ center: across === null ? center : across - center, width: width * openness });
+  };
+
+  for (const page of shownPages(scene)) {
+    const t = turnedSheets(layout.mode, page);
+    const inside = 1 - outOf(scene, page);
+
+    if (t > first) {
+      const openness = inside * (t > end ? 1 : Math.max(0, lean));
+      add(gaps.left, left.stack, t - highest + floating * Math.max(0, lean), openness);
+    }
+    if (right && t < end) {
+      const openness = inside * (t < first ? 1 : Math.max(0, -lean));
+      add(gaps.right, right.stack, lowest - t + floating * Math.max(0, -lean), openness);
+    }
+
+    if (!band) continue;
+    if (lean >= 0) {
+      if (t > first) add(gaps.band, rest.left, t - lowest, inside * lean);
+    } else if (t < end) {
+      // 帯の位置は、表が見えているときの外の端（左）から測るので、右の隙間は反対の端から測り直す
+      add(gaps.band, rest.right, highest - t, inside * -lean, band.lines.at(-1)?.offset ?? 0);
+    }
+  }
+  return gaps;
 }
