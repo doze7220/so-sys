@@ -4,7 +4,7 @@
 
 import { PAGE_KIND } from '../core/pageKind.js';
 import {
-  backCover, backTurned, FRONT_COVER, FRONT_TURNED, maxTurned, pageOfTurned, turnedSheets,
+  backCover, backTurned, FRONT_COVER, FRONT_TURNED, pageOfTurned, turnedSheets,
 } from './sheetOrder.js';
 
 /** @typedef {import('../data/bookFormat.js').Book} Book */
@@ -34,11 +34,10 @@ const ENDPAPER_PAGE = Object.freeze({ type: PAGE_KIND.ENDPAPER });
  * @property {(n: number) => Readonly<Page>} pageAt n ページ目を返す（表紙と裏表紙の番号は表紙のページ、ほかの範囲の外は見返し）
  * @property {(page: number) => boolean} goTo 指定のページへ動く（閉じていれば開く）
  * @property {(mode: SheetMode, turned: number) => boolean} turnTo めくり終えた先へ移る
- * @property {(mode: SheetMode, delta: number) => number | null} pageAfterTurn 紙を何枚かめくった先のページを返す（本の端より先なら null）
  */
 
 /**
- * 本を1ページ目から読み始める状態を作る。ページが1枚もない本は、表紙を閉じた状態で始める。
+ * 表紙を閉じた状態を作る。開くと1ページ目から読む。
  * ページ番号は1から数える。0 は表紙の裏、pageCount + 1 は裏表紙の裏を表す。
  * 表紙と裏表紙の面の番号は、sheetOrder.js の FRONT_COVER と backCover。
  * @param {Book} book 整えた本（ページ数は偶数。書き換えない）
@@ -48,7 +47,7 @@ export function createBookState(book) {
   const pageCount = book.pages.length;
   let current = pageCount > 0 ? 1 : 0;
   /** @type {ClosedSide} 閉じている側 */
-  let closed = pageCount > 0 ? null : 'front';
+  let closed = 'front';
   /** @type {Readonly<Page> | null} 表紙のページ（最初に尋ねられたときに作る） */
   let frontCoverPage = null;
   /** @type {Readonly<Page> | null} 裏表紙のページ（最初に尋ねられたときに作る） */
@@ -134,20 +133,6 @@ export function createBookState(book) {
         return backCoverPage;
       }
       return n >= 1 && n <= pageCount ? book.pages[n - 1] : ENDPAPER_PAGE;
-    },
-
-    /**
-     * 紙を何枚かめくった先のページ番号。状態は変えない。
-     * @param {SheetMode} mode 紙の見せ方
-     * @param {number} delta 向き × 枚数（整数。進むときは正、戻るときは負）
-     * @returns {number | null} 移る先のページ番号（本の端より先なら null）
-     */
-    pageAfterTurn(mode, delta) {
-      const turned = turnedNow(mode) + delta;
-      if (turned < 0 || turned > maxTurned(mode, pageCount)) {
-        return null;
-      }
-      return pageOfTurned(mode, turned);
     },
 
     /**

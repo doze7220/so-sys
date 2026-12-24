@@ -17,8 +17,8 @@ import { createScreenView } from './view/screenView.js';
 /**
  * 起動したエンジンの操作の口。
  * @typedef {object} Engine
- * @property {(bookDir: string) => Promise<void>} openBook 別の本を開く
- * @property {(page: number) => void} goToPage 指定のページへ動く
+ * @property {(bookDir: string) => Promise<void>} openBook 別の本を、閉じた表紙から表示する
+ * @property {(page: number) => void} goToPage 指定のページへ動く（閉じていれば開く）
  * @property {() => void} redraw 描き直しを頼む
  */
 
@@ -137,7 +137,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
   }
 
   /**
-   * 本を読んで、1ページ目から表示する。読み終えるまでは、いまの表示のままにする。
+   * 本を読んで、閉じた表紙から表示する。読み終えるまでは、いまの表示のままにする。
    * 続けて呼ばれたときは、最後に呼ばれた本だけを採用する。
    * @param {string} dir 本のフォルダの場所
    * @returns {Promise<void>} 読み込みが終わると解決する（読めない本は、ページが1枚もない本になる）
@@ -170,7 +170,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
     openBook,
 
     /**
-     * いまの本の指定のページへ動く。本を読み込み中のときは何もしない。
+     * いまの本の指定のページへ動く。閉じていれば開く。本を読み込み中のときは何もしない。
      * @param {number} page 移る先のページ番号（範囲の外は本の端に丸める。整数でなければ動かない）
      * @returns {void}
      */
