@@ -114,6 +114,7 @@ export function bundleFaces(mode, first, end) {
 /**
  * 紙 first 以上 end 未満が宙に浮いているときの、下に見えているページと、左右に積まれた枚数。
  * めくっていないときは、first と end の両方にめくり終えた枚数を渡す。
+ * 片面でも、右には読み終えた枚数を返す。片面で右の厚みを見せるかは、描く側が決める。
  * @param {SheetMode} mode 紙の見せ方
  * @param {number} pageCount 本のページ数
  * @param {number} first 浮いている最初の紙の番号
@@ -123,7 +124,7 @@ export function bundleFaces(mode, first, end) {
 export function openSheets(mode, pageCount, first, end) {
   const left = totalSheets(mode, pageCount) - end;
   if (mode !== 'spread') {
-    return { pages: { single: end + 1 }, stacks: { left, right: 0 } };
+    return { pages: { single: end + 1 }, stacks: { left, right: first } };
   }
   return {
     pages: { right: spreadOf(2 * first).right, left: spreadOf(2 * end).left },

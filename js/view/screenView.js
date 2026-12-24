@@ -2,11 +2,12 @@
  * @file 画面全体（机、本の下の影、本の厚み、各ページ、めくっている紙）を1枚のキャンバスに組み立てて描く。
  */
 
-import { maxTurned, openSheets, sheetFaces, totalSheets, turnedSheets } from '../book/sheetOrder.js';
+import { maxTurned, openSheets, turnedSheets } from '../book/sheetOrder.js';
+import { bookPose } from './bookPose.js';
 import { createDeskView } from './deskView.js';
 import { drawLeaf } from './leafView.js';
 import { createPageImages } from './pageImages.js';
-import { drawStack, stackLines } from './stackView.js';
+import { drawStack } from './stackView.js';
 
 /** 本の下の影の色 */
 const SHADOW_COLOR = 'rgba(20,8,2,.65)';
@@ -39,7 +40,7 @@ function fitCanvas(canvas, { width, height, dpr }) {
  * @param {CanvasRenderingContext2D} ctx 描く先
  * @param {import('./layout.js').Layout} layout 配置
  * @param {import('./stackView.js').Stack} leftStack 左に積まれた紙の形
- * @param {import('./stackView.js').Stack} rightStack 右に積まれた紙の形
+ * @param {import('./stackView.js').Stack | undefined} rightStack 右に積まれた紙の形（右の厚みがなければ undefined）
  * @returns {void}
  */
 function drawBookShadow(ctx, { slots, dpr, pageHeight }, leftStack, rightStack) {
@@ -49,7 +50,7 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, leftStack, rightStack) 
   const bottom = top + pageHeight;
   const none = { offset: 0, inset: 0 };
   const outerLeft = leftStack.lines.at(-1) ?? none;
-  const outerRight = rightStack.lines.at(-1) ?? none;
+  const outerRight = rightStack?.lines.at(-1) ?? none;
 
   ctx.save();
   // 影のぼかしとずれは座標の変換が掛からないため、dpr を掛けて画素で指定する
@@ -139,21 +140,18 @@ export function createScreenView(canvas) {
      * @returns {void}
      */
     draw(scene) {
-      const { layout, book, turn } = scene;
+      const { layout, book } = scene;
       fitCanvas(canvas, layout);
       ctx.setTransform(layout.dpr, 0, 0, layout.dpr, 0, 0);
       desk.draw(ctx, layout);
       if (!book) return;
 
-      const { mode, dpr, slots, pageHeight } = layout;
-      const turned = turnedSheets(mode, book.current);
-      // 宙に浮いている紙は、下に見えるページと、左右の厚みから除く
-      const { pages, stacks } = openSheets(mode, book.pageCount, turn?.first ?? turned, turn?.end ?? turned);
-      const total = totalSheets(mode, book.pageCount);
-      const leftStack = stackLines(layout, stacks.left, total);
-      const rightStack = stackLines(layout, stacks.right, total);
+      // 本の位置と枚数は bookPose が求める。ここでは描くだけにする
+      const pose = bookPose(scene);
+      const { pages, left, right, leaf } = pose;
+      const { dpr, slots, pageHeight, spineX } = pose.layout;
 
-      drawBookShadow(ctx, layout, leftStack, rightStack);
+      drawBookShadow(ctx, pose.layout, left.stack, right?.stack);
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       const side = {
@@ -161,28 +159,31 @@ export function createScreenView(canvas) {
         height: Math.round(pageHeight * dpr),
         dpr,
       };
-      const leftEdge = Math.min(...slots.map((slot) => slot.x));
-      const rightEdge = Math.max(...slots.map((slot) => slot.x + slot.width));
-      drawStack(ctx, leftStack, { ...side, edge: Math.round(leftEdge * dpr), direction: -1 });
-      drawStack(ctx, rightStack, { ...side, edge: Math.round(rightEdge * dpr), direction: 1 });
+      drawStack(ctx, left.stack, { ...side, edge: Math.round(left.edge * dpr), direction: -1 });
+      if (right) {
+        drawStack(ctx, right.stack, { ...side, edge: Math.round(right.edge * dpr), direction: 1 });
+      }
       for (const { role, x, y, spineSide } of slots) {
         const image = images.get(scene, pages[role], spineSide);
         ctx.drawImage(image, Math.round(x * dpr), Math.round(y * dpr));
       }
-      if (turn) {
-        const faces = sheetFaces(mode, turn.first);
-        const spine = Math.round(layout.spineX * dpr);
+      if (leaf) {
+        const spine = Math.round(spineX * dpr);
         drawLeaf(ctx, {
-          progress: turn.progress,
-          speed: turn.speed,
-          sheets: turn.end - turn.first,
-          front: images.get(scene, faces.front, 'right'),
-          back: images.get(scene, faces.back, 'left'),
+          progress: leaf.progress,
+          speed: leaf.speed,
+          sheets: leaf.sheets,
+          front: images.get(scene, leaf.faces.front, 'right'),
+          back: images.get(scene, leaf.faces.back, 'left'),
           spine,
           top: side.top,
-          pages: { left: Math.round(leftEdge * dpr), right: Math.round(rightEdge * dpr) },
-          // 片面は綴じ目の右に机が見えるため、紙を画面の外まで出す
-          exit: mode === 'single' ? canvas.width - spine : 0,
+          pages: {
+            left: Math.round(left.edge * dpr),
+            // 片面は右の厚みがない。片面のページの右端は、綴じ目と同じ位置
+            right: Math.round((right?.edge ?? spineX) * dpr),
+          },
+          // 位置にしてから画素に丸める（画面の右の端まで出すときに、画素がずれないように）
+          exit: Math.round((spineX + leaf.exit) * dpr) - spine,
         });
       }
       ctx.restore();
