@@ -4,6 +4,7 @@
 
 import { PAGE_KIND } from '../core/pageKind.js';
 import { gridMetrics, NUMBER_EM, TEXT_AREA } from '../core/pageSpec.js';
+import { drawCover } from './coverView.js';
 import { toKanjiDigits } from './kanjiNumber.js';
 import { breakLines } from './lineBreak.js';
 import { createPaperView } from './paperView.js';
@@ -69,7 +70,7 @@ export function createPageView() {
 
   return {
     /**
-     * 1ページ分を描く。見返しは見返しの絵、ほかは紙の上に中身を描く。
+     * 1ページ分を描く。表紙と裏表紙は革の表紙の絵、見返しは見返しの絵、ほかは紙の上に中身を描く。
      * ページのデータは書き換えない。ctx の状態は元に戻す。
      * @param {CanvasRenderingContext2D} ctx 描く先（CSS ピクセルの座標で描ける状態にしておく）
      * @param {object} target 描くものと場所
@@ -80,6 +81,10 @@ export function createPageView() {
      * @returns {void}
      */
     draw(ctx, { slot, layout, page, grid }) {
+      if (page.type === PAGE_KIND.COVER) {
+        drawCover(ctx, { slot, layout, page });
+        return;
+      }
       if (page.type === PAGE_KIND.ENDPAPER) {
         paper.drawEndpaper(ctx, slot, layout);
         return;
