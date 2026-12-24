@@ -1,5 +1,5 @@
 /**
- * @file めくっている紙の形（帯の境目ごとの、横の位置と高さ）を求める。描画はしない。
+ * @file めくっている紙の形（たわみの強さと、帯の境目ごとの横の位置と高さ）を求める。描画はしない。
  */
 
 import { feel } from '../core/feel.js';
@@ -17,27 +17,43 @@ const PRECISION = 1e6;
  */
 
 /**
+ * 紙の速さと枚数から、たわみの強さを求める。速いほど大きく、枚数が多いほど小さい。
+ * 速さの項は 1 未満、枚数の項は 1 以下なので、大きさは feel.curl 未満になる。
+ * leafShape は大きさが 2 未満であることを前提にするため、feel.curl の上限は 2 より小さくする。
+ * @param {number} speed 紙の速さ（ページの幅/秒。進み具合が増える向きが正）
+ * @param {number} sheets 動いている紙の枚数（1以上）
+ * @returns {number} たわみ（ラジアン）。符号は speed と同じで、動く向きに外の端が先に進む
+ */
+export function leafBend(speed, sheets) {
+  const size = feel.curl
+    * (1 - Math.exp(-Math.abs(speed) / feel.curlSpeed))
+    * sheets ** -feel.curlStiffness;
+  return Math.sign(speed) * size;
+}
+
+/**
  * めくっている紙の形を求める。
  * progress が 0 と 1 のときは、左か右に寝たページと同じ位置と高さになる。
- * feel.curl が 2 未満なら、傾きは 0〜π に収まる。
+ * bend の大きさが 2 未満なら、傾きは 0〜π に収まる。
  * @param {object} leaf 紙
  * @param {number} leaf.progress 進み具合（0〜1）
- * @param {number} leaf.direction 進むとき +1、戻るとき -1
+ * @param {number} leaf.bend たわみ（leafBend の値）
  * @param {number} leaf.width ページの画像の幅（画素）
  * @param {number} leaf.height ページの画像の高さ（画素）
  * @param {number} leaf.count 綴じ目から外の端までを分ける帯の数
  * @returns {LeafStation[]} 綴じ目から外の端の順の、count + 1 本の境目
  */
-export function leafShape({ progress, direction, width, height, count }) {
+export function leafShape({ progress, bend, width, height, count }) {
   const theta = Math.PI * progress;
-  const bend = feel.curl * Math.sin(theta);
+  // 寝ている紙はたわまない
+  const curve = bend * Math.sin(theta);
 
   /**
-   * 紙の上の位置の傾き。指が引く外の端が、先に進む。
+   * 紙の上の位置の傾き。bend が正なら、外の端が右へ先に進む。
    * @param {number} s 綴じ目からの割合（0〜1）
    * @returns {number} 傾き（ラジアン）
    */
-  const angleAt = (s) => theta + direction * bend * (s - 0.5);
+  const angleAt = (s) => theta + curve * (s - 0.5);
 
   /**
    * 計算の誤差を落とす（寝た紙が、画素の境目からずれないように）。

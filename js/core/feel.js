@@ -35,7 +35,12 @@ export const FEEL_ITEMS = Object.freeze([
   { key: 'settleMax', label: '離してから倒れきるまでの秒数', unit: '秒', initial: 0.42, min: 0.1, max: 1.5, step: 0.02 },
   { key: 'settleMin', label: '倒れきるまでの秒数の下限', unit: '秒', initial: 0.1, min: 0.02, max: 0.5, step: 0.02 },
   { key: 'settleEase', label: '倒れぎわのゆるやかさ', unit: '', initial: 2.4, min: 1, max: 5, step: 0.1 },
-  { key: 'curl', label: '紙のたわみの強さ', unit: 'ラジアン', initial: 0.9, min: 0, max: 1.8, step: 0.05 },
+  // curl の max は 2 未満にする。たわみが 2 以上になると、紙の傾きが 0〜π に収まらない
+  // （たわみは curl より大きくならない。view/leafShape.js の leafBend）。
+  { key: 'curl', label: '紙のたわみの最大の大きさ', unit: 'ラジアン', initial: 1.4, min: 0, max: 1.9, step: 0.05 },
+  { key: 'curlSpeed', label: 'たわみが最大の約6割になる速さ', unit: 'ページの幅/秒', initial: 4, min: 0.5, max: 20, step: 0.5 },
+  { key: 'curlFollow', label: 'たわみが速さに追いつく時間', unit: '秒', initial: 0.12, min: 0.02, max: 0.5, step: 0.02 },
+  { key: 'curlStiffness', label: '枚数が増えるほど硬くなる度合い', unit: '', initial: 0.4, min: 0, max: 1, step: 0.05 },
   { key: 'lift', label: '持ち上がった紙が大きく見える度合い', unit: '', initial: 0.15, min: 0, max: 0.4, step: 0.01 },
   { key: 'leafShadow', label: '下の紙に落ちる影の濃さ', unit: '', initial: 0.34, min: 0, max: 0.8, step: 0.02 },
   { key: 'shadowReach', label: '下の紙に落ちる影の広がり', unit: 'ページの幅の倍率', initial: 0.2, min: 0, max: 0.6, step: 0.02 },

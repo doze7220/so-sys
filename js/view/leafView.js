@@ -3,7 +3,7 @@
  */
 
 import { feel } from '../core/feel.js';
-import { leafShape } from './leafShape.js';
+import { leafBend, leafShape } from './leafShape.js';
 
 /** 帯1本に使う画像の幅（画素） */
 const BAND_PIXELS = 8;
@@ -35,7 +35,8 @@ const EDGE_PIXELS = 1;
  * 描く紙と、置く場所。長さと位置はすべて画素。
  * @typedef {object} Leaf
  * @property {number} progress 進み具合（0〜1）
- * @property {number} direction 進むとき +1、戻るとき -1
+ * @property {number} speed 紙の速さ（ページの幅/秒。progress が増える向きが正）
+ * @property {number} sheets 動いている紙の枚数（1以上）
  * @property {HTMLCanvasElement} front 表のページの画像（綴じ目は右）
  * @property {HTMLCanvasElement} back 裏のページの画像（綴じ目は左。大きさは表と同じ）
  * @property {number} spine 綴じ目の横の位置
@@ -192,10 +193,10 @@ function shadeSegment(ctx, stations, segment, spine, center) {
  * @returns {void}
  */
 export function drawLeaf(ctx, leaf) {
-  const { progress, direction, front, top, exit } = leaf;
+  const { progress, speed, sheets, front, top, exit } = leaf;
   const { width, height } = front;
   const count = Math.min(MAX_BANDS, Math.ceil(width / BAND_PIXELS));
-  const stations = leafShape({ progress, direction, width, height, count });
+  const stations = leafShape({ progress, bend: leafBend(speed, sheets), width, height, count });
   const segments = segmentsOf(stations);
 
   // 右へ倒れていく後半に、なめらかにずらす

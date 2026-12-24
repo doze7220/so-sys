@@ -174,7 +174,8 @@ export function createScreenView(canvas) {
         const spine = Math.round(layout.spineX * dpr);
         drawLeaf(ctx, {
           progress: turn.progress,
-          direction: turn.direction,
+          speed: turn.speed,
+          sheets: turn.end - turn.first,
           front: images.get(scene, faces.front, 'right'),
           back: images.get(scene, faces.back, 'left'),
           spine,

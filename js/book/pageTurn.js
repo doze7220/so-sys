@@ -1,5 +1,5 @@
 /**
- * @file めくる紙を決め、めくっている途中の紙とその進み具合を持ち、倒れきったらページを移す。
+ * @file めくる紙を決め、めくっている途中の紙とその進み具合・速さを持ち、倒れきったらページを移す。
  */
 
 import { feel } from '../core/feel.js';
@@ -8,6 +8,9 @@ import { turnableSheets, turnedSheets } from './sheetOrder.js';
 
 /** @typedef {import('./bookState.js').BookState} BookState */
 /** @typedef {import('./sheetOrder.js').SheetMode} SheetMode */
+
+/** 指が止まっているときに、速さがこれ未満になったら 0 とみなす（ページの幅/秒） */
+const STILL_SPEED = 0.02;
 
 /**
  * これからめくる紙と、めくり終えたときに読むページ。作ったあとは変わらない。
@@ -20,7 +23,7 @@ import { turnableSheets, turnedSheets } from './sheetOrder.js';
  */
 
 /**
- * 宙に浮いている紙と、その進み具合。
+ * 宙に浮いている紙と、その進み具合・速さ。
  * 紙 first 以上 end 未満（番号の数え方は sheetOrder.js）が、ひとまとまりで progress の所まで動いている。
  * first 未満の紙は右に、end 以上の紙は左に寝ている。
  * @typedef {object} ActiveTurn
@@ -30,6 +33,7 @@ import { turnableSheets, turnedSheets } from './sheetOrder.js';
  * @property {number} end 動いている最後の紙の次の番号
  * @property {number} progress 進み具合。0（左に寝ている）〜1（右に倒れきった）
  * @property {number} id めくりの通し番号。引き始めるたびに変わり、本を開き直しても重ならない
+ * @property {number} speed 紙の外の端が横へ動く速さを時間でならした値（ページの幅/秒）。progress が増える向きが正
  */
 
 /**
@@ -52,7 +56,7 @@ import { turnableSheets, turnedSheets } from './sheetOrder.js';
  * @property {(plan: Readonly<TurnPlan>) => boolean} begin 決めた紙を引き始める（動いている紙があれば false）
  * @property {(progress: number) => boolean} pull 引いている紙の進み具合を置き換える（変わったら true）
  * @property {(turns: boolean) => boolean} release 手を離して、倒れる動きを始める（引いていなければ false）
- * @property {(dt: number) => boolean} advance 倒れる動きを dt 秒進める（まだ動くなら true）
+ * @property {(dt: number) => boolean} advance 倒れる動きと、紙の速さを dt 秒進める（まだ動くなら true）
  * @property {() => boolean} finish 動きをその場で終わらせる（何かを終わらせたら true）
  */
 
@@ -74,6 +78,8 @@ export function createPageTurn(book, random) {
   let target = 0;
   /** @type {Settle | null} 倒れる動き（leaf があって null なら、引いている途中） */
   let settle = null;
+  /** @type {number} 前に速さを更新したときの進み具合（leaf があるときだけ意味を持つ） */
+  let seen = 0;
 
   /**
    * 指で引いている途中かどうか。
@@ -94,6 +100,27 @@ export function createPageTurn(book, random) {
     if (turns) {
       book.goTo(target);
     }
+  }
+
+  /**
+   * 前の更新からの進み具合の変化で、紙の速さを更新する。
+   * 指の速さとそのまま比べられるように、進み具合ではなく外の端の横の位置の変化で測る
+   * （progress は、引き始めに指より大きく変わる）。
+   * @param {number} dt 前の更新からの秒数（0 なら速さは変えず、進み具合を覚えるだけ）
+   * @returns {boolean} 進み具合が変わったか、速さが残っていれば true。false のときは速さを 0 にする
+   */
+  function follow(dt) {
+    const moved = leaf.progress !== seen;
+    if (dt > 0) {
+      const velocity = (Math.cos(Math.PI * seen) - Math.cos(Math.PI * leaf.progress)) / dt;
+      leaf.speed += (velocity - leaf.speed) * (1 - Math.exp(-dt / feel.curlFollow));
+    }
+    seen = leaf.progress;
+    if (moved || Math.abs(leaf.speed) >= STILL_SPEED) {
+      return true;
+    }
+    leaf.speed = 0;
+    return false;
   }
 
   /**
@@ -154,7 +181,9 @@ export function createPageTurn(book, random) {
       }
       const { mode, direction, first, end: last } = plan;
       lastTurnId += 1;
-      leaf = { mode, direction, first, end: last, progress: direction > 0 ? 0 : 1, id: lastTurnId };
+      const progress = direction > 0 ? 0 : 1;
+      leaf = { mode, direction, first, end: last, progress, id: lastTurnId, speed: 0 };
+      seen = progress;
       target = plan.target;
       return true;
     },
@@ -195,13 +224,18 @@ export function createPageTurn(book, random) {
     },
 
     /**
-     * 倒れる動きを進める。倒れきったら、めくり終わる場合だけ本のページを移す。
+     * 倒れる動きと、紙の速さを進める。倒れきったら、めくり終わる場合だけ本のページを移す。
+     * 速さは引いている間もここで更新するので、pull で紙が変わったあとは、false が返るまで毎回呼ぶ。
      * @param {number} dt 進める秒数
-     * @returns {boolean} まだ動くなら true（倒れきったとき、引いている間、めくっていない間は false）
+     * @returns {boolean} まだ動くなら true。倒れきったときと、めくっていない間は false。
+     *   引いている間は、紙が動いておらず速さも落ち着いたら false
      */
     advance(dt) {
-      if (settle === null) {
+      if (leaf === null) {
         return false;
+      }
+      if (settle === null) {
+        return follow(dt);
       }
       settle.elapsed += dt;
       const u = settle.elapsed / settle.duration;
@@ -211,6 +245,7 @@ export function createPageTurn(book, random) {
       }
       const eased = 1 - (1 - u) ** feel.settleEase;
       leaf.progress = settle.from + (settle.to - settle.from) * eased;
+      follow(dt);
       return true;
     },
 
