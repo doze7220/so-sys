@@ -131,7 +131,7 @@ export function bookPose({ layout: base, book, turn, shift }) {
       progress: turn.progress,
       speed: turn.speed,
       sheets: floating,
-      faces: bundleFaces(mode, first, end),
+      faces: bundleFaces(mode, pageCount, first, end),
       stack: stackLines(layout, floating, total, widen),
       exit,
     },

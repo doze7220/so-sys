@@ -150,7 +150,7 @@ function neededImages({ mode, slots }, book, plan) {
   const needed = plan
     ? [
       ...at(turned),
-      ...faceImages(bundleFaces(mode, plan.first, plan.end)),
+      ...faceImages(bundleFaces(mode, pageCount, plan.first, plan.end)),
       ...slotImages(slots, openSheets(mode, pageCount, plan.first, plan.end).pages),
     ]
     : [turned, turned + 1, turned - 1]

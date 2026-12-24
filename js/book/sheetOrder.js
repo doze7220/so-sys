@@ -8,12 +8,31 @@ import { spreadOf } from './pageOrder.js';
  * 紙は、本の始めから 0, 1, 2… と番号を振る。めくり終えた枚数を turned と呼び、
  * 紙 0 以上 turned 未満が右に、turned 以上が左に積まれている。
  * ページの数（pageCount）は偶数。
+ *
+ * 表紙と裏表紙は「板」と呼ぶ。表紙は紙の番号の始めの外側に置き、紙 -1 の番号を持つ。
+ * 裏表紙は、見開きでは紙の番号の終わりの外側の紙 totalSheets、片面では最後のページの紙（totalSheets - 1）の裏になる。
+ * 閉じた表紙は turned が FRONT_TURNED、閉じた裏表紙は turned が backTurned で表す。
+ * 板は、紙の枚数（totalSheets、左右に積まれた枚数）にも、ページ数（pageCount）にも数えない。
+ * ただし片面の最後の紙は、裏が裏表紙でもページの紙なので、枚数に数える。
+ * 面の番号は、FRONT_COVER が表紙、0 が表紙の裏、1〜pageCount がページ、pageCount + 1 が裏表紙の裏、
+ * backCover(pageCount) が裏表紙。
  */
+
+/** 表紙の面の番号 */
+export const FRONT_COVER = -1;
+
+/** 表紙が閉じているときの、めくり終えた枚数 */
+export const FRONT_TURNED = -1;
 
 /**
  * 紙の見せ方。'spread' は2ページで紙1枚、'single' は1ページを紙1枚として見せる。
  * 値は view/layout.js の Layout の mode と同じ文字列にする。
  * @typedef {'spread' | 'single'} SheetMode
+ */
+
+/**
+ * 動く範囲に含まれる板。'front' は表紙、'back' は裏表紙、'both' は両方（ページが1枚もない本）、null は板なし。
+ * @typedef {'front' | 'back' | 'both' | null} Board
  */
 
 /**
@@ -26,8 +45,12 @@ import { spreadOf } from './pageOrder.js';
 /**
  * 下に見えているページと、左右に積まれた枚数。
  * pages の鍵は、view/layout.js の Slot の role と同じ名前にする。
+ * pages は、何も寝ていない場所の鍵を持たない（鍵がなければ、そこに面はない）。
+ * 値の null は、面はあるが無地であることを表す。両者を混ぜない。
  * @typedef {object} OpenSheets
- * @property {{ right: number, left: number } | { single: number }} pages 置く場所ごとのページ番号（'spread' は right と left、'single' は single）
+ * @property {{ right?: number, left?: number } | { single?: number, right?: number | null }} pages
+ *   置く場所ごとのページ番号（'spread' は right と left、'single' は single と right。
+ *   'single' の right は、読み終えた側に見える面）
  * @property {{ left: number, right: number }} stacks 左右に積まれた紙の枚数
  */
 
@@ -62,6 +85,62 @@ export function maxTurned(mode, pageCount) {
 }
 
 /**
+ * 裏表紙の面の番号。
+ * @param {number} pageCount 本のページ数
+ * @returns {number} 面の番号
+ */
+export function backCover(pageCount) {
+  return pageCount + 2;
+}
+
+/**
+ * 裏表紙が閉じているときの、めくり終えた枚数。
+ * ページが1枚もない本の片面では 0 になる（maxTurned も 0 だが、この本は開いた状態を持たない）。
+ * @param {SheetMode} mode 紙の見せ方
+ * @param {number} pageCount 本のページ数
+ * @returns {number} めくり終えた枚数
+ */
+export function backTurned(mode, pageCount) {
+  return mode === 'spread' ? pageCount / 2 + 1 : pageCount;
+}
+
+/**
+ * 紙か板を1つめくった先の、めくり終えた枚数。
+ * ページが1枚もない本は、表紙と裏表紙の間を直接移る。
+ * @param {SheetMode} mode 紙の見せ方
+ * @param {number} pageCount 本のページ数
+ * @param {number} turned いまのめくり終えた枚数（FRONT_TURNED 以上 backTurned 以下）
+ * @param {1 | -1} direction 進むとき +1、戻るとき -1
+ * @returns {number | null} めくった先の枚数（その向きに何もなければ null）
+ */
+export function stepTurned(mode, pageCount, turned, direction) {
+  const back = backTurned(mode, pageCount);
+  if (pageCount === 0) {
+    if (turned === FRONT_TURNED && direction > 0) return back;
+    if (turned === back && direction < 0) return FRONT_TURNED;
+    return null;
+  }
+  const next = turned + direction;
+  return next < FRONT_TURNED || next > back ? null : next;
+}
+
+/**
+ * 紙 first 以上 end 未満が動くときに、その範囲に含まれる板。
+ * @param {SheetMode} mode 紙の見せ方
+ * @param {number} pageCount 本のページ数
+ * @param {number} first 浮いている最初の紙の番号
+ * @param {number} end 浮いている最後の紙の次の番号
+ * @returns {Board} 含まれる板
+ */
+export function boardOf(mode, pageCount, first, end) {
+  const front = first < 0;
+  const back = end === backTurned(mode, pageCount);
+  if (front && back) return 'both';
+  if (front) return 'front';
+  return back ? 'back' : null;
+}
+
+/**
  * その向きへ、あと何枚めくれるか。
  * @param {SheetMode} mode 紙の見せ方
  * @param {number} pageCount 本のページ数
@@ -88,27 +167,39 @@ export function pageOfTurned(mode, turned) {
 }
 
 /**
- * 紙の表と裏のページ。
+ * 紙か板の、表と裏のページ。
  * @param {SheetMode} mode 紙の見せ方
- * @param {number} sheet 紙の番号
+ * @param {number} pageCount 本のページ数
+ * @param {number} sheet 紙の番号（板の番号を含む）
  * @returns {SheetFaces} 表と裏
  */
-function sheetFaces(mode, sheet) {
-  return mode === 'spread'
-    ? { front: 2 * sheet + 1, back: 2 * sheet + 2 }
-    : { front: sheet + 1, back: null };
+function sheetFaces(mode, pageCount, sheet) {
+  // 見開きの式は、板でもそのまま合う
+  if (mode === 'spread') {
+    return { front: 2 * sheet + 1, back: 2 * sheet + 2 };
+  }
+  const front = sheet === -1 ? FRONT_COVER : sheet + 1;
+  // ページが1枚もない本の板（番号 -1）は両方に当たるので、最後の面かどうかを先に見る
+  let back = null;
+  if (sheet === pageCount - 1) back = backCover(pageCount);
+  else if (sheet === -1) back = 0;
+  return { front, back };
 }
 
 /**
  * 紙 first 以上 end 未満をまとめた束の、表と裏のページ。
  * 表は最初の紙の表、裏は最後の紙の裏になる。
  * @param {SheetMode} mode 紙の見せ方
+ * @param {number} pageCount 本のページ数
  * @param {number} first 束の最初の紙の番号
  * @param {number} end 束の最後の紙の次の番号（first より大きい）
  * @returns {SheetFaces} 表と裏
  */
-export function bundleFaces(mode, first, end) {
-  return { front: sheetFaces(mode, first).front, back: sheetFaces(mode, end - 1).back };
+export function bundleFaces(mode, pageCount, first, end) {
+  return {
+    front: sheetFaces(mode, pageCount, first).front,
+    back: sheetFaces(mode, pageCount, end - 1).back,
+  };
 }
 
 /**
@@ -122,12 +213,23 @@ export function bundleFaces(mode, first, end) {
  * @returns {OpenSheets} 見えているページと枚数
  */
 export function openSheets(mode, pageCount, first, end) {
-  const left = totalSheets(mode, pageCount) - end;
-  if (mode !== 'spread') {
-    return { pages: { single: end + 1 }, stacks: { left, right: first } };
+  const total = totalSheets(mode, pageCount);
+  /**
+   * 紙の番号を、紙の範囲に丸める。板は紙の枚数に数えないので、枚数はこれを通してから数える。
+   * @param {number} sheet 紙の番号（板の番号を含む）
+   * @returns {number} 0 以上 total 以下に丸めた値
+   */
+  const within = (sheet) => Math.min(Math.max(sheet, 0), total);
+  const stacks = { left: total - within(end), right: within(first) };
+  const back = backTurned(mode, pageCount);
+  const pages = {};
+  if (mode === 'spread') {
+    if (first >= 0) pages.right = 2 * first;
+    if (end !== back) pages.left = 2 * end + 1;
+  } else {
+    if (end !== back) pages.single = end < 0 ? FRONT_COVER : end + 1;
+    if (first === back) pages.right = backCover(pageCount);
+    else if (first >= 0) pages.right = null;
   }
-  return {
-    pages: { right: spreadOf(2 * first).right, left: spreadOf(2 * end).left },
-    stacks: { left, right: first },
-  };
+  return { pages, stacks };
 }
