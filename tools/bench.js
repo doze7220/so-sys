@@ -10,6 +10,7 @@
 import { startBook } from '../js/main.js';
 import { createBenchPanel } from './benchPanel.js';
 import { createFeelPanel } from './feelPanel.js';
+import { createSlowestFrame } from './slowestFrame.js';
 
 /** 切り替えられる本（場所は bench.html から見た相対パス）。先頭の本を最初に開く */
 const BOOKS = [
@@ -21,6 +22,12 @@ const BOOKS = [
 /** 描いた回数の表示。起動のときから受け取るので、項目を作る前に用意する */
 const drawCountOutput = document.createElement('output');
 drawCountOutput.textContent = '0';
+
+/** 直前のめくりで最も長い1コマの表示。描いた回数と同じく、項目を作る前に用意する */
+const slowestFrameOutput = document.createElement('output');
+slowestFrameOutput.textContent = 'まだ';
+
+const slowestFrame = createSlowestFrame();
 
 /**
  * 選ぶ欄を作る。
@@ -104,6 +111,16 @@ const ITEMS = [
     },
   },
   {
+    label: '直前のめくりで最も長い1コマ',
+    /**
+     * 最も長い1コマの表示を返す。文字は onDraw で書き換わる。
+     * @returns {HTMLElement} 長さの表示
+     */
+    build() {
+      return slowestFrameOutput;
+    },
+  },
+  {
     label: '手触り',
     /**
      * 手触りの数字のつまみを作る。動かすと描き直す。
@@ -119,8 +136,12 @@ const ITEMS = [
 const engine = startBook({
   canvas: /** @type {HTMLCanvasElement} */ (document.getElementById('screen')),
   bookDir: BOOKS[0].dir,
-  onDraw: (count) => {
+  onDraw: (count, { length, turnId }) => {
     drawCountOutput.textContent = String(count);
+    slowestFrame.add(length, turnId);
+    if (slowestFrame.length !== null) {
+      slowestFrameOutput.textContent = `${slowestFrame.length.toFixed(1)} ミリ秒`;
+    }
   },
 });
 

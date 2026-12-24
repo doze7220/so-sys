@@ -23,11 +23,20 @@ import { createScreenView } from './view/screenView.js';
  */
 
 /**
+ * 描き終えた1コマの情報。
+ * @typedef {object} DrawnFrame
+ * @property {number} length コマの長さ（ミリ秒。測り方は core/loop.js）
+ * @property {number | null} turnId このコマで動きを進める前にめくっていた紙の、めくりの通し番号
+ *   （めくっていなければ null）。倒れきるコマも、そのめくりに入る
+ */
+
+/**
  * キャンバスに本を表示する。本を読み込む間は机だけを描く。
  * @param {object} options 起動の指定
  * @param {HTMLCanvasElement} options.canvas 描く先のキャンバス
  * @param {string} options.bookDir 本のフォルダの場所（末尾の '/' はあってもなくてもよい。HTML から見た相対パスでよい）
- * @param {(count: number) => void} [options.onDraw] 1回描き終えるたびに、描いた回数の累計を渡して呼ぶ
+ * @param {(count: number, frame: DrawnFrame) => void} [options.onDraw] 1回描き終えるたびに、
+ *   描いた回数の累計と、そのコマの情報を渡して呼ぶ
  * @returns {Engine} 操作の口
  */
 export function startBook({ canvas, bookDir, onDraw }) {
@@ -37,6 +46,8 @@ export function startBook({ canvas, bookDir, onDraw }) {
   let turn = null;
   /** openBook を呼んだ通し番号。読み終えた順ではなく、呼んだ順で採用する本を決める */
   let openCount = 0;
+  /** @type {number | null} いまのコマで動きを進める前の、めくりの通し番号 */
+  let frameTurnId = null;
 
   /** 本の書体を読み終えたら true */
   let fontLoaded = false;
@@ -65,6 +76,8 @@ export function startBook({ canvas, bookDir, onDraw }) {
    * @returns {boolean} 紙か本のどちらかが、まだ動くなら true
    */
   function step(dt) {
+    // 紙が増えるのは操作の受け取りの中だけなので、進める前を見れば、このコマのめくりが分かる
+    frameTurnId = turn?.active?.id ?? null;
     const page = book?.current;
     const turning = turn?.advance(dt) ?? false;
     if (book?.current !== page) shift.reset();
@@ -72,11 +85,21 @@ export function startBook({ canvas, bookDir, onDraw }) {
     return turning || shifting;
   }
 
+  /**
+   * 描き終えたコマの情報を、外へ渡す。
+   * @param {number} count 描いた回数の累計
+   * @param {number} length コマの長さ（ミリ秒）
+   * @returns {void}
+   */
+  function reportDraw(count, length) {
+    onDraw?.(count, { length, turnId: frameTurnId });
+  }
+
   const loop = createLoop({
     step,
     draw: () => screen.draw(scene()),
     prepare: () => screen.prepare(scene()),
-    onDraw,
+    onDraw: reportDraw,
   });
 
   const input = attachTurnInput({

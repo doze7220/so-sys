@@ -1,5 +1,5 @@
 /**
- * @file 頼まれたときと、動くものや描き残しがある間だけ描き、止まったあとや頼まれたときに準備の仕事を少しずつ回す。
+ * @file 頼まれたときと、動くものや描き残しがある間だけ描き、止まったあとや頼まれたときに準備の仕事を少しずつ回し、描いたコマの長さを測る。
  */
 
 /** 1回に進める時間の上限（秒）。更新の間が空いても、動きを一度に進めない */
@@ -10,6 +10,10 @@ const MAX_DT = 0.05;
  * 時刻の取得と描画の予約はこのファイルだけで行う。
  * ほかの場所で requestAnimationFrame・performance.now・Date.now を呼ばない。
  *
+ * コマの長さ（ミリ秒）は、続けて描いているときは、前の更新からの間隔（dt の上限で切らない）と、
+ * その更新の step・draw にかかった時間の、大きい方。描き始めのコマは、かかった時間だけとする
+ * （描画が止まっていた時間は入れない）。
+ *
  * 描く更新では step、draw、onDraw の順に呼ぶ。step か draw が true の間は、次の更新でも描く。
  * 両方が false になったら描くのをやめ、次の更新から、prepare が false を返すまで1回ずつ呼ぶ。
  * @param {object} jobs ループで行う仕事
@@ -17,7 +21,8 @@ const MAX_DT = 0.05;
  *   動き始めの1回目は 0、上限は 0.05。状態を変えるのはここで行い、draw では変えない
  * @param {() => boolean} jobs.draw 1回分の描画（描き残しがあれば true。step が false でも次の更新で描く）
  * @param {() => boolean} jobs.prepare 次に使うものを1つ準備する（準備したら true、することがなければ false）。描画はしない
- * @param {(count: number) => void} [jobs.onDraw] 描き終えるたびに、描いた回数の累計を渡して呼ぶ
+ * @param {(count: number, length: number) => void} [jobs.onDraw] 描き終えるたびに、描いた回数の累計と、
+ *   そのコマの長さ（ミリ秒）を渡して呼ぶ
  * @returns {{ request: () => void, prepare: () => void }} request は描き直しの依頼。次の更新までに何度呼んでも、
  *   描くのは1回。prepare は準備だけの依頼
  */
@@ -30,6 +35,11 @@ export function createLoop({ step, draw, prepare, onDraw }) {
   let preparing = false;
   /** @type {number | null} 動きが続いているときの、前の更新の時刻（ミリ秒） */
   let lastTime = null;
+  /**
+   * @type {number | null} 続けて描くときの、前の描いた更新の時刻（ミリ秒）。次が描き始めなら null。
+   * 描き残しを埋めるだけの更新も続きに数えるので、lastTime とは別に持つ
+   */
+  let drawnTime = null;
   let count = 0;
 
   /**
@@ -61,19 +71,24 @@ export function createLoop({ step, draw, prepare, onDraw }) {
     }
 
     const dt = lastTime === null ? 0 : Math.min((time - lastTime) / 1000, MAX_DT);
+    const interval = drawnTime === null ? 0 : time - drawnTime;
     drawing = false;
     preparing = false;
     lastTime = null;
+    drawnTime = null;
 
+    const started = performance.now();
     const moving = step(dt);
     const unfinished = draw();
+    const length = Math.max(interval, performance.now() - started);
     count += 1;
-    if (onDraw) onDraw(count);
+    if (onDraw) onDraw(count, length);
 
     // 描き残しを埋めるだけの更新は、動きの続きではないので、時刻を持ち越さない
     if (moving) lastTime = time;
     if (moving || unfinished) {
       drawing = true;
+      drawnTime = time;
     } else {
       preparing = true;
     }
