@@ -4,10 +4,12 @@
 
 import { PAGE_KIND } from '../core/pageKind.js';
 import { spreadOf } from './pageOrder.js';
+import { maxTurned, pageOfTurned, turnedSheets } from './sheetOrder.js';
 
 /** @typedef {import('../data/bookFormat.js').Book} Book */
 /** @typedef {import('../data/bookFormat.js').Page} Page */
 /** @typedef {import('./pageOrder.js').Spread} Spread */
+/** @typedef {import('./sheetOrder.js').SheetMode} SheetMode */
 
 /**
  * 表紙の裏と裏表紙の裏として返すページ。
@@ -26,6 +28,7 @@ const ENDPAPER_PAGE = Object.freeze({ type: PAGE_KIND.ENDPAPER });
  * @property {(direction: number) => boolean} moveSpread 見開き単位で1つ動く（進むとき +1、戻るとき -1）
  * @property {(direction: number) => boolean} movePage 1ページ動く（進むとき +1、戻るとき -1）
  * @property {(page: number) => boolean} goTo 指定のページへ動く
+ * @property {(mode: SheetMode, direction: number) => number | null} pageAfterTurn 紙を1枚めくった先のページを返す（本の端より先なら null）
  */
 
 /**
@@ -83,6 +86,20 @@ export function createBookState(book) {
      */
     pageAt(n) {
       return n >= 1 && n <= pageCount ? book.pages[n - 1] : ENDPAPER_PAGE;
+    },
+
+    /**
+     * 紙を1枚めくった先のページ番号。状態は変えない。
+     * @param {SheetMode} mode 紙の見せ方
+     * @param {number} direction 進むとき +1、戻るとき -1
+     * @returns {number | null} 移る先のページ番号（本の端より先なら null）
+     */
+    pageAfterTurn(mode, direction) {
+      const turned = turnedSheets(mode, current) + direction;
+      if (turned < 0 || turned > maxTurned(mode, pageCount)) {
+        return null;
+      }
+      return pageOfTurned(mode, turned);
     },
 
     /**
