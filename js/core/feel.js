@@ -51,6 +51,7 @@ export const FEEL_ITEMS = Object.freeze([
   { key: 'sheetOffset', label: '紙1枚ごとのずれ幅', unit: 'ページの幅の%', initial: 0.4, min: 0.1, max: 0.5, step: 0.02 },
   { key: 'lineGap', label: 'まとめた線の間隔', unit: 'px', initial: 1.5, min: 0.5, max: 4, step: 0.1 },
   { key: 'aimSpread', label: 'つかんだ所から、開くページがずれる範囲', unit: '枚', initial: 3, min: 0, max: 10, step: 1 },
+  { key: 'edgeGrab', label: '厚みをつかめる幅の下限', unit: 'px', initial: 44, min: 16, max: 120, step: 2 },
 ].map((item) => Object.freeze(item)));
 
 /** いまの値の置き場。書き換えるのは setFeel と resetFeel だけ。 */

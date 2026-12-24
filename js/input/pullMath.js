@@ -24,51 +24,71 @@ function clamp01(value) {
 }
 
 /**
- * つかんだ所の長さ（grip）を求める。
- * 片面の戻るときはページの左端まで、ほかは綴じ目までの距離で、feel.gripMin * pageWidth を下限とする。
+ * 紙の通り道。指が動く距離と進み具合の関係を決める。
+ * 'across' は綴じ目をまたいで反対側まで、'out' は片面で画面の外へ、'in' は片面で画面の外から戻る。
+ * @typedef {'across' | 'out' | 'in'} PullPath
+ */
+
+/**
+ * 紙の通り道を決める。見開きはすべて 'across'。片面は、進むとき 'out'、戻るときは、
+ * ページを引いたなら 'in'、厚みをつかんだなら 'across'（右の厚みが画面にあるときに限られる）。
  * @param {object} grab つかんだときの様子
  * @param {'spread' | 'single'} grab.mode 紙の見せ方
  * @param {number} grab.direction 進むとき +1、戻るとき -1
- * @param {number} grab.x つかんだ所の横の位置（px）
- * @param {number} grab.spineX 綴じ目の横の位置（px）
- * @param {number} grab.pageWidth ページの幅（px）
- * @returns {number} 長さ（px）
+ * @param {boolean} grab.fromStack 厚みをつかんだなら true
+ * @returns {PullPath} 通り道
  */
-export function gripLength({ mode, direction, x, spineX, pageWidth }) {
-  const distance = mode === 'single' && direction < 0
-    ? x - (spineX - pageWidth)
-    : Math.abs(spineX - x);
-  return Math.max(feel.gripMin * pageWidth, distance);
+export function pullPath({ mode, direction, fromStack }) {
+  if (mode === 'spread') return 'across';
+  if (direction > 0) return 'out';
+  return fromStack ? 'across' : 'in';
 }
 
 /**
- * 引いた割合を求める。見開きは grip の2倍、片面は grip だけ動くと 1 になる。
- * @param {'spread' | 'single'} mode 紙の見せ方
+ * つかんだ所の長さ（grip）を求める。
+ * 'in' はページの左端まで、ほかは綴じ目までの距離から、本をずらしている幅の半分を引く
+ * （引くと本が元の位置へ一緒に戻るので、指の動く距離はその分短くなる）。feel.gripMin * pageWidth を下限とする。
+ * @param {object} grab つかんだときの様子
+ * @param {PullPath} grab.path 紙の通り道
+ * @param {number} grab.x つかんだ所の横の位置（px）
+ * @param {number} grab.spineX 綴じ目の横の位置（px）
+ * @param {number} grab.pageWidth ページの幅（px）
+ * @param {number} grab.shiftDistance 本を横へずらしている幅（px。ずらしていなければ 0）
+ * @returns {number} 長さ（px）
+ */
+export function gripLength({ path, x, spineX, pageWidth, shiftDistance }) {
+  const distance = path === 'in' ? x - (spineX - pageWidth) : Math.abs(spineX - x);
+  return Math.max(feel.gripMin * pageWidth, distance - shiftDistance / 2);
+}
+
+/**
+ * 引いた割合を求める。'across' は grip の2倍、ほかは grip だけ動くと 1 になる。
+ * @param {PullPath} path 紙の通り道
  * @param {number} travel めくる向きに動いた距離（px。逆向きは負）
  * @param {number} grip gripLength の値（px）
  * @returns {number} 0〜1 の割合
  */
-export function pullRatio(mode, travel, grip) {
-  return clamp01(travel / (mode === 'spread' ? 2 * grip : grip));
+export function pullRatio(path, travel, grip) {
+  return clamp01(travel / (path === 'across' ? 2 * grip : grip));
 }
 
 /**
  * 引いた割合から、紙の進み具合（0 は左に寝ている、1 は右に倒れきった）を求める。
  * 割合 0 では、進むとき 0、戻るとき 1（PageTurn の begin の始めの値と同じ）になる。
- * 見開きでは、つかんだ点の横の位置が指の位置に合う。
- * 片面の進むときは 0〜0.5 を動く（その先は画面の外なので、指では動かさない）。
- * 片面の戻るときは、画面の外（1）から始まり、割合が feel.enterRatio に届くまでに綴じ目の上へ続けて動く。
- * @param {'spread' | 'single'} mode 紙の見せ方
+ * 'across' では、つかんだ点の横の位置が指の位置に合う。
+ * 'out' は 0〜0.5 を動く（その先は画面の外なので、指では動かさない）。
+ * 'in' は、画面の外（1）から始まり、割合が feel.enterRatio に届くまでに綴じ目の上へ続けて動く。
+ * @param {PullPath} path 紙の通り道
  * @param {number} direction 進むとき +1、戻るとき -1
  * @param {number} ratio pullRatio の値
  * @returns {number} 進み具合
  */
-export function pullProgress(mode, direction, ratio) {
-  if (mode === 'spread') {
+export function pullProgress(path, direction, ratio) {
+  if (path === 'across') {
     const angle = Math.acos(1 - 2 * ratio) / Math.PI;
     return direction > 0 ? angle : 1 - angle;
   }
-  if (direction > 0) {
+  if (path === 'out') {
     return Math.acos(1 - ratio) / Math.PI;
   }
   const u = Math.min(1, ratio / feel.enterRatio);

@@ -47,7 +47,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
    * @returns {Parameters<typeof screen.draw>[0]} 画面の組み立てに渡す値
    */
   const scene = () => ({
-    layout, book, turn: turn?.active ?? null, grid: PAGE_GRID, fontLoaded, plan: null,
+    layout, book, turn: turn?.active ?? null, grid: PAGE_GRID, fontLoaded, plan: input.getPlan(),
   });
 
   const loop = createLoop({
@@ -59,9 +59,10 @@ export function startBook({ canvas, bookDir, onDraw }) {
 
   const input = attachTurnInput({
     canvas,
-    getLayout: () => layout,
+    getScene: scene,
     getTurn: () => turn,
     requestDraw: loop.request,
+    requestPrepare: loop.prepare,
   });
 
   /**
