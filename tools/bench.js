@@ -9,6 +9,7 @@
 
 import { startBook } from '../js/main.js';
 import { createBenchPanel } from './benchPanel.js';
+import { createFeelPanel } from './feelPanel.js';
 
 /** 切り替えられる本（場所は bench.html から見た相対パス）。先頭の本を最初に開く */
 const BOOKS = [
@@ -100,6 +101,17 @@ const ITEMS = [
      */
     build() {
       return drawCountOutput;
+    },
+  },
+  {
+    label: '手触り',
+    /**
+     * 手触りの数字のつまみを作る。動かすと描き直す。
+     * @param {import('../js/main.js').Engine} engine 操作の口
+     * @returns {HTMLElement} つまみと値の一覧
+     */
+    build(engine) {
+      return createFeelPanel(() => engine.redraw());
     },
   },
 ];

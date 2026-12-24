@@ -17,6 +17,7 @@ import { createScreenView } from './view/screenView.js';
  * @typedef {object} Engine
  * @property {(bookDir: string) => Promise<void>} openBook 別の本を開く
  * @property {(page: number) => void} goToPage 指定のページへ動く
+ * @property {() => void} redraw 描き直しを頼む
  */
 
 /**
@@ -115,6 +116,14 @@ export function startBook({ canvas, bookDir, onDraw }) {
       const finished = endTurn();
       const moved = book.goTo(page);
       if (finished || moved) loop.request();
+    },
+
+    /**
+     * 描き直しを頼む。描画に使う値を、外から変えたあとに呼ぶ。
+     * @returns {void}
+     */
+    redraw() {
+      loop.request();
     },
   };
 }
