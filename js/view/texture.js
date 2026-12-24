@@ -1,5 +1,5 @@
 /**
- * @file 机や紙の絵を描くための裏のキャンバスと、ざらつきの模様を作る。
+ * @file 机や紙やページの絵を描くための裏のキャンバスと、ざらつきの模様を作る。
  */
 
 import { createRng } from '../core/rng.js';
@@ -37,6 +37,24 @@ export function createSheet(width, height, dpr) {
   canvas.height = Math.max(1, Math.round(height * scale));
   const ctx = canvas.getContext('2d');
   ctx.scale(canvas.width / width, canvas.height / height);
+  return { canvas, ctx };
+}
+
+/**
+ * 画面と同じ細かさの裏のキャンバスを作る。解像度は抑えない。
+ * 絵を画素の整数の位置へ等倍で置くと、画面に直接描いた絵と同じ画素の位置に載る。
+ * @param {number} width 幅（CSS ピクセル）
+ * @param {number} height 高さ（CSS ピクセル）
+ * @param {number} dpr CSS ピクセル1つあたりの画面の画素数
+ * @returns {Sheet} 裏のキャンバス
+ */
+export function createSharpSheet(width, height, dpr) {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width * dpr));
+  canvas.height = Math.max(1, Math.round(height * dpr));
+  const ctx = canvas.getContext('2d');
+  // 画面のキャンバスと同じ倍率にする（画素数から求め直すと、文字の位置がわずかにずれうる）
+  ctx.scale(dpr, dpr);
   return { canvas, ctx };
 }
 

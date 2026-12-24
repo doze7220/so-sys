@@ -2,8 +2,9 @@
  * @file 画面全体（机、本の下の影、各ページ）を1枚のキャンバスに組み立てて描く。
  */
 
+import { maxTurned, openSheets, turnedSheets } from '../book/sheetOrder.js';
 import { createDeskView } from './deskView.js';
-import { createPageView } from './pageView.js';
+import { createPageImages } from './pageImages.js';
 
 /** 本の下の影の色 */
 const SHADOW_COLOR = 'rgba(20,8,2,.65)';
@@ -52,53 +53,107 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }) {
 }
 
 /**
- * 場所に映すページの番号を選ぶ。
- * @param {import('./layout.js').Slot['role']} role 場所の役割
- * @param {import('../book/bookState.js').BookState} book 本の状態（読むだけ）
- * @returns {number} ページ番号
+ * 画面に描くもの。
+ * @typedef {object} Scene
+ * @property {import('./layout.js').Layout} layout 配置
+ * @property {import('../book/bookState.js').BookState | null} book 本の状態（読むだけ）。null は読み込み中
+ * @property {Readonly<import('../book/pageTurn.js').ActiveTurn> | null} turn めくっている紙（めくっていなければ null）
+ * @property {{ chars: number, lines: number }} grid 字数・行数
+ * @property {boolean} fontLoaded 本の書体を読み終えていれば true
  */
-function pageNumberFor(role, book) {
-  return role === 'single' ? book.current : book.spread()[role];
+
+/**
+ * めくり終えた枚数が turned で、めくっていないときに、場所ごとに見えるページ番号。
+ * @param {import('./layout.js').Layout['mode']} mode 見開きか片面か
+ * @param {number} pageCount 本のページ数
+ * @param {number} turned めくり終えた枚数
+ * @returns {{ right?: number, left?: number, single?: number }} 鍵は場所の役割（Slot の role）
+ */
+function pagesAt(mode, pageCount, turned) {
+  return openSheets(mode, pageCount, turned, turned).pages;
+}
+
+/**
+ * いまの状態と、そのすぐ前後の状態で使うページの画像の一覧。いまの状態のものを先に並べる。
+ * 片面では、紙の無地の裏も加える。
+ * @param {import('./layout.js').Layout} layout 配置
+ * @param {import('../book/bookState.js').BookState} book 本の状態（読むだけ）
+ * @returns {Array<[number | null, 'left' | 'right']>} ページ番号（無地は null）と綴じ目の側の組
+ */
+function neededImages({ mode, slots }, book) {
+  const { pageCount } = book;
+  const turned = turnedSheets(mode, book.current);
+  const limit = maxTurned(mode, pageCount);
+
+  /** @type {Array<[number | null, 'left' | 'right']>} */
+  const needed = [turned, turned + 1, turned - 1]
+    .filter((count) => count >= 0 && count <= limit)
+    .flatMap((count) => {
+      const pages = pagesAt(mode, pageCount, count);
+      return slots.map(({ role, spineSide }) => [pages[role], spineSide]);
+    });
+  // 片面の紙の裏は、表のページと逆の側が綴じ目になる
+  if (mode === 'single') needed.push([null, 'left']);
+  return needed;
 }
 
 /**
  * 画面全体の描画を作る。
- * 描画の中では本の状態を読むだけで、状態を変える口（moveSpread・movePage・goTo）は呼ばない。
+ * 描画の中では本の状態を読むだけで、状態を変える口（goTo など）は呼ばない。
  * @param {HTMLCanvasElement} canvas 画面のキャンバス
  * @returns {{
- *   draw: (scene: {
- *     layout: import('./layout.js').Layout,
- *     book: import('../book/bookState.js').BookState | null,
- *     grid: { chars: number, lines: number }
- *   }) => void
- * }} draw は画面全体を描き直す
+ *   draw: (scene: Scene) => void,
+ *   prepare: (scene: Scene) => boolean
+ * }} draw は画面全体を描き直す。prepare は次に使うページの画像を1枚作る
  */
 export function createScreenView(canvas) {
   const ctx = canvas.getContext('2d');
   const desk = createDeskView();
-  const pages = createPageView();
+  const images = createPageImages();
 
   return {
     /**
      * 画面全体を描き直す。キャンバスの大きさも配置に合わせる。
-     * @param {object} scene 描くもの
-     * @param {import('./layout.js').Layout} scene.layout 配置
-     * @param {import('../book/bookState.js').BookState | null} scene.book
-     *   本の状態。null（読み込み中）のときは机だけを描く
-     * @param {{ chars: number, lines: number }} scene.grid 字数・行数
+     * ページは、画像を画素の整数の位置へ等倍で置く。
+     * @param {Scene} scene 描くもの。book が null のときは机だけを描く
      * @returns {void}
      */
-    draw({ layout, book, grid }) {
+    draw(scene) {
+      const { layout, book } = scene;
       fitCanvas(canvas, layout);
       ctx.setTransform(layout.dpr, 0, 0, layout.dpr, 0, 0);
       desk.draw(ctx, layout);
       if (!book) return;
 
       drawBookShadow(ctx, layout);
-      for (const slot of layout.slots) {
-        const page = book.pageAt(pageNumberFor(slot.role, book));
-        pages.draw(ctx, { slot, layout, page, grid });
+      const { mode, dpr, slots } = layout;
+      const pages = pagesAt(mode, book.pageCount, turnedSheets(mode, book.current));
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      for (const { role, x, y, spineSide } of slots) {
+        const image = images.get(scene, pages[role], spineSide);
+        ctx.drawImage(image, Math.round(x * dpr), Math.round(y * dpr));
       }
+      ctx.restore();
+    },
+
+    /**
+     * いまと、すぐ前後の状態で使うページの画像のうち、まだないものを1枚だけ作る。
+     * 画面には描かない。本がないときと、めくっている間は、何もしない。
+     * @param {Scene} scene 描くもの
+     * @returns {boolean} 1枚作ったら true、作るものがなければ false
+     */
+    prepare(scene) {
+      const { layout, book, turn } = scene;
+      if (!book || turn) return false;
+
+      // 作る前に、ある画像すべてを「使った」ことにする（作るときに、必要な画像が捨てられないように）
+      const missing = neededImages(layout, book)
+        .filter(([number, spineSide]) => !images.keep(scene, number, spineSide));
+      if (missing.length === 0) return false;
+      const [number, spineSide] = missing[0];
+      images.get(scene, number, spineSide);
+      return true;
     },
   };
 }

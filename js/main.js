@@ -32,11 +32,21 @@ export function startBook({ canvas, bookDir, onDraw }) {
   /** openBook を呼んだ通し番号。読み終えた順ではなく、呼んだ順で採用する本を決める */
   let openCount = 0;
 
+  /** 本の書体を読み終えたら true */
+  let fontLoaded = false;
+
   const screen = createScreenView(canvas);
+
+  /**
+   * いま画面に描くもの。
+   * @returns {Parameters<typeof screen.draw>[0]} 画面の組み立てに渡す値
+   */
+  const scene = () => ({ layout, book, turn: null, grid: PAGE_GRID, fontLoaded });
+
   const loop = createLoop({
     step: () => false,
-    draw: () => screen.draw({ layout, book, grid: PAGE_GRID }),
-    prepare: () => false,
+    draw: () => screen.draw(scene()),
+    prepare: () => screen.prepare(scene()),
     onDraw,
   });
 
@@ -69,7 +79,9 @@ export function startBook({ canvas, bookDir, onDraw }) {
   loop.request();
   openBook(bookDir);
   loadBookFont().then((loaded) => {
-    if (loaded) loop.request();
+    if (!loaded) return;
+    fontLoaded = true;
+    loop.request();
   });
 
   return {
