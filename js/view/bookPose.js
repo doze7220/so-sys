@@ -1,8 +1,11 @@
 /**
  * @file 配置・本・めくりから、本の各部をいま描く位置と、見せる厚みを求める（描画はしない）。
+ * 厚みを見せるために本をずらすときの、動かす幅も求める。
  */
 
 import { bundleFaces, openSheets, totalSheets, turnedSheets } from '../book/sheetOrder.js';
+import { feel } from '../core/feel.js';
+import { peekOffset } from './layout.js';
 import { stackLines } from './stackView.js';
 
 /**
@@ -85,4 +88,23 @@ export function bookPose({ layout, book, turn }) {
       exit: mode === 'single' ? width - spineX : 0,
     },
   };
+}
+
+/**
+ * 片面で本をずらすときに、動かす幅を求める。状態は変えない。
+ * 見せる側の厚み（'ahead' は残り、'behind' は読み終えた側）を feel.peekSpread 倍に広げた幅と、
+ * feel.edgeGrab の広いほうが、画面の端から feel.peekMargin（mm）離れて収まる幅。
+ * いま読んでいるページの、寝ている紙で求めるので、紙が動いていない状態で尋ねる。
+ * @param {import('./screenView.js').Scene} scene 描いているもの。book は null でないこと。layout はずらす前の配置
+ * @param {import('./bookShift.js').ShiftSide} side ずらす向き
+ * @returns {number} 動かす幅（CSS ピクセル。向きによらず 0 以上）
+ */
+export function peekDistance({ layout, book }, side) {
+  const { mode, scale } = layout;
+  const { pageCount } = book;
+  const turned = turnedSheets(mode, book.current);
+  const { stacks } = openSheets(mode, pageCount, turned, turned);
+  const sheets = side === 'ahead' ? stacks.left : stacks.right;
+  const { thickness } = stackLines(layout, sheets, totalSheets(mode, pageCount), feel.peekSpread);
+  return peekOffset(layout, side, Math.max(thickness, feel.edgeGrab), feel.peekMargin * scale);
 }

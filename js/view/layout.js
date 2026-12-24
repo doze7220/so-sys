@@ -1,5 +1,6 @@
 /**
  * @file 画面の大きさから、片面・見開きと、ページや綴じ目など各部の位置と大きさを決める。
+ * 本を横へずらすときの、動かす幅と動かした配置も、ここで求める。
  */
 
 import { PAGE_RATIO, PAGE_WIDTH } from '../core/pageSpec.js';
@@ -154,4 +155,40 @@ export function computeLayout(screen) {
 export function isOnPage({ slots }, x, y) {
   return slots.some((slot) => x >= slot.x && x < slot.x + slot.width
     && y >= slot.y && y < slot.y + slot.height);
+}
+
+/**
+ * 片面で本を横へずらすときに、動かす幅を求める。
+ * 見せる側の厚みの外の端と、画面の端との間が margin になる幅。すでに空いていれば 0。
+ * 'ahead' は本を右へ動かして左の厚みを見せ、'behind' は本を左へ動かして、綴じ目の右に置くページ1枚分の紙と、
+ * その外の厚みを見せる。
+ * @param {Layout} layout ずらす前の配置
+ * @param {'ahead' | 'behind'} side ずらす向き
+ * @param {number} reach 見せる側で、ページの外に要る幅（CSS ピクセル）
+ * @param {number} margin 画面の端との間（CSS ピクセル）
+ * @returns {number} 動かす幅（CSS ピクセル。向きによらず 0 以上）
+ */
+export function peekOffset({ slots, spineX, pageWidth, width }, side, reach, margin) {
+  if (side === 'ahead') {
+    const left = Math.min(...slots.map((slot) => slot.x));
+    return Math.max(0, margin + reach - left);
+  }
+  return Math.max(0, spineX + pageWidth + reach + margin - width);
+}
+
+/**
+ * 本を横へ動かした配置を作る。動かす幅は、画面の端との間が狭くならないように、
+ * 画素の境目へ、大きさを切り上げて合わせる。元の配置は変えない。
+ * @param {Layout} layout ずらす前の配置
+ * @param {number} offset 動かす幅（CSS ピクセル。右が正、左が負）
+ * @returns {Layout} slots の x と spineX を動かした新しい配置
+ */
+export function shiftLayout(layout, offset) {
+  const { dpr, spineX, slots } = layout;
+  const shift = Math.sign(offset) * Math.ceil(Math.abs(offset) * dpr - ROUNDING_SLACK) / dpr;
+  return {
+    ...layout,
+    spineX: spineX + shift,
+    slots: slots.map((slot) => ({ ...slot, x: slot.x + shift })),
+  };
 }
