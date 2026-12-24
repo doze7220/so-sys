@@ -50,6 +50,8 @@ _secret/       公開しない資料。リポジトリに登録しない
 * 時刻の取得と描画ループの開始・停止 → `js/core/loop.js` だけ（ほかで `requestAnimationFrame`・`performance.now`・`Date.now` を呼ばない）
 * 端末への保存 → `js/core/storage.js` だけ（ほかで `localStorage` を使わない）
 * 画面の大きさから、片面・見開きと各部の位置を決める → `js/view/layout.js` だけ（ほかで `innerWidth`・`innerHeight`・`devicePixelRatio` を読まない）
+* 紙の枚数の数え方（紙の番号、表と裏のページ、左右に積まれた枚数） → `js/book/sheetOrder.js` だけ
+* めくっている途中の紙と、その進み具合 → `js/book/pageTurn.js` だけ
 
 ---
 
