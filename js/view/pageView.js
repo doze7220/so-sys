@@ -1,0 +1,99 @@
+/**
+ * @file 1ページ分を、ページの種類ごとに描き分ける。
+ */
+
+import { PAGE_KIND } from '../core/pageKind.js';
+import { gridMetrics, NUMBER_EM, TEXT_AREA } from '../core/pageSpec.js';
+import { toKanjiDigits } from './kanjiNumber.js';
+import { breakLines } from './lineBreak.js';
+import { createPaperView } from './paperView.js';
+import { drawGlyph, drawVerticalLines } from './verticalText.js';
+
+/** 本文と番号の墨の色 */
+const INK = '#2b1b10';
+
+/**
+ * 番号だけのページの番号を、ページの中央に漢数字で縦に並べて描く。
+ * @param {CanvasRenderingContext2D} ctx 描く先
+ * @param {import('./layout.js').Slot} slot ページを置く場所
+ * @param {number} scale 紙面の 1mm あたりの CSS ピクセル
+ * @param {number} number 項目番号
+ * @returns {void}
+ */
+function drawNumber(ctx, slot, scale, number) {
+  const digits = Array.from(toKanjiDigits(number));
+  const em = NUMBER_EM * scale;
+  const cx = slot.x + slot.width / 2;
+  const top = slot.y + (slot.height - em * digits.length) / 2;
+  digits.forEach((digit, index) => {
+    drawGlyph(ctx, digit, cx, top + em * (index + 0.5), em);
+  });
+}
+
+/**
+ * 本文を、本文の範囲に縦書きで描く。綴じ目の側には gutter の余白を取る。
+ * @param {CanvasRenderingContext2D} ctx 描く先
+ * @param {import('./layout.js').Slot} slot ページを置く場所
+ * @param {number} scale 紙面の 1mm あたりの CSS ピクセル
+ * @param {string} text 本文
+ * @param {{ chars: number, lines: number }} grid 字数・行数
+ * @returns {void}
+ */
+function drawText(ctx, slot, scale, text, grid) {
+  const { chars, lines, em, pitch } = gridMetrics(grid);
+  const right = slot.spineSide === 'right'
+    ? slot.x + slot.width - TEXT_AREA.gutter * scale
+    : slot.x + (TEXT_AREA.gutter + TEXT_AREA.width) * scale;
+  drawVerticalLines(ctx, breakLines(text, chars), {
+    right,
+    top: slot.y + TEXT_AREA.top * scale,
+    em: em * scale,
+    pitch: pitch * scale,
+    maxLines: lines,
+  });
+}
+
+/**
+ * ページの描画を作る。紙の絵は使い回すため、1度作ったものを使い続ける。
+ * @returns {{
+ *   draw: (ctx: CanvasRenderingContext2D, target: {
+ *     slot: import('./layout.js').Slot,
+ *     layout: import('./layout.js').Layout,
+ *     page: Readonly<import('../data/bookFormat.js').Page>,
+ *     grid: { chars: number, lines: number }
+ *   }) => void
+ * }} draw は1ページ分を slot の場所に描く
+ */
+export function createPageView() {
+  const paper = createPaperView();
+
+  return {
+    /**
+     * 1ページ分を描く。見返しは見返しの絵、ほかは紙の上に中身を描く。
+     * ページのデータは書き換えない。ctx の状態は元に戻す。
+     * @param {CanvasRenderingContext2D} ctx 描く先（CSS ピクセルの座標で描ける状態にしておく）
+     * @param {object} target 描くものと場所
+     * @param {import('./layout.js').Slot} target.slot ページを置く場所
+     * @param {import('./layout.js').Layout} target.layout 配置
+     * @param {Readonly<import('../data/bookFormat.js').Page>} target.page 描くページ
+     * @param {{ chars: number, lines: number }} target.grid 字数・行数
+     * @returns {void}
+     */
+    draw(ctx, { slot, layout, page, grid }) {
+      if (page.type === PAGE_KIND.ENDPAPER) {
+        paper.drawEndpaper(ctx, slot, layout);
+        return;
+      }
+      paper.drawPaper(ctx, slot, layout);
+
+      ctx.save();
+      ctx.fillStyle = INK;
+      if (page.type === PAGE_KIND.NUMBER) {
+        drawNumber(ctx, slot, layout.scale, page.number);
+      } else if (page.type === PAGE_KIND.TEXT) {
+        drawText(ctx, slot, layout.scale, page.text, grid);
+      }
+      ctx.restore();
+    },
+  };
+}
