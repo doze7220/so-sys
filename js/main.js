@@ -85,7 +85,21 @@ export function startBook({ canvas, bookDir, onDraw }) {
     getTurn: () => turn,
     requestDraw: loop.request,
     requestPrepare: loop.prepare,
+    shift,
+    finishMotion,
   });
+
+  /**
+   * 指が触れたときに、紙と本の動きをその場で終わらせる。めくり終わって読むページが変わったら本のずらしをなくし、
+   * 変わらなければ、ずれる途中の本を行き先にする。
+   * @returns {boolean} 紙か本の動きを終わらせたら（ずれていた本を戻したときを含む）true
+   */
+  function finishMotion() {
+    const page = book?.current;
+    const finished = turn?.finish() ?? false;
+    const shifted = book?.current !== page ? shift.reset() : shift.finish();
+    return finished || shifted;
+  }
 
   /**
    * 指の操作のほかでページや配置が変わる前に、いまの指を無視させ、めくりを終わらせて、本のずらしをなくす。

@@ -13,6 +13,7 @@ import { sheetsAt } from './stackView.js';
  * @property {'stack' | 'page' | 'desk'} kind 本の厚み、ページ、机（本のないところ）のどれか
  * @property {'left' | 'right'} [side] どちら側の厚みか（kind が 'stack' のときだけ）
  * @property {number} [grabbed] ページの外の端から、つかんだ所までの枚数（kind が 'stack' のときだけ。紙がなければ 0）
+ * @property {boolean} [atSpine] 片面で、ページの右の端から feel.spineTap 以内なら true（kind が 'page' のときだけ）
  * @property {number} spineX いまの綴じ目の横の位置（CSS ピクセル）
  * @property {number} shiftDistance 本を横へずらしている幅（CSS ピクセル。ずらしていなければ 0）
  */
@@ -22,6 +23,8 @@ import { sheetsAt } from './stackView.js';
  * 描く側と同じ bookPose の位置と枚数から答える。操作の受け取りは、配置から計算し直さず、ここに尋ねる。
  * 厚みは、縦はページの高さの範囲、横はページの外の端から外へ、厚みの幅か feel.edgeGrab の広いほうまで。
  * ページの上は、端の近くでもページとする。
+ * 片面で本を左へずらしている間の厚みは、右（読み終えた側）だけで、左の厚みの所と、読み終えた側の無地の紙の上は
+ * 机と答える。
  * @param {import('./screenView.js').Scene} scene 描いているもの。book が null のときは机と答える。
  *   grabbed は寝ている紙を数えるので、紙が動いていない状態で尋ねる
  * @param {number} x 横の位置（CSS ピクセル）
@@ -29,19 +32,20 @@ import { sheetsAt } from './stackView.js';
  * @returns {BookHit} その位置にあるもの
  */
 export function hitBook(scene, x, y) {
-  // 本はまだずらせないので、ずらした幅は常に 0
-  const shiftDistance = 0;
-  if (!scene.book) return { kind: 'desk', spineX: scene.layout.spineX, shiftDistance };
+  if (!scene.book) return { kind: 'desk', spineX: scene.layout.spineX, shiftDistance: 0 };
 
-  const { layout, left, right } = bookPose(scene);
-  const { spineX, slots, pageHeight } = layout;
-  const base = { spineX, shiftDistance };
-  if (isOnPage(layout, x, y)) return { kind: 'page', ...base };
+  const { layout, left, right, readSide } = bookPose(scene);
+  const { mode, spineX, slots, pageHeight } = layout;
+  const base = { spineX, shiftDistance: Math.abs(spineX - scene.layout.spineX) };
+  if (isOnPage(layout, x, y)) {
+    const atSpine = mode === 'single' && x >= slots[0].x + slots[0].width - feel.spineTap;
+    return { kind: 'page', atSpine, ...base };
+  }
 
   const top = slots[0].y;
   if (y < top || y >= top + pageHeight) return { kind: 'desk', ...base };
 
-  const sides = [['left', left, -1], ['right', right, 1]];
+  const sides = [['left', readSide ? null : left, -1], ['right', right, 1]];
   for (const [side, pose, outward] of sides) {
     if (!pose) continue;
     const distance = (x - pose.edge) * outward;

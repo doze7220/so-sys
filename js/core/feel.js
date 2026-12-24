@@ -56,6 +56,7 @@ export const FEEL_ITEMS = Object.freeze([
   // mm は紙面の長さ（core/pageSpec.js のページの幅に対する長さ）
   { key: 'peekMargin', label: 'ずらしたときの、画面の端との間', unit: 'mm', initial: 6, min: 0, max: 20, step: 1 },
   { key: 'peekTime', label: '本がずれる秒数', unit: '秒', initial: 0.3, min: 0.1, max: 1, step: 0.02 },
+  { key: 'spineTap', label: '片面で、タップで戻る側を見せる右のふちの幅', unit: 'px', initial: 40, min: 12, max: 100, step: 2 },
 ].map((item) => Object.freeze(item)));
 
 /** いまの値の置き場。書き換えるのは setFeel と resetFeel だけ。 */
