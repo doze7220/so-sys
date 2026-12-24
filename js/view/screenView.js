@@ -173,6 +173,8 @@ export function createScreenView(canvas) {
           progress: leaf.progress,
           speed: leaf.speed,
           sheets: leaf.sheets,
+          stack: leaf.stack,
+          dpr,
           front: images.get(scene, leaf.faces.front, 'right'),
           back: images.get(scene, leaf.faces.back, 'left'),
           spine,
