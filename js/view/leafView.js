@@ -24,6 +24,12 @@ const EDGE_COLOR = 'rgba(86,56,28,.6)';
 /** 紙の外の端の線の太さ（画素） */
 const EDGE_PIXELS = 1;
 
+/** 硬い板の外の端の線（板の厚み）の色（板が立っているときの濃さ） */
+const BOARD_EDGE_COLOR = 'rgba(38,16,10,.95)';
+
+/** 硬い板の外の端の線の太さ（ページの幅に対する割合） */
+const BOARD_EDGE_RATIO = 0.012;
+
 /**
  * 紙の、表か裏が続けて見える区間。区間を描くときの横の位置は faceStations で求める。
  * @typedef {object} Segment
@@ -38,6 +44,7 @@ const EDGE_PIXELS = 1;
  * @property {number} progress 進み具合（0〜1）
  * @property {number} speed 紙の速さ（ページの幅/秒。progress が増える向きが正）
  * @property {number} sheets 動いている紙の枚数（1以上）
+ * @property {boolean} rigid 硬い板なら true（たわまず、外の端を板の厚みの色と太さで描く）
  * @property {import('./stackView.js').Stack} stack 動いている紙を重ねた厚みの形
  * @property {number} dpr CSS ピクセル1つあたりの画面の画素数
  * @property {HTMLCanvasElement} front 表のページの画像（綴じ目は右）
@@ -232,19 +239,20 @@ function drawSegment(ctx, leaf, stations, segment, spine, center) {
  *
  * 端の帯と線は、外の端の傾き φ で見えている面の端に置く。cos φ が 0 以上なら表の端（x）から左へ、
  * 0 未満なら裏の端（backX）から右へ、紙の厚みの幅だけ帯を描く（φ が 90 度の所で、帯の範囲はつながる）。
+ * 硬い板（rigid）は、速さによらずたわませず、外の端の線を板の厚みの色と太さにする。
  * progress が 0 と 1 のときは、紙の面は左か右に寝たページと、帯は寝ている厚み（drawStack）と同じ形になる。
  * @param {CanvasRenderingContext2D} ctx 描く先（座標の変換は画素の単位）
  * @param {Leaf} leaf 紙
  * @returns {void}
  */
 export function drawLeaf(ctx, leaf) {
-  const { progress, speed, sheets, stack, dpr, front, top, exit } = leaf;
+  const { progress, speed, sheets, rigid, stack, dpr, front, top, exit } = leaf;
   const { width, height } = front;
   const count = Math.min(MAX_BANDS, Math.ceil(width / BAND_PIXELS));
   // 端の帯の幅（drawStack が、いちばん外の線を置く位置）
   const thickness = Math.round((stack.lines.at(-1)?.offset ?? 0) * dpr);
   const stations = leafShape({
-    progress, bend: leafBend(speed, sheets), width, height, count, thickness,
+    progress, bend: rigid ? 0 : leafBend(speed, sheets), width, height, count, thickness,
   });
   const segments = segmentsOf(stations);
 
@@ -290,13 +298,14 @@ export function drawLeaf(ctx, leaf) {
 
   ctx.save();
   ctx.globalAlpha = lifted;
-  ctx.fillStyle = EDGE_COLOR;
+  ctx.fillStyle = rigid ? BOARD_EDGE_COLOR : EDGE_COLOR;
+  const line = rigid ? Math.max(EDGE_PIXELS, Math.round(width * BOARD_EDGE_RATIO)) : EDGE_PIXELS;
   // 寝たときは線を消す（sin(π) は誤差で 0 にならないので、ごく薄いものは描かない）
   if (lifted > 1e-6) {
     ctx.fillRect(
-      edge - (outerFront ? 0 : EDGE_PIXELS),
+      edge - (outerFront ? 0 : line),
       center - outer.height / 2,
-      EDGE_PIXELS,
+      line,
       outer.height,
     );
   }

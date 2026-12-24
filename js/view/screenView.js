@@ -2,7 +2,7 @@
  * @file 画面全体（机、本の下の影、本の厚み、各ページ、めくっている紙）を1枚のキャンバスに組み立てて描く。
  */
 
-import { bundleFaces, maxTurned, openSheets } from '../book/sheetOrder.js';
+import { bundleFaces, openSheets, stepTurned } from '../book/sheetOrder.js';
 import { bookPose } from './bookPose.js';
 import { createDeskView } from './deskView.js';
 import { drawLeaf } from './leafView.js';
@@ -137,7 +137,7 @@ function faceImages({ front, back }) {
 /**
  * 止まっている間に作っておくページの画像の一覧。先に使うものから並べる。
  * plan があるときは、いまのページ、plan の紙の表と裏、その下に見えるページ。
- * ないときは、いまの状態と、1枚めくった前後の状態のページ。
+ * ないときは、いまの状態と、紙か板を1つめくった前後の状態のページと、その間で動く紙の表と裏。
  * どちらも、最後に両方の綴じ目の無地を加える。
  * @param {import('./layout.js').Layout} layout 配置
  * @param {import('../book/bookState.js').BookState} book 本の状態（読むだけ）
@@ -147,13 +147,23 @@ function faceImages({ front, back }) {
 function neededImages({ mode }, book, plan) {
   const { pageCount } = book;
   const turned = book.turned(mode);
-  const limit = maxTurned(mode, pageCount);
   /**
    * めくり終えた枚数が count のときに見えるページの画像の指定。
    * @param {number} count めくり終えた枚数
    * @returns {ImageSpec[]} 下に見える面の指定
    */
   const at = (count) => openImages(pagesAt(mode, pageCount, count));
+  /**
+   * その向きへ1つめくった先の、下に見える面と、めくる紙の表と裏の画像の指定。
+   * @param {1 | -1} direction 進むとき +1、戻るとき -1
+   * @returns {ImageSpec[]} 画像の指定（その向きに何もなければ空）
+   */
+  const beside = (direction) => {
+    const next = stepTurned(mode, pageCount, turned, direction);
+    if (next === null) return [];
+    const faces = bundleFaces(mode, pageCount, Math.min(turned, next), Math.max(turned, next));
+    return [...at(next), ...faceImages(faces)];
+  };
 
   const needed = plan
     ? [
@@ -161,9 +171,7 @@ function neededImages({ mode }, book, plan) {
       ...faceImages(bundleFaces(mode, pageCount, plan.first, plan.end)),
       ...openImages(openSheets(mode, pageCount, plan.first, plan.end).pages),
     ]
-    : [turned, turned + 1, turned - 1]
-      .filter((count) => count >= 0 && count <= limit)
-      .flatMap(at);
+    : [...at(turned), ...beside(1), ...beside(-1)];
   return [...needed, ...SPINE_SIDES.map((side) => [null, side])];
 }
 
@@ -272,6 +280,7 @@ export function createScreenView(canvas) {
           progress: leaf.progress,
           speed: leaf.speed,
           sheets: leaf.sheets,
+          rigid: leaf.rigid,
           stack: leaf.stack,
           dpr,
           front,

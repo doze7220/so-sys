@@ -10,7 +10,8 @@ import { sheetsAt } from './stackView.js';
 /**
  * 画面の位置にあるもの。
  * @typedef {object} BookHit
- * @property {'stack' | 'page' | 'desk'} kind 本の厚み、ページ、机（本のないところ）のどれか
+ * @property {'stack' | 'page' | 'cover' | 'desk'} kind 本の厚み、ページ、閉じた本の表紙か裏表紙、
+ *   机（本のないところ）のどれか
  * @property {'left' | 'right'} [side] どちら側の厚みか（kind が 'stack' のときだけ）
  * @property {number} [grabbed] ページの外の端から、つかんだ所までの枚数（kind が 'stack' のときだけ。紙がなければ 0）
  * @property {boolean} [atSpine] 片面で、ページの右の端から feel.spineTap 以内なら true（kind が 'page' のときだけ）
@@ -25,6 +26,7 @@ import { sheetsAt } from './stackView.js';
  * ページの上は、端の近くでもページとする。
  * 片面で本を左へずらしている間の厚みは、右（読み終えた側）だけで、左の厚みの所と、読み終えた側の無地の紙の上は
  * 机と答える。
+ * 閉じている本は、表紙か裏表紙の上なら 'cover'、ほかは厚みの上も含めて机と答える。
  * @param {import('./screenView.js').Scene} scene 描いているもの。book が null のときは机と答える。
  *   grabbed は寝ている紙を数えるので、紙が動いていない状態で尋ねる
  * @param {number} x 横の位置（CSS ピクセル）
@@ -37,6 +39,11 @@ export function hitBook(scene, x, y) {
   const { layout, places, left, right, readSide } = bookPose(scene);
   const { mode, spineX, slots, pageHeight } = layout;
   const base = { spineX, shiftDistance: Math.abs(spineX - scene.layout.spineX) };
+  if (scene.book.closed) {
+    // 片面の裏表紙は読み終えた側の場所にあるので、すべての面で調べる
+    const covers = places.map(({ slot }) => slot);
+    return { kind: isOnPage({ ...layout, slots: covers }, x, y) ? 'cover' : 'desk', ...base };
+  }
   // 読み終えた側の紙は、ページとしては答えない
   const pageSlots = places.map(({ slot }) => slot).filter((slot) => slot !== readSide);
   if (isOnPage({ ...layout, slots: pageSlots }, x, y)) {
