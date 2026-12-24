@@ -116,9 +116,12 @@ export function startBook({ canvas, bookDir, onDraw }) {
   });
 
   const fingerInput = createFingerInput({
+    getTurn: () => turn,
     getFingers: () => fingers,
     slide,
+    peek,
     requestDraw: loop.request,
+    wait: loop.wait,
   });
 
   const input = attachTurnInput({
