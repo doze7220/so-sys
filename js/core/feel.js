@@ -57,6 +57,12 @@ export const FEEL_ITEMS = Object.freeze([
   { key: 'peekMargin', label: 'ずらしたときの、画面の端との間', unit: 'mm', initial: 6, min: 0, max: 20, step: 1 },
   { key: 'peekTime', label: '本がずれる秒数', unit: '秒', initial: 0.3, min: 0.1, max: 1, step: 0.02 },
   { key: 'spineTap', label: '片面で、タップで戻る側を見せる右のふちの幅', unit: 'px', initial: 40, min: 12, max: 100, step: 2 },
+  { key: 'closedMin', label: '閉じた本の最低の厚み', unit: 'mm', initial: 1.5, min: 0.5, max: 3, step: 0.5 },
+  // closedMax の max は 7.5 より大きくしない。片面の配置は、ページの幅の 1.12 倍（約 70.6mm）を
+  // 画面の幅に収めるので、7.5mm までなら、閉じた本の全体（63mm＋厚み）がはみ出さない。
+  // view/layout.js の EDGE と SPINE_GAP を変えるときは、ここも見直す。
+  { key: 'closedMax', label: '閉じた本の最高の厚み', unit: 'mm', initial: 7, min: 3, max: 7.5, step: 0.5 },
+  { key: 'closedPages', label: '最高の厚みになるページ数', unit: 'ページ', initial: 400, min: 50, max: 1000, step: 50 },
 ].map((item) => Object.freeze(item)));
 
 /** いまの値の置き場。書き換えるのは setFeel と resetFeel だけ。 */
