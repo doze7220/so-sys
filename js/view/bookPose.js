@@ -1,10 +1,10 @@
 /**
- * @file 配置・本・めくり・ずらし・指から、本の各部（挟んだ指と紙の隙間を含む）をいま描く位置と、見せる厚みを求める
- * （描画はしない）。影の範囲（机と、めくっている紙の影）、本をずらすときの動かす幅、
+ * @file 配置・本・めくり・ずらし・指・覗きから、本の各部（挟んだ指、紙の隙間、覗いて浮かせた紙を含む）をいま描く位置と、
+ * 見せる厚みを求める（描画はしない）。影の範囲（机と、めくっている紙の影）、本をずらすときの動かす幅、
  * めくり終えるまでに綴じ目が動く幅も求める。
  */
 
-import { bundleFaces, openSheets, totalSheets } from '../book/sheetOrder.js';
+import { bundleFaces, openSheets, totalSheets, turnedSheets } from '../book/sheetOrder.js';
 import { feel } from '../core/feel.js';
 import { openFingerX, placeFingers, placeGaps } from './fingerPlace.js';
 import { closedSpineX, FOOT_ROOM, peekOffset, shiftLayout } from './layout.js';
@@ -44,7 +44,7 @@ const NO_OUTER = Object.freeze({ offset: 0, inset: 0 });
  */
 
 /**
- * めくっている紙の、いまの見え方。
+ * 浮いている紙（めくっている紙か、覗いて持ち上げた紙）の、いまの見え方。
  * @typedef {object} PoseLeaf
  * @property {number} progress 進み具合（0〜1）
  * @property {number} speed 紙の速さ（ページの幅/秒）
@@ -52,7 +52,8 @@ const NO_OUTER = Object.freeze({ offset: 0, inset: 0 });
  *   板だけが動くときは 1）
  * @property {boolean} rigid 硬い板（表紙か裏表紙を含む）なら true
  * @property {import('../book/sheetOrder.js').SheetFaces} faces 紙の表と裏のページ
- * @property {import('./stackView.js').Stack} stack 動いている紙を重ねた厚みの形
+ * @property {import('./stackView.js').Stack} stack 動いている紙を重ねた厚みの形（覗いている紙は、
+ *   左右の厚みが止まっているときのままなので、空の形）
  * @property {number} exit 紙が右へ倒れきるまでに、全体を右へずらして画面の外へ出す量（CSS ピクセル。ずらさないときは 0）。
  *   片面で本を左へずらしているとき（behind）は、読み終えた側の紙の位置まで動かす量になる
  * @property {{ left: number, right: number } | null} over 紙の影を落としてよい範囲の左右の端（CSS ピクセル）。
@@ -69,7 +70,7 @@ const NO_OUTER = Object.freeze({ offset: 0, inset: 0 });
  * @property {number} tipY いまの指の先の縦の位置。根元は tipY + length
  * @property {number} coverY 紙に隠れる境の縦の位置。これより下だけを描く
  * @property {number} alpha 濃さ（0〜1）
- * @property {boolean} above めくっている紙より上に描くなら true
+ * @property {boolean} above 浮いている紙より上に描くなら true
  */
 
 /**
@@ -85,7 +86,7 @@ const NO_OUTER = Object.freeze({ offset: 0, inset: 0 });
  *   （本を左へずらしたときは無地の紙、裏表紙を開け閉めするときと閉じたときは、その下の面か裏表紙。
  *   右の厚みは、この面の外の端に積まれる。ないときは null）
  * @property {PoseShadow[]} shadows 机に落ちる影。並びの順に描く
- * @property {PoseLeaf | null} leaf めくっている紙（めくっていなければ null）
+ * @property {PoseLeaf | null} leaf 浮いている紙（めくっても覗いてもいなければ null）
  * @property {PoseFinger[]} fingers 挟んだ指と、出し入れしている指（ページの大きい順。ないときは空）
  * @property {number | null} entryX いま開いているページに、これから挟む指を見せる横の位置（近い指を離す前の値。
  *   めくっている間と、閉じた本では null）
@@ -114,6 +115,26 @@ export function fingerTravel({ scale }) {
 }
 
 /**
+ * 覗いて持ち上げる紙を求める。覗く紙は、いま開いている所と、指のページを開く所の間の紙。
+ * 残りの側は左に寝た姿勢（進み具合 0）から、読み終えた側は右に寝た姿勢（1）から、覗いた度合いの分だけ起こす。
+ * 片面の読み終えた側は、画面の外に出ている紙を、feel.fingerPeekReturn まで戻す。
+ * @param {import('./screenView.js').Scene} scene 描くもの。book は null でないこと
+ * @returns {{ first: number, end: number, progress: number } | null} 浮かせる紙の範囲と進み具合
+ *   （覗いていないとき、めくっている間、本が閉じているとき、指のページがいま開いている所にあるときは null）
+ */
+function peekedLeaf({ layout: { mode }, book, turn, peek }) {
+  if (!peek || turn || book.closed) return null;
+  const turned = book.turned(mode);
+  const target = turnedSheets(mode, peek.page);
+  if (target === turned) return null;
+  if (target > turned) {
+    return { first: turned, end: target, progress: peek.amount * feel.fingerPeekLift };
+  }
+  const reach = mode === 'spread' ? feel.fingerPeekLift : feel.fingerPeekReturn;
+  return { first: target, end: turned, progress: 1 - peek.amount * reach };
+}
+
+/**
  * 本の各部の、いま描く位置と、見せる厚みを求める。状態は変えない。
  * 画面に描く側と、つかんだ所を答える側は、どちらもこの結果を使い、枚数や位置を数え直さない。
  *
@@ -128,10 +149,15 @@ export function fingerTravel({ scale }) {
  * 閉じた本と開け閉めの途中は、めくっていなければ book.closed、めくっていれば turn.board だけから決める。
  * 板をめくる間は、紙が右へ倒れた割合で、綴じ目の位置と、厚みの閉じ具合を混ぜる。進み具合が 0 と 1 のときは、
  * 開閉の前後で止まっているときの位置・厚み・影の範囲と同じになる。
+ *
+ * 指のページを覗いている間（scene.peek。めくっている間と閉じた本では無視する）は、下に見えるページと、
+ * 浮いている紙（leaf）と、指の above だけを、覗いて持ち上げた紙から決める。左右の厚み・綴じ目・影・指の位置・
+ * 紙の隙間は、止まっているときのまま。覗いた度合いが 0 のときは、止まっているときの絵と同じになる。
  * @param {import('./screenView.js').Scene} scene 描くもの。book は null でないこと
  * @returns {BookPose} いまの位置と枚数
  */
-export function bookPose({ layout: base, book, turn, shift, fingers, slide }) {
+export function bookPose(scene) {
+  const { layout: base, book, turn, shift, fingers, slide } = scene;
   const { mode, width } = base;
   const { pageCount } = book;
   const turned = book.turned(mode);
@@ -139,6 +165,9 @@ export function bookPose({ layout: base, book, turn, shift, fingers, slide }) {
   const first = turn?.first ?? turned;
   const end = turn?.end ?? turned;
   const { pages, stacks } = openSheets(mode, pageCount, first, end);
+  // 覗いて持ち上げる紙。下に見えるページだけに使い、厚みの枚数（stacks）には使わない
+  const peeked = peekedLeaf(scene);
+  const shownPages = peeked ? openSheets(mode, pageCount, peeked.first, peeked.end).pages : pages;
   const total = totalSheets(mode, pageCount);
 
   // 浮いている紙の枚数。板は数えない
@@ -207,8 +236,8 @@ export function bookPose({ layout: base, book, turn, shift, fingers, slide }) {
 
   // 面があるかは openSheets の鍵で決まる。鍵のない場所は入れない
   const places = (readSide ? [...slots, readSide] : slots)
-    .filter((slot) => Object.hasOwn(pages, slot.role))
-    .map((slot) => ({ slot, page: pages[slot.role] }));
+    .filter((slot) => Object.hasOwn(shownPages, slot.role))
+    .map((slot) => ({ slot, page: shownPages[slot.role] }));
   const over = places.length > 0 ? {
     left: Math.min(...places.map(({ slot }) => slot.x)),
     right: Math.max(...places.map(({ slot }) => slot.x + slot.width)),
@@ -361,14 +390,9 @@ export function bookPose({ layout: base, book, turn, shift, fingers, slide }) {
    */
   const gapped = (pose, list) => ({ ...pose, stack: { ...pose.stack, gaps: list } });
 
-  return {
-    layout,
-    places,
-    left: gapped(left, gaps.left),
-    right: right && gapped(right, gaps.right),
-    readSide,
-    shadows,
-    leaf: turn && {
+  let leaf = null;
+  if (turn) {
+    leaf = {
       progress: turn.progress,
       speed: turn.speed,
       sheets: Math.max(1, floating),
@@ -377,8 +401,36 @@ export function bookPose({ layout: base, book, turn, shift, fingers, slide }) {
       stack: { ...leafStack, gaps: gaps.band },
       exit,
       over,
-    },
-    fingers: placeFingers(fingerScene),
+    };
+  } else if (peeked) {
+    // 速さは 0（たわませない）。覗く紙の厚みは左右の厚みに残したままなので、帯は持たない
+    leaf = {
+      progress: peeked.progress,
+      speed: 0,
+      sheets: peeked.end - peeked.first,
+      rigid: false,
+      faces: bundleFaces(mode, pageCount, peeked.first, peeked.end),
+      stack: shape(0, 1),
+      exit,
+      over,
+    };
+  }
+
+  // 指の位置は止まっているときのままにし、浮かせた紙の表に乗る指（above）だけを、その紙の first で決める
+  const placed = placeFingers(fingerScene);
+  const shownFingers = peeked
+    ? placed.map((finger) => ({ ...finger, above: turnedSheets(mode, finger.page) === peeked.first }))
+    : placed;
+
+  return {
+    layout,
+    places,
+    left: gapped(left, gaps.left),
+    right: right && gapped(right, gaps.right),
+    readSide,
+    shadows,
+    leaf,
+    fingers: shownFingers,
     entryX: turn || closed ? null : openFingerX(layout),
   };
 }

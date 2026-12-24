@@ -131,7 +131,7 @@ function openImages(pages) {
 }
 
 /**
- * めくっている紙の画像の指定。表は右が、裏は左が綴じ目になる。
+ * 浮いている紙の画像の指定。表は右が、裏は左が綴じ目になる。
  * @param {import('../book/sheetOrder.js').SheetFaces} faces 紙の表と裏のページ
  * @returns {ImageSpec[]} 表、裏の順の指定
  */
@@ -198,7 +198,7 @@ export function createScreenView(canvas) {
   /**
    * 指を描く。指の位置は CSS ピクセルなので、その座標にして描き、ctx の状態は元に戻す。
    * @param {import('./bookPose.js').PoseFinger[]} fingers 指
-   * @param {boolean} above めくっている紙より上に描く指なら true、下に描く指なら false
+   * @param {boolean} above 浮いている紙より上に描く指なら true、下に描く指なら false
    * @param {number} dpr CSS ピクセル1つあたりの画面の画素数
    * @returns {void}
    */
@@ -213,23 +213,24 @@ export function createScreenView(canvas) {
 
   /**
    * この1コマで置くページの画像をそろえる。
-   * めくっていないときは、足りない画像をすべて作る。
-   * めくっている間は、作る画像を1コマに1枚までにする。足りない分は無地で代える（同じ綴じ目の側の無地が
+   * 浮いている紙（めくっている紙か、覗いて持ち上げた紙）がないときは、足りない画像をすべて作る。
+   * 浮いている紙がある間は、作る画像を1コマに1枚までにする。足りない分は無地で代える（同じ綴じ目の側の無地が
    * なければ、反対の側のもの）。無地がどちらの側もなければ、作る1枚を無地にする。何を作り、何で代えるかは
    * ここだけで決める。
    * @param {Scene} scene 描くもの。book は null でないこと
    * @param {ImageSpec[]} places 置く画像の指定。足りないときは、先に並べたものから作る
+   * @param {boolean} floating 浮いている紙があれば true（BookPose の leaf の有無）
    * @returns {{ taken: HTMLCanvasElement[], lacking: boolean }} taken は places の順の画像。
    *   lacking は無地で代えたものがあれば true
    */
-  function takeImages(scene, places) {
+  function takeImages(scene, places, floating) {
     /**
      * 指定の画像を返す。まだなければ作る。
      * @param {ImageSpec} place 画像の指定
      * @returns {HTMLCanvasElement} ページの画像
      */
     const get = ([number, spineSide]) => images.get(scene, number, spineSide);
-    if (!scene.turn) return { taken: places.map(get), lacking: false };
+    if (!floating) return { taken: places.map(get), lacking: false };
 
     /**
      * 指定の画像があるかを答える。ある画像は「使った」ことにするため、捨てられる順も後ろへ変わる。
@@ -259,7 +260,7 @@ export function createScreenView(canvas) {
      * 画面全体を描き直す。キャンバスの大きさも配置に合わせる。
      * ページは、画像を画素の整数の位置へ等倍で置く。
      * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、寝ている紙に挟んだ指、
-     * めくっている紙の影、めくっている紙、その紙の表に乗っている指。
+     * 浮いている紙の影、浮いている紙、その紙の表に乗っている指。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
      * @returns {boolean} 作りきれない画像を無地で代えたら true（次のコマで描き直す）
      */
@@ -291,7 +292,7 @@ export function createScreenView(canvas) {
       const { taken, lacking } = takeImages(scene, [
         ...places.map(({ slot, page }) => pageImage(slot.role, page)),
         ...(leaf ? faceImages(leaf.faces) : []),
-      ]);
+      ], leaf !== null);
       places.forEach(({ slot: { x, y } }, i) => {
         ctx.drawImage(taken[i], Math.round(x * dpr), Math.round(y * dpr));
       });
