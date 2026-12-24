@@ -1,10 +1,12 @@
 /**
- * @file 画面全体（机、本の下の影、本の厚み、各ページ、めくっている紙）を1枚のキャンバスに組み立てて描く。
+ * @file 画面全体（机、本の下の影、本の厚み、各ページ、指しおりの指、めくっている紙）を
+ * 1枚のキャンバスに組み立てて描く。
  */
 
 import { bundleFaces, openSheets, stepTurned } from '../book/sheetOrder.js';
 import { bookPose } from './bookPose.js';
 import { createDeskView } from './deskView.js';
+import { createFingerView } from './fingerView.js';
 import { drawLeaf } from './leafView.js';
 import { createPageImages } from './pageImages.js';
 import { drawStack } from './stackView.js';
@@ -191,6 +193,23 @@ export function createScreenView(canvas) {
   const ctx = canvas.getContext('2d');
   const desk = createDeskView();
   const images = createPageImages();
+  const fingerView = createFingerView();
+
+  /**
+   * 指を描く。指の位置は CSS ピクセルなので、その座標にして描き、ctx の状態は元に戻す。
+   * @param {import('./bookPose.js').PoseFinger[]} fingers 指
+   * @param {boolean} above めくっている紙より上に描く指なら true、下に描く指なら false
+   * @param {number} dpr CSS ピクセル1つあたりの画面の画素数
+   * @returns {void}
+   */
+  function drawFingers(fingers, above, dpr) {
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    for (const finger of fingers) {
+      if (finger.above === above) fingerView.draw(ctx, finger, dpr);
+    }
+    ctx.restore();
+  }
 
   /**
    * この1コマで置くページの画像をそろえる。
@@ -239,8 +258,8 @@ export function createScreenView(canvas) {
     /**
      * 画面全体を描き直す。キャンバスの大きさも配置に合わせる。
      * ページは、画像を画素の整数の位置へ等倍で置く。
-     * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、めくっている紙の影、
-     * めくっている紙。
+     * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、寝ている紙に挟んだ指、
+     * めくっている紙の影、めくっている紙、その紙の表に乗っている指。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
      * @returns {boolean} 作りきれない画像を無地で代えたら true（次のコマで描き直す）
      */
@@ -276,6 +295,7 @@ export function createScreenView(canvas) {
       places.forEach(({ slot: { x, y } }, i) => {
         ctx.drawImage(taken[i], Math.round(x * dpr), Math.round(y * dpr));
       });
+      drawFingers(pose.fingers, false, dpr);
       if (leaf) {
         const spine = Math.round(spineX * dpr);
         const [front, back] = taken.slice(places.length);
@@ -298,6 +318,7 @@ export function createScreenView(canvas) {
           exit: Math.round((spineX + leaf.exit) * dpr) - spine,
         });
       }
+      drawFingers(pose.fingers, true, dpr);
       ctx.restore();
       return lacking;
     },

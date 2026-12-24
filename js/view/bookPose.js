@@ -1,12 +1,13 @@
 /**
- * @file 配置・本・めくり・ずらしから、本の各部をいま描く位置と、見せる厚みを求める（描画はしない）。
- * 影の範囲（机に落ちる影と、めくっている紙の影を落としてよい範囲）と、本をずらすときの動かす幅、
+ * @file 配置・本・めくり・ずらし・指から、本の各部（挟んだ指を含む）をいま描く位置と、見せる厚みを求める
+ * （描画はしない）。影の範囲（机と、めくっている紙の影）、本をずらすときの動かす幅、
  * めくり終えるまでに綴じ目が動く幅も求める。
  */
 
 import { bundleFaces, openSheets, totalSheets } from '../book/sheetOrder.js';
 import { feel } from '../core/feel.js';
-import { closedSpineX, peekOffset, shiftLayout } from './layout.js';
+import { openFingerX, placeFingers } from './fingerPlace.js';
+import { closedSpineX, FOOT_ROOM, peekOffset, shiftLayout } from './layout.js';
 import { closedStack, stackLines } from './stackView.js';
 
 /** 厚みのない側の、影の外の端（広がりがない） */
@@ -59,6 +60,19 @@ const NO_OUTER = Object.freeze({ offset: 0, inset: 0 });
  */
 
 /**
+ * 描く指1本。長さと位置は CSS ピクセル。
+ * @typedef {object} PoseFinger
+ * @property {number} page 挟んだページ
+ * @property {number} x 指の中心の横の位置
+ * @property {number} width 指の太さ
+ * @property {number} length 指の先から根元までの長さ（抜けている度合いによらず一定）
+ * @property {number} tipY いまの指の先の縦の位置。根元は tipY + length
+ * @property {number} coverY 紙に隠れる境の縦の位置。これより下だけを描く
+ * @property {number} alpha 濃さ（0〜1）
+ * @property {boolean} above めくっている紙より上に描くなら true
+ */
+
+/**
  * 本の各部の、いま描く位置と枚数。
  * @typedef {object} BookPose
  * @property {import('./layout.js').Layout} layout 本を描く配置（本をずらしているときと、閉じた本・開け閉めの途中は、
@@ -72,6 +86,9 @@ const NO_OUTER = Object.freeze({ offset: 0, inset: 0 });
  *   右の厚みは、この面の外の端に積まれる。ないときは null）
  * @property {PoseShadow[]} shadows 机に落ちる影。並びの順に描く
  * @property {PoseLeaf | null} leaf めくっている紙（めくっていなければ null）
+ * @property {PoseFinger[]} fingers 挟んだ指と、出し入れしている指（ページの大きい順。ないときは空）
+ * @property {number | null} entryX いま開いているページに、これから挟む指を見せる横の位置（近い指を離す前の値。
+ *   めくっている間と、閉じた本では null）
  */
 
 /**
@@ -84,6 +101,16 @@ const NO_OUTER = Object.freeze({ offset: 0, inset: 0 });
 function closedThickness({ scale }, pageCount) {
   const rate = Math.min(1, pageCount / feel.closedPages);
   return (feel.closedMin + (feel.closedMax - feel.closedMin) * rate) * scale;
+}
+
+/**
+ * 指が、挟まった位置（抜けている度合い 0）からすっかり外（1）まで動く長さ。指の先から根元までの長さでもある。
+ * この長さはここだけで求める。
+ * @param {import('./layout.js').Layout} layout 配置
+ * @returns {number} 長さ（CSS ピクセル）
+ */
+export function fingerTravel({ scale }) {
+  return feel.fingerDepth * scale + FOOT_ROOM;
 }
 
 /**
@@ -104,7 +131,7 @@ function closedThickness({ scale }, pageCount) {
  * @param {import('./screenView.js').Scene} scene 描くもの。book は null でないこと
  * @returns {BookPose} いまの位置と枚数
  */
-export function bookPose({ layout: base, book, turn, shift }) {
+export function bookPose({ layout: base, book, turn, shift, fingers, slide }) {
   const { mode, width } = base;
   const { pageCount } = book;
   const turned = book.turned(mode);
@@ -312,6 +339,25 @@ export function bookPose({ layout: base, book, turn, shift }) {
       exit,
       over,
     },
+    fingers: placeFingers({
+      layout,
+      moved: layout.spineX - base.spineX,
+      first,
+      end,
+      turning: turn !== null,
+      lean,
+      fallen,
+      total,
+      stacks,
+      left,
+      right,
+      readShown: behind ? amount : 0,
+      share,
+      travel: fingerTravel(layout),
+      pages: fingers,
+      slide,
+    }),
+    entryX: turn || closed ? null : openFingerX(layout),
   };
 }
 

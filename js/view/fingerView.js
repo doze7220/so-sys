@@ -31,18 +31,7 @@ const BODY_OVERRUN = 9;
 /** 関節のしわ。[u の位置, v の片側の幅]（どちらも unit の倍率） */
 const CREASES = [[1.35, 0.3], [1.46, 0.22], [2.95, 0.26], [3.05, 0.18]];
 
-/**
- * 描く指1本。長さと位置は CSS ピクセル。
- * @typedef {object} Finger
- * @property {number} page 挟んだページ
- * @property {number} x 指の中心の横の位置
- * @property {number} width 指の太さ
- * @property {number} length 指の先から根元までの長さ（抜けている度合いによらず一定）
- * @property {number} tipY いまの指の先の縦の位置。根元は tipY + length
- * @property {number} coverY 紙に隠れる境の縦の位置。これより下だけを描く
- * @property {number} alpha 濃さ（0〜1）
- * @property {boolean} above めくっている紙より上に描くなら true
- */
+/** @typedef {import('./bookPose.js').PoseFinger} PoseFinger */
 
 /**
  * 指の輪郭の道を作る。根元の端は閉じない（輪郭の線を引かないため）。
@@ -149,7 +138,7 @@ function createPicture(width, length, dpr) {
 
 /**
  * 指の絵を描く部品を作る。絵は、太さ・長さ・dpr が変わったときだけ作り直す。
- * @returns {{ draw: (ctx: CanvasRenderingContext2D, finger: Finger, dpr: number) => void }} 指を描く部品
+ * @returns {{ draw: (ctx: CanvasRenderingContext2D, finger: PoseFinger, dpr: number) => void }} 指を描く部品
  */
 export function createFingerView() {
   /** @type {HTMLCanvasElement | null} 描いておいた指 */
@@ -161,7 +150,7 @@ export function createFingerView() {
     /**
      * 指を1本描く。coverY より下だけを描く。ctx の状態は元に戻す。
      * @param {CanvasRenderingContext2D} ctx 描く先（CSS ピクセルの座標で描ける状態にしておく）
-     * @param {Finger} finger 描く指
+     * @param {PoseFinger} finger 描く指
      * @param {number} dpr CSS ピクセル1つあたりの画面の画素数
      * @returns {void}
      */
