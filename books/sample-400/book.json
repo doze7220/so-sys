@@ -1,6 +1,7 @@
 {
   "id": "sample-400",
-  "title": "見本の本（400ページ）",
+  "title": "見本の本（四百ページ）",
+  "cover": { "leather": "#22304d" },
   "pages": [
     {"type": "number", "number": 1},
     {"type": "number", "number": 2},
