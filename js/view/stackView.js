@@ -46,7 +46,8 @@ const GAP_MAX_RATIO = 0.5;
  * @typedef {object} StackGap
  * @property {number} center 隙間の中心の、ページの外の端から外へ向かう距離（CSS ピクセル）。めくっている束の帯では、
  * 表が見えているときの距離
- * @property {number} width 紙の下の端での隙間の幅（CSS ピクセル。開き具合を掛けたあと。0 以下なら描かない）
+ * @property {number} width 紙の下の端での隙間の幅（CSS ピクセル。開き具合を、`gapAt` の戻り値では掛ける前、
+ * `Stack.gaps` では掛けたあと。0 以下なら描かない）
  */
 
 /**
