@@ -286,6 +286,8 @@ export function drawLeaf(ctx, leaf) {
       height: Math.round(outer.height),
       dpr,
       taper: Math.abs(lean),
+      // 裏の側に帯を描くときは、隙間の位置を帯の反対の端から測る
+      flip: !outerFront,
     });
   };
 

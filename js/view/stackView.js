@@ -1,5 +1,6 @@
 /**
  * @file 本の端に重なる紙の厚み（ページの外側に積まれた紙）の形を求めて描き、厚みの上の位置を枚数に訳す。
+ * 挟んだ所の紙の隙間の、開き具合を掛ける前の幅と中心を求め、隙間を描く。
  */
 
 import { feel } from '../core/feel.js';
@@ -22,6 +23,15 @@ const INSET_RATIO = 0.012;
 /** 片側の厚みに描く線の数の上限。本の紙の総数がこれを超えるときは、1本にまとめる枚数を増やす */
 const MAX_LINES = 120;
 
+/** 挟んだ所の隙間の色 */
+const GAP_COLOR = 'rgba(38,22,10,.8)';
+
+/** 隙間が消える高さ（紙の下の端から上へ、ページの高さに対する割合） */
+const GAP_RISE = 0.35;
+
+/** 開き具合を掛ける前の隙間の幅の上限（厚みの幅に対する割合） */
+const GAP_MAX_RATIO = 0.5;
+
 /**
  * 紙の端の線1本の位置。
  * @typedef {object} StackLine
@@ -32,11 +42,20 @@ const MAX_LINES = 120;
  */
 
 /**
+ * 厚みに開く、紙の隙間1つ。
+ * @typedef {object} StackGap
+ * @property {number} center 隙間の中心の、ページの外の端から外へ向かう距離（CSS ピクセル）。めくっている束の帯では、
+ * 表が見えているときの距離
+ * @property {number} width 紙の下の端での隙間の幅（CSS ピクセル。開き具合を掛けたあと。0 以下なら描かない）
+ */
+
+/**
  * 片側に積まれた紙の形。
  * @typedef {object} Stack
  * @property {number} sheetWidth 紙1枚の幅（CSS ピクセル。広げる倍率を掛けたあと。紙がなければ 0）
  * @property {number} thickness 厚みの幅（CSS ピクセル。広げる倍率を掛けたあと）
  * @property {StackLine[]} lines 紙の端の線。内側から外側の順で、最後が厚みの外の端（紙がなければ空）
+ * @property {StackGap[]} gaps 挟んだ所の紙の隙間（ないときは空）
  */
 
 /**
@@ -54,7 +73,7 @@ const MAX_LINES = 120;
  * @returns {Stack} 積まれた紙の形
  */
 export function stackLines({ mode, dpr, pageWidth, edgeWidth }, sheets, total, widen = 1) {
-  if (sheets <= 0 || total <= 0) return { sheetWidth: 0, thickness: 0, lines: [] };
+  if (sheets <= 0 || total <= 0) return { sheetWidth: 0, thickness: 0, lines: [], gaps: [] };
 
   // 片面の1ページは紙の半分なので、幅も半分にする（画面を回しても本全体の厚みが変わらない）
   const natural = (feel.sheetOffset / 100) * pageWidth / (mode === 'spread' ? 1 : 2);
@@ -104,6 +123,7 @@ export function stackLines({ mode, dpr, pageWidth, edgeWidth }, sheets, total, w
     sheetWidth: sheetWidth * widen,
     thickness: Math.min(sheets * sheetWidth, edgeWidth) * widen,
     lines,
+    gaps: [],
   };
 }
 
@@ -139,7 +159,23 @@ export function sheetsAt({ sheetWidth }, sheets, distance) {
 }
 
 /**
+ * 挟んだ所の隙間の、開き具合を掛ける前の幅と中心を求める。描画はしない。
+ * 隙間の幅と中心はここだけで求める（開き具合は、呼ぶ側が幅に掛ける）。
+ * 中心は、隙間が厚みの中に収まる範囲へ丸める。厚みの幅は変えない。
+ * @param {Stack} stack 積まれた紙の形（stackLines か closedStack の結果）
+ * @param {number} sheets ページの外の端から、挟んだ所までの紙の枚数。小数でもよい
+ * @param {number} scale 紙面の 1mm あたりの CSS ピクセル
+ * @returns {StackGap} 隙間。厚みがなければ幅も中心も 0
+ */
+export function gapAt({ sheetWidth, thickness }, sheets, scale) {
+  const width = Math.max(0, Math.min(feel.fingerGap * scale, thickness * GAP_MAX_RATIO));
+  const center = Math.min(thickness - width / 2, Math.max(width / 2, sheets * sheetWidth));
+  return { center, width };
+}
+
+/**
  * 片側の積まれた紙を描く。座標は画素で指定する。
+ * 紙の端の線を描いたあとに、隙間（stack.gaps）を、厚みの幅の中だけに描く。
  * @param {CanvasRenderingContext2D} ctx 描く先（座標の変換は画素の単位）
  * @param {Stack} stack 積まれた紙の形
  * @param {object} side 描く側
@@ -149,9 +185,12 @@ export function sheetsAt({ sheetWidth }, sheets, distance) {
  * @param {number} side.height ページの高さ（画素）
  * @param {number} side.dpr CSS ピクセル1つあたりの画面の画素数
  * @param {number} [side.taper] 上下を短くする量へ掛ける係数
+ * @param {boolean} [side.flip] 隙間の位置を、厚みの反対の端から測るなら true（めくっている束の帯で、裏が見えるとき）
  * @returns {void}
  */
-export function drawStack(ctx, { lines }, { edge, direction, top, height, dpr, taper = 1 }) {
+export function drawStack(ctx, { lines, gaps }, { edge, direction, top, height, dpr, taper = 1, flip = false }) {
+  // 塗った帯の、外の側の位置（画素）と、上下を短くした長さ（画素）。内側から順
+  const bands = [];
   // 1本前に描いた線の位置（画素）。まだ描いていなければ -1
   let drawn = -1;
   // 内側から順に、1本前の線からこの線までの帯だけを塗る
@@ -176,5 +215,45 @@ export function drawStack(ctx, { lines }, { edge, direction, top, height, dpr, t
     ctx.fillStyle = `rgba(${LINE_RGB},${LINE_ALPHA * strength})`;
     ctx.fillRect(direction < 0 ? outer : outer - LINE_PIXELS, y, LINE_PIXELS, length);
     drawn = offset;
+    bands.push({ offset, inset });
   }
+  if (gaps.length && drawn > 0) drawGaps(ctx, gaps, bands, { edge, direction, top, height, dpr, flip });
+}
+
+/**
+ * 積まれた紙の隙間を描く。紙の下の端で隙間の幅を持ち、上へ行くほど細くなる、暗いくさびの形にする。
+ * 厚みの幅（いちばん外の帯まで）の中だけに描く。
+ * @param {CanvasRenderingContext2D} ctx 描く先（座標の変換は画素の単位）
+ * @param {StackGap[]} gaps 隙間
+ * @param {{ offset: number, inset: number }[]} bands 塗った帯（drawStack が塗ったもの。内側から順で、空でない）
+ * @param {object} side 描く側（drawStack の side と同じ。taper は bands に掛けてある）
+ * @returns {void}
+ */
+function drawGaps(ctx, gaps, bands, { edge, direction, top, height, dpr, flip }) {
+  const extent = bands.at(-1).offset;
+
+  /**
+   * 紙の下の端の縦の位置を、その場所の帯に合わせて求める。
+   * @param {number} distance ページの外の端からの距離（画素）
+   * @returns {number} 縦の位置（画素）
+   */
+  const bottomAt = (distance) => top + height - (bands.find((band) => band.offset >= distance) ?? bands.at(-1)).inset;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(Math.min(edge, edge + direction * extent), top, extent, height);
+  ctx.clip();
+  ctx.fillStyle = GAP_COLOR;
+  for (const { center, width } of gaps) {
+    if (width <= 0) continue;
+    const middle = flip ? extent - center * dpr : center * dpr;
+    const half = (width * dpr) / 2;
+    ctx.beginPath();
+    ctx.moveTo(edge + direction * (middle - half), bottomAt(middle - half));
+    ctx.lineTo(edge + direction * middle, bottomAt(middle) - height * GAP_RISE);
+    ctx.lineTo(edge + direction * (middle + half), bottomAt(middle + half));
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
 }
