@@ -1,6 +1,6 @@
 /**
  * @file 画面の大きさから、片面・見開きと、ページや綴じ目など各部の位置と大きさを決める。
- * 本を横へずらすときの、動かす幅と動かした配置も、ここで求める。
+ * 本を横へずらすときの動かす幅と動かした配置、閉じた本の綴じ目の位置も、ここで求める。
  */
 
 import { PAGE_RATIO, PAGE_WIDTH } from '../core/pageSpec.js';
@@ -174,6 +174,19 @@ export function peekOffset({ slots, spineX, pageWidth, width }, side, reach, mar
     return Math.max(0, margin + reach - left);
   }
   return Math.max(0, spineX + pageWidth + reach + margin - width);
+}
+
+/**
+ * 閉じた本の綴じ目の横の位置を求める。ページの幅と閉じた厚みを合わせた全体が、画面の中央に来る位置。
+ * 画素の境目には合わせない（本を動かすときに shiftLayout が合わせる）。
+ * @param {Layout} layout 配置。使うのは画面の幅とページの幅だけなので、ずらす前後どちらでもよい
+ * @param {'front' | 'back'} side 閉じている側（表紙が閉じていれば 'front'、裏表紙なら 'back'）
+ * @param {number} thickness 閉じた本の厚み（CSS ピクセル）
+ * @returns {number} 綴じ目の横の位置（CSS ピクセル）
+ */
+export function closedSpineX({ width, pageWidth }, side, thickness) {
+  const whole = pageWidth + thickness;
+  return side === 'front' ? (width + whole) / 2 : (width - whole) / 2;
 }
 
 /**

@@ -7,8 +7,11 @@ import { feel } from '../core/feel.js';
 /** 積まれた紙の地の色 */
 const STACK_COLOR = '#d8c299';
 
-/** 紙の端の線の色 */
-const LINE_COLOR = 'rgba(86,56,28,.6)';
+/** 紙の端の線の色（赤・緑・青） */
+const LINE_RGB = '86,56,28';
+
+/** 濃さが 1 の線の不透明度 */
+const LINE_ALPHA = 0.6;
 
 /** 紙の端の線の太さ（画素） */
 const LINE_PIXELS = 1;
@@ -24,6 +27,8 @@ const MAX_LINES = 120;
  * @typedef {object} StackLine
  * @property {number} offset ページの外の端から、線の外側までの横の距離（CSS ピクセル。画素の境目の値。広げる倍率を掛けたあと）
  * @property {number} inset 上下それぞれを、ページより短くする長さ（CSS ピクセル。画素の境目の値）
+ * @property {number} strength 線の濃さ（0〜1。0 の線は描かない）。厚みを狭めて線の間隔が詰まるときだけ
+ * 1 より小さくなる。外の端の線は常に 1
  */
 
 /**
@@ -40,10 +45,12 @@ const MAX_LINES = 120;
  * 複数枚を1本の線にまとめるのは、幅を縮めたときと、本の紙の総数が MAX_LINES を超えるときだけ。
  * widen は厚みを横へ広げるだけで、まとめる枚数（線の数）と上下を短くする量は、広げる前の幅から決める
  * （広げる途中で線の数が変わらない）。
+ * widen が 1 より小さく、線の間隔が詰まるときは、線を間引くように薄くする（線の色で塗りつぶれないように）。
+ * 外の端から j 番目の線は、j を2で割り切れる回数が少ないものから先に薄くなる。widen が 1 以上なら、すべて濃さ 1。
  * @param {import('./layout.js').Layout} layout 配置
  * @param {number} sheets この側に積まれた紙の枚数。小数でもよい
  * @param {number} total 本の紙の総数
- * @param {number} [widen] 厚みを横へ広げる倍率
+ * @param {number} [widen] 厚みを横へ広げる倍率（1 より小さければ狭める）
  * @returns {Stack} 積まれた紙の形
  */
 export function stackLines({ mode, dpr, pageWidth, edgeWidth }, sheets, total, widen = 1) {
@@ -65,6 +72,22 @@ export function stackLines({ mode, dpr, pageWidth, edgeWidth }, sheets, total, w
    */
   const snap = (value) => Math.round(value * dpr) / dpr;
 
+  // 広げる前の線の間隔と、線を薄くし始める間隔の基準
+  const spacing = group * sheetWidth;
+  const baseSpacing = Math.min(feel.lineGap, spacing);
+
+  /**
+   * 外の端から数えた順番に応じて、線の濃さを求める。
+   * @param {number} index 外の端の線を 0 とした順番
+   * @returns {number} 0〜1 の濃さ
+   */
+  const strengthOf = (index) => {
+    if (index === 0) return 1;
+    // index & -index は、index を割り切れる最大の2の累乗
+    const ratio = (2 * (index & -index) * spacing * widen) / baseSpacing;
+    return Math.min(1, Math.max(0, ratio - 1));
+  };
+
   const lines = [];
   // 外の端に必ず1本置くため、外側から数える
   for (let count = sheets; count > 0; count -= group) {
@@ -72,6 +95,7 @@ export function stackLines({ mode, dpr, pageWidth, edgeWidth }, sheets, total, w
     lines.push({
       offset: snap(offset * widen),
       inset: snap((offset / edgeWidth) * pageWidth * INSET_RATIO),
+      strength: strengthOf(lines.length),
     });
   }
   lines.reverse();
@@ -81,6 +105,25 @@ export function stackLines({ mode, dpr, pageWidth, edgeWidth }, sheets, total, w
     thickness: Math.min(sheets * sheetWidth, edgeWidth) * widen,
     lines,
   };
+}
+
+/**
+ * 閉じた本と、開け閉めの途中の、片側に積まれた紙の形を求める。描画はしない。
+ * 線の本数とまとめ方は stackLines と同じで、本全体（total 枚）の厚みが thickness になるように横へ狭める
+ * （広げる）。share で、開いているときの形（0）と閉じた本の形（1）の間を混ぜる。
+ * @param {import('./layout.js').Layout} layout 配置
+ * @param {number} sheets 形を求める紙の枚数（その側に見せる枚数か、めくっている束の枚数）。小数でもよい。
+ * 0 以下なら空の形になる
+ * @param {number} total 本の紙の総数
+ * @param {number} thickness 閉じた本の厚み（CSS ピクセル）
+ * @param {number} share 閉じている割合（0〜1）
+ * @returns {Stack} 積まれた紙の形
+ */
+export function closedStack(layout, sheets, total, thickness, share) {
+  const open = stackLines(layout, total, total).thickness;
+  // 紙のない本（total が 0 以下）は厚みが 0 なので、割らずに空の形を返す
+  const widen = open > 0 ? 1 + (thickness / open - 1) * share : 1;
+  return stackLines(layout, sheets, total, widen);
 }
 
 /**
@@ -112,10 +155,16 @@ export function drawStack(ctx, { lines }, { edge, direction, top, height, dpr, t
   // 1本前に描いた線の位置（画素）。まだ描いていなければ -1
   let drawn = -1;
   // 内側から順に、1本前の線からこの線までの帯だけを塗る
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     const offset = Math.round(line.offset * dpr);
     // 同じ位置の線が続くときは、いちばん内側（上下がいちばん長い）の1本だけを描く
     if (offset === drawn) continue;
+    // 濃さは、同じ位置の線のうちいちばん濃いものにする（外の端の線が薄くならないように）
+    let { strength } = line;
+    for (let next = index + 1; next < lines.length && Math.round(lines[next].offset * dpr) === offset; next += 1) {
+      strength = Math.max(strength, lines[next].strength);
+    }
+    if (strength <= 0) continue;
     const inset = Math.round(line.inset * taper * dpr);
     const inner = edge + direction * Math.max(drawn, 0);
     const outer = edge + direction * offset;
@@ -124,7 +173,7 @@ export function drawStack(ctx, { lines }, { edge, direction, top, height, dpr, t
 
     ctx.fillStyle = STACK_COLOR;
     ctx.fillRect(Math.min(inner, outer), y, Math.abs(outer - inner), length);
-    ctx.fillStyle = LINE_COLOR;
+    ctx.fillStyle = `rgba(${LINE_RGB},${LINE_ALPHA * strength})`;
     ctx.fillRect(direction < 0 ? outer : outer - LINE_PIXELS, y, LINE_PIXELS, length);
     drawn = offset;
   }
