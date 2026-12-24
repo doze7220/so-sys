@@ -10,7 +10,8 @@
 
 /**
  * ページの種類の名前。
- * 本のファイルに書けるのは NUMBER と TEXT の2つ。BLANK と ENDPAPER はエンジンの中だけで使う。
+ * 本のファイルに書けるのは NUMBER と TEXT の2つ。BLANK と ENDPAPER と COVER はエンジンの中だけで使う
+ * （本のファイルに "type": "cover" と書いても、知らない種類とする）。
  * @readonly
  * @enum {string}
  */
@@ -23,4 +24,6 @@ export const PAGE_KIND = Object.freeze({
   BLANK: 'blank',
   /** 見返し */
   ENDPAPER: 'endpaper',
+  /** 表紙と裏表紙 */
+  COVER: 'cover',
 });
