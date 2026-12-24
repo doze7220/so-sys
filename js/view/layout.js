@@ -1,0 +1,140 @@
+/**
+ * @file 画面の大きさから、片面・見開きと、ページを置く位置と大きさを決める。
+ */
+
+import { PAGE_RATIO, PAGE_WIDTH } from '../core/pageSpec.js';
+
+/*
+ * 画面の大きさと devicePixelRatio は、このファイルだけで読む。
+ * ほかの場所で innerWidth・innerHeight・devicePixelRatio を読まない。
+ * 長さの単位は CSS ピクセル。
+ */
+
+/** 本の厚みを描くために小口の外に残す幅（ページの幅に対する割合。7mm 分） */
+const EDGE = 7 / PAGE_WIDTH;
+
+/** 片面で、綴じ目の右に残す幅（ページの幅に対する割合） */
+const SPINE_GAP = 0.009;
+
+/** 丸めで切り捨てるときに、浮動小数点の誤差で1画素小さくならないための余裕（画素） */
+const ROUNDING_SLACK = 1e-6;
+
+/**
+ * 画面の大きさ。
+ * @typedef {object} Screen
+ * @property {number} width 表示領域の幅（CSS ピクセル）
+ * @property {number} height 表示領域の高さ（CSS ピクセル）
+ * @property {number} dpr CSS ピクセル1つあたりの画面の画素数
+ */
+
+/**
+ * ページ1枚を置く場所。
+ * @typedef {object} Slot
+ * @property {'right' | 'left' | 'single'} role 見開きの右、見開きの左、片面のどれか
+ * @property {number} x ページの左端
+ * @property {number} y ページの上端
+ * @property {number} width ページの幅
+ * @property {number} height ページの高さ
+ * @property {'left' | 'right'} spineSide ページのどちら側が綴じ目か
+ */
+
+/**
+ * 画面への配置。
+ * @typedef {object} Layout
+ * @property {'spread' | 'single'} mode 見開きか片面か
+ * @property {number} width 表示領域の幅
+ * @property {number} height 表示領域の高さ
+ * @property {number} dpr CSS ピクセル1つあたりの画面の画素数
+ * @property {number} scale 紙面の 1mm あたりの CSS ピクセル
+ * @property {number} pageWidth ページの幅
+ * @property {number} pageHeight ページの高さ
+ * @property {Slot[]} slots ページを置く場所（見開きは右・左の順に2つ、片面は1つ）
+ */
+
+/**
+ * いまの画面の大きさを読む。
+ * @returns {Screen} 画面の大きさ
+ */
+export function readScreen() {
+  return { width: innerWidth, height: innerHeight, dpr: devicePixelRatio || 1 };
+}
+
+/**
+ * 画面の大きさか devicePixelRatio が変わるたびに知らせる。
+ * 1回の変化で2回知らせることがある。
+ * @param {() => void} onChange 変わったときに呼ぶ
+ * @returns {void}
+ */
+export function watchScreen(onChange) {
+  /**
+   * いまの devicePixelRatio から変わるのを1回だけ待つ。
+   * 条件の文に値が入るため、変わるたびに登録し直す。
+   * @returns {void}
+   */
+  function watchResolution() {
+    const query = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+    query.addEventListener('change', () => {
+      watchResolution();
+      onChange();
+    }, { once: true });
+  }
+
+  addEventListener('resize', () => onChange());
+  watchResolution();
+}
+
+/**
+ * 画面の大きさから配置を求める。横が縦より長ければ見開き、ほかは片面にする。
+ * ページは縦横比を保ったまま、画面に収まる最大の大きさにし、厚みの幅と合わせて中央に置く。
+ * ページの左上と大きさは、dpr を掛けると整数になる値へ切り捨てる。
+ * @param {Screen} screen 画面の大きさ
+ * @returns {Layout} 配置
+ */
+export function computeLayout(screen) {
+  const { width, height, dpr } = screen;
+  const mode = width > height ? 'spread' : 'single';
+
+  /**
+   * 画面の画素の境目に合うように切り捨てる。
+   * @param {number} value 長さか位置（CSS ピクセル）
+   * @returns {number} 切り捨てた値（CSS ピクセル）
+   */
+  const snap = (value) => Math.floor(value * dpr + ROUNDING_SLACK) / dpr;
+
+  // ページの幅を 1 としたときの、厚みの幅とページを合わせた全体の幅
+  const span = mode === 'spread' ? 2 * (1 + EDGE) : 1 + EDGE + SPINE_GAP;
+  const fitWidth = Math.min(width / span, height / PAGE_RATIO);
+  const pageWidth = snap(fitWidth);
+  // 高さは丸める前の幅から求める（丸めた幅から求めると、画面の高さいっぱいに届かない）
+  const pageHeight = snap(fitWidth * PAGE_RATIO);
+  const left = (width - pageWidth * span) / 2;
+  const x = snap(left + pageWidth * EDGE);
+  const y = snap((height - pageHeight) / 2);
+
+  /**
+   * ページ1枚を置く場所を作る。
+   * @param {Slot['role']} role 場所の役割
+   * @param {number} slotX ページの左端
+   * @param {Slot['spineSide']} spineSide 綴じ目の側
+   * @returns {Slot} 場所
+   */
+  const slot = (role, slotX, spineSide) => (
+    { role, x: slotX, y, width: pageWidth, height: pageHeight, spineSide }
+  );
+
+  // 右綴じなので、見開きの右のページは左側が綴じ目になる
+  const slots = mode === 'spread'
+    ? [slot('right', x + pageWidth, 'left'), slot('left', x, 'right')]
+    : [slot('single', x, 'right')];
+
+  return {
+    mode,
+    width,
+    height,
+    dpr,
+    scale: pageWidth / PAGE_WIDTH,
+    pageWidth,
+    pageHeight,
+    slots,
+  };
+}
