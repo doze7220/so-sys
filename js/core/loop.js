@@ -1,39 +1,91 @@
 /**
- * @file 頼まれたときだけ、次の画面の更新で1回描く。
+ * @file 頼まれたときと、動くものがある間だけ描き、止まったあとに準備の仕事を少しずつ回す。
  */
 
+/** 1回に進める時間の上限（秒）。更新の間が空いても、動きを一度に進めない */
+const MAX_DT = 0.05;
+
 /**
- * 描画ループを作る。動くものがない間は、何も予約しない。
+ * 描画ループを作る。描く依頼も準備の仕事もない間は、何も予約しない。
  * 時刻の取得と描画の予約はこのファイルだけで行う。
  * ほかの場所で requestAnimationFrame・performance.now・Date.now を呼ばない。
- * @param {() => void} draw 1回分の描画
- * @param {(count: number) => void} [onDraw] 描き終えるたびに、描いた回数の累計を渡して呼ぶ
- * @returns {{ request: () => void }} request は描き直しの依頼。予約済みなら何もしない
+ *
+ * 描く更新では step、draw、onDraw の順に呼ぶ。step が true の間は、次の更新でも描く。
+ * false になったら描くのをやめ、次の更新から、prepare が false を返すまで1回ずつ呼ぶ。
+ * @param {object} jobs ループで行う仕事
+ * @param {(dt: number) => boolean} jobs.step 動きを dt 秒進める（まだ動くなら true）。dt は前の更新からの秒数で、
+ *   動き始めの1回目は 0、上限は 0.05。状態を変えるのはここで行い、draw では変えない
+ * @param {() => void} jobs.draw 1回分の描画
+ * @param {() => boolean} jobs.prepare 次に使うものを1つ準備する（準備したら true、することがなければ false）。描画はしない
+ * @param {(count: number) => void} [jobs.onDraw] 描き終えるたびに、描いた回数の累計を渡して呼ぶ
+ * @returns {{ request: () => void }} request は描き直しの依頼。次の更新までに何度呼んでも、描くのは1回
  */
-export function createLoop(draw, onDraw) {
-  let pending = false;
+export function createLoop({ step, draw, prepare, onDraw }) {
+  /** 次の更新を予約済みなら true */
+  let scheduled = false;
+  /** 次の更新で描くなら true */
+  let drawing = false;
+  /** 描く依頼がなければ、次の更新で prepare を呼ぶなら true */
+  let preparing = false;
+  /** @type {number | null} 動きが続いているときの、前の更新の時刻（ミリ秒） */
+  let lastTime = null;
   let count = 0;
 
   /**
-   * 予約した1回分を描く。描く前に予約を解くので、描画が失敗しても次の依頼は受け付ける。
+   * 次の画面の更新を予約する。予約済みなら何もしない。
    * @returns {void}
    */
-  function frame() {
-    pending = false;
+  function schedule() {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(frame);
+  }
+
+  /**
+   * 予約した1回分を行う。仕事を呼ぶ前に予約を解くので、仕事が失敗しても次の依頼は受け付ける。
+   * @param {number} time この更新の時刻（ミリ秒）
+   * @returns {void}
+   */
+  function frame(time) {
+    scheduled = false;
+
+    if (!drawing) {
+      if (!preparing) return;
+      preparing = false;
+      if (prepare()) {
+        preparing = true;
+        schedule();
+      }
+      return;
+    }
+
+    const dt = lastTime === null ? 0 : Math.min((time - lastTime) / 1000, MAX_DT);
+    drawing = false;
+    preparing = false;
+    lastTime = null;
+
+    const moving = step(dt);
     draw();
     count += 1;
     if (onDraw) onDraw(count);
+
+    if (moving) {
+      lastTime = time;
+      drawing = true;
+    } else {
+      preparing = true;
+    }
+    schedule();
   }
 
   return {
     /**
-     * 次の画面の更新で draw を1回だけ呼ぶ予約をする。
+     * 次の画面の更新で描く予約をする。
      * @returns {void}
      */
     request() {
-      if (pending) return;
-      pending = true;
-      requestAnimationFrame(frame);
+      drawing = true;
+      schedule();
     },
   };
 }

@@ -33,7 +33,12 @@ export function startBook({ canvas, bookDir, onDraw }) {
   let openCount = 0;
 
   const screen = createScreenView(canvas);
-  const loop = createLoop(() => screen.draw({ layout, book, grid: PAGE_GRID }), onDraw);
+  const loop = createLoop({
+    step: () => false,
+    draw: () => screen.draw({ layout, book, grid: PAGE_GRID }),
+    prepare: () => false,
+    onDraw,
+  });
 
   /**
    * 本を読んで、1ページ目から表示する。読み終えるまでは、いまの表示のままにする。
