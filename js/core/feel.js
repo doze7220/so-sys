@@ -63,6 +63,22 @@ export const FEEL_ITEMS = Object.freeze([
   // view/layout.js の EDGE と SPINE_GAP を変えるときは、ここも見直す。
   { key: 'closedMax', label: '閉じた本の最高の厚み', unit: 'mm', initial: 7, min: 3, max: 7.5, step: 0.5 },
   { key: 'closedPages', label: '最高の厚みになるページ数', unit: 'ページ', initial: 400, min: 50, max: 1000, step: 50 },
+  { key: 'fingerMax', label: '挟める指の本数', unit: '本', initial: 2, min: 1, max: 4, step: 1 },
+  { key: 'fingerHold', label: '指の短い押しと長い押しを分ける時間', unit: '秒', initial: 0.4, min: 0.2, max: 1, step: 0.05 },
+  { key: 'fingerReach', label: '挟み始められる、下の縁から内側の幅', unit: 'mm', initial: 10, min: 0, max: 20, step: 1 },
+  { key: 'fingerZone', label: '挟み始められる、左の端からの幅', unit: 'ページの幅の倍率', initial: 0.5, min: 0.2, max: 1, step: 0.05 },
+  { key: 'fingerEnter', label: '指が挟まる深さ（滑らせる距離）', unit: 'px', initial: 24, min: 8, max: 80, step: 2 },
+  { key: 'fingerDepth', label: '挟んだ指の先が、紙の上へ出る長さ', unit: 'mm', initial: 6, min: 3, max: 14, step: 1 },
+  { key: 'fingerPull', label: '指が抜ける距離', unit: 'px', initial: 16, min: 8, max: 60, step: 2 },
+  { key: 'fingerGap', label: '挟んだ所の隙間の開き', unit: 'mm', initial: 2, min: 0.5, max: 5, step: 0.5 },
+  // fingerPeekLift の max は 0.5 未満にする。0.5 は紙が立つ所なので、覗く紙はその手前で止める。
+  { key: 'fingerPeekLift', label: '覗くときの、紙の持ち上がり', unit: '', initial: 0.4, min: 0.1, max: 0.45, step: 0.05 },
+  // fingerPeekReturn の min は 0.5 より大きくする。紙が綴じ目を越えないと、表が見えない。
+  { key: 'fingerPeekReturn', label: '片面で読み終えた側を覗くときの、紙の戻り', unit: '', initial: 0.75, min: 0.55, max: 0.9, step: 0.05 },
+  { key: 'fingerPeekTime', label: '覗く紙が持ち上がる秒数', unit: '秒', initial: 0.24, min: 0.06, max: 0.6, step: 0.02 },
+  { key: 'fingerTime', label: '指が入りきる・抜けきる秒数', unit: '秒', initial: 0.18, min: 0.06, max: 0.6, step: 0.02 },
+  { key: 'fingerTouch', label: '指に触れられる幅の下限', unit: 'px', initial: 44, min: 24, max: 80, step: 2 },
+  { key: 'fingerSpace', label: '近い指を離す間隔', unit: 'px', initial: 40, min: 20, max: 80, step: 2 },
 ].map((item) => Object.freeze(item)));
 
 /** いまの値の置き場。書き換えるのは setFeel と resetFeel だけ。 */
