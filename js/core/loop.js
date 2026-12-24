@@ -1,5 +1,5 @@
 /**
- * @file 頼まれたときと、動くものがある間だけ描き、止まったあとに準備の仕事を少しずつ回す。
+ * @file 頼まれたときと、動くものや描き残しがある間だけ描き、止まったあとや頼まれたときに準備の仕事を少しずつ回す。
  */
 
 /** 1回に進める時間の上限（秒）。更新の間が空いても、動きを一度に進めない */
@@ -10,15 +10,16 @@ const MAX_DT = 0.05;
  * 時刻の取得と描画の予約はこのファイルだけで行う。
  * ほかの場所で requestAnimationFrame・performance.now・Date.now を呼ばない。
  *
- * 描く更新では step、draw、onDraw の順に呼ぶ。step が true の間は、次の更新でも描く。
- * false になったら描くのをやめ、次の更新から、prepare が false を返すまで1回ずつ呼ぶ。
+ * 描く更新では step、draw、onDraw の順に呼ぶ。step か draw が true の間は、次の更新でも描く。
+ * 両方が false になったら描くのをやめ、次の更新から、prepare が false を返すまで1回ずつ呼ぶ。
  * @param {object} jobs ループで行う仕事
  * @param {(dt: number) => boolean} jobs.step 動きを dt 秒進める（まだ動くなら true）。dt は前の更新からの秒数で、
  *   動き始めの1回目は 0、上限は 0.05。状態を変えるのはここで行い、draw では変えない
- * @param {() => void} jobs.draw 1回分の描画
+ * @param {() => boolean} jobs.draw 1回分の描画（描き残しがあれば true。step が false でも次の更新で描く）
  * @param {() => boolean} jobs.prepare 次に使うものを1つ準備する（準備したら true、することがなければ false）。描画はしない
  * @param {(count: number) => void} [jobs.onDraw] 描き終えるたびに、描いた回数の累計を渡して呼ぶ
- * @returns {{ request: () => void }} request は描き直しの依頼。次の更新までに何度呼んでも、描くのは1回
+ * @returns {{ request: () => void, prepare: () => void }} request は描き直しの依頼。次の更新までに何度呼んでも、
+ *   描くのは1回。prepare は準備だけの依頼
  */
 export function createLoop({ step, draw, prepare, onDraw }) {
   /** 次の更新を予約済みなら true */
@@ -65,12 +66,13 @@ export function createLoop({ step, draw, prepare, onDraw }) {
     lastTime = null;
 
     const moving = step(dt);
-    draw();
+    const unfinished = draw();
     count += 1;
     if (onDraw) onDraw(count);
 
-    if (moving) {
-      lastTime = time;
+    // 描き残しを埋めるだけの更新は、動きの続きではないので、時刻を持ち越さない
+    if (moving) lastTime = time;
+    if (moving || unfinished) {
       drawing = true;
     } else {
       preparing = true;
@@ -85,6 +87,17 @@ export function createLoop({ step, draw, prepare, onDraw }) {
      */
     request() {
       drawing = true;
+      schedule();
+    },
+
+    /**
+     * 描かずに、準備の仕事だけを頼む。次の画面の更新から、jobs.prepare が false を返すまで1回ずつ呼ぶ。
+     * 描く予約があるときは何もしない（描いたあとに準備へ進むため）。
+     * @returns {void}
+     */
+    prepare() {
+      if (drawing) return;
+      preparing = true;
       schedule();
     },
   };

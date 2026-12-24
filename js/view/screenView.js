@@ -2,7 +2,7 @@
  * @file 画面全体（机、本の下の影、本の厚み、各ページ、めくっている紙）を1枚のキャンバスに組み立てて描く。
  */
 
-import { maxTurned, openSheets, turnedSheets } from '../book/sheetOrder.js';
+import { bundleFaces, maxTurned, openSheets, turnedSheets } from '../book/sheetOrder.js';
 import { bookPose } from './bookPose.js';
 import { createDeskView } from './deskView.js';
 import { drawLeaf } from './leafView.js';
@@ -17,6 +17,9 @@ const SHADOW_BLUR = 34;
 
 /** 本の下の影を下へずらす量（CSS ピクセル） */
 const SHADOW_OFFSET_Y = 14;
+
+/** 綴じ目の側のすべて（無地の画像は、この側ごとにある） */
+const SPINE_SIDES = Object.freeze(['left', 'right']);
 
 /**
  * キャンバスの画素数と表示の大きさを配置に合わせる。
@@ -80,6 +83,13 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, leftStack, rightStack) 
  * @property {Readonly<import('../book/pageTurn.js').ActiveTurn> | null} turn めくっている紙（めくっていなければ null）
  * @property {{ chars: number, lines: number }} grid 字数・行数
  * @property {boolean} fontLoaded 本の書体を読み終えていれば true
+ * @property {Readonly<import('../book/pageTurn.js').TurnPlan> | null} plan これから引き始めるかもしれない紙（なければ null）。
+ *   画像を先に作るためだけに使う。いま読んでいるページと layout の mode で作ったものだけを渡す
+ */
+
+/**
+ * 画像1枚の指定。ページ番号（無地は null）と、綴じ目の側の組。
+ * @typedef {[number | null, 'left' | 'right']} ImageSpec
  */
 
 /**
@@ -94,27 +104,55 @@ function pagesAt(mode, pageCount, turned) {
 }
 
 /**
- * いまの状態と、そのすぐ前後の状態で使うページの画像の一覧。いまの状態のものを先に並べる。
- * 片面では、紙の無地の裏も加える。
+ * 下に見えるページの画像の指定。
+ * @param {import('./layout.js').Slot[]} slots ページを置く場所
+ * @param {{ right?: number, left?: number, single?: number }} pages 場所の役割ごとのページ番号
+ * @returns {ImageSpec[]} slots の順の指定
+ */
+function slotImages(slots, pages) {
+  return slots.map(({ role, spineSide }) => [pages[role], spineSide]);
+}
+
+/**
+ * めくっている紙の画像の指定。表は右が、裏は左が綴じ目になる。
+ * @param {import('../book/sheetOrder.js').SheetFaces} faces 紙の表と裏のページ
+ * @returns {ImageSpec[]} 表、裏の順の指定
+ */
+function faceImages({ front, back }) {
+  return [[front, 'right'], [back, 'left']];
+}
+
+/**
+ * 止まっている間に作っておくページの画像の一覧。先に使うものから並べる。
+ * plan があるときは、いまのページ、plan の紙の表と裏、その下に見えるページ。
+ * ないときは、いまの状態と、1枚めくった前後の状態のページ。
+ * どちらも、最後に両方の綴じ目の無地を加える。
  * @param {import('./layout.js').Layout} layout 配置
  * @param {import('../book/bookState.js').BookState} book 本の状態（読むだけ）
- * @returns {Array<[number | null, 'left' | 'right']>} ページ番号（無地は null）と綴じ目の側の組
+ * @param {Scene['plan']} plan これから引き始めるかもしれない紙
+ * @returns {ImageSpec[]} 画像の指定（同じものが2度入ることがある）
  */
-function neededImages({ mode, slots }, book) {
+function neededImages({ mode, slots }, book, plan) {
   const { pageCount } = book;
   const turned = turnedSheets(mode, book.current);
   const limit = maxTurned(mode, pageCount);
+  /**
+   * めくり終えた枚数が count のときに見えるページの画像の指定。
+   * @param {number} count めくり終えた枚数
+   * @returns {ImageSpec[]} slots の順の指定
+   */
+  const at = (count) => slotImages(slots, pagesAt(mode, pageCount, count));
 
-  /** @type {Array<[number | null, 'left' | 'right']>} */
-  const needed = [turned, turned + 1, turned - 1]
-    .filter((count) => count >= 0 && count <= limit)
-    .flatMap((count) => {
-      const pages = pagesAt(mode, pageCount, count);
-      return slots.map(({ role, spineSide }) => [pages[role], spineSide]);
-    });
-  // 片面の紙の裏は、表のページと逆の側が綴じ目になる
-  if (mode === 'single') needed.push([null, 'left']);
-  return needed;
+  const needed = plan
+    ? [
+      ...at(turned),
+      ...faceImages(bundleFaces(mode, plan.first, plan.end)),
+      ...slotImages(slots, openSheets(mode, pageCount, plan.first, plan.end).pages),
+    ]
+    : [turned, turned + 1, turned - 1]
+      .filter((count) => count >= 0 && count <= limit)
+      .flatMap(at);
+  return [...needed, ...SPINE_SIDES.map((side) => [null, side])];
 }
 
 /**
@@ -122,14 +160,57 @@ function neededImages({ mode, slots }, book) {
  * 描画の中では本の状態を読むだけで、状態を変える口（goTo など）は呼ばない。
  * @param {HTMLCanvasElement} canvas 画面のキャンバス
  * @returns {{
- *   draw: (scene: Scene) => void,
+ *   draw: (scene: Scene) => boolean,
  *   prepare: (scene: Scene) => boolean
- * }} draw は画面全体を描き直す。prepare は次に使うページの画像を1枚作る
+ * }} draw は画面全体を描き直す（描き残しがあれば true）。prepare は次に使うページの画像を1枚作る
  */
 export function createScreenView(canvas) {
   const ctx = canvas.getContext('2d');
   const desk = createDeskView();
   const images = createPageImages();
+
+  /**
+   * この1コマで置くページの画像をそろえる。
+   * めくっていないときは、足りない画像をすべて作る。
+   * めくっている間は、作る画像を1コマに1枚までにする。足りない分は無地で代える（同じ綴じ目の側の無地が
+   * なければ、反対の側のもの）。無地がどちらの側もなければ、作る1枚を無地にする。何を作り、何で代えるかは
+   * ここだけで決める。
+   * @param {Scene} scene 描くもの。book は null でないこと
+   * @param {ImageSpec[]} places 置く画像の指定。足りないときは、先に並べたものから作る
+   * @returns {{ taken: HTMLCanvasElement[], lacking: boolean }} taken は places の順の画像。
+   *   lacking は無地で代えたものがあれば true
+   */
+  function takeImages(scene, places) {
+    /**
+     * 指定の画像を返す。まだなければ作る。
+     * @param {ImageSpec} place 画像の指定
+     * @returns {HTMLCanvasElement} ページの画像
+     */
+    const get = ([number, spineSide]) => images.get(scene, number, spineSide);
+    if (!scene.turn) return { taken: places.map(get), lacking: false };
+
+    /**
+     * 指定の画像があるかを答える。ある画像は「使った」ことにするため、捨てられる順も後ろへ変わる。
+     * 画像は作らない。
+     * @param {ImageSpec} place 画像の指定
+     * @returns {boolean} 画像があれば true
+     */
+    const has = ([number, spineSide]) => images.keep(scene, number, spineSide);
+    // 作る前に、このコマで使う画像と、ある無地を、すべて「使った」ことにする（作るときに捨てられないように）
+    const missing = places.filter((place) => !has(place));
+    const blanks = SPINE_SIDES.filter((side) => has([null, side]));
+    if (missing.length > 0) get(blanks.length > 0 ? missing[0] : [null, missing[0][1]]);
+
+    let lacking = false;
+    const taken = places.map((place) => {
+      if (has(place)) return get(place);
+      lacking = true;
+      const [, spineSide] = place;
+      const other = SPINE_SIDES.find((side) => side !== spineSide);
+      return get([null, has([null, spineSide]) ? spineSide : other]);
+    });
+    return { taken, lacking };
+  }
 
   return {
     /**
@@ -137,14 +218,14 @@ export function createScreenView(canvas) {
      * ページは、画像を画素の整数の位置へ等倍で置く。
      * 描く順は、机、本の下の影、厚み、下に見えているページ、めくっている紙の影、めくっている紙。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
-     * @returns {void}
+     * @returns {boolean} 作りきれない画像を無地で代えたら true（次のコマで描き直す）
      */
     draw(scene) {
       const { layout, book } = scene;
       fitCanvas(canvas, layout);
       ctx.setTransform(layout.dpr, 0, 0, layout.dpr, 0, 0);
       desk.draw(ctx, layout);
-      if (!book) return;
+      if (!book) return false;
 
       // 本の位置と枚数は bookPose が求める。ここでは描くだけにする
       const pose = bookPose(scene);
@@ -163,20 +244,25 @@ export function createScreenView(canvas) {
       if (right) {
         drawStack(ctx, right.stack, { ...side, edge: Math.round(right.edge * dpr), direction: 1 });
       }
-      for (const { role, x, y, spineSide } of slots) {
-        const image = images.get(scene, pages[role], spineSide);
-        ctx.drawImage(image, Math.round(x * dpr), Math.round(y * dpr));
-      }
+      // 下に見えているページ、紙の表、紙の裏の順。画像が足りないときは、この順に作る
+      const { taken, lacking } = takeImages(scene, [
+        ...slotImages(slots, pages),
+        ...(leaf ? faceImages(leaf.faces) : []),
+      ]);
+      slots.forEach(({ x, y }, i) => {
+        ctx.drawImage(taken[i], Math.round(x * dpr), Math.round(y * dpr));
+      });
       if (leaf) {
         const spine = Math.round(spineX * dpr);
+        const [front, back] = taken.slice(slots.length);
         drawLeaf(ctx, {
           progress: leaf.progress,
           speed: leaf.speed,
           sheets: leaf.sheets,
           stack: leaf.stack,
           dpr,
-          front: images.get(scene, leaf.faces.front, 'right'),
-          back: images.get(scene, leaf.faces.back, 'left'),
+          front,
+          back,
           spine,
           top: side.top,
           pages: {
@@ -189,23 +275,26 @@ export function createScreenView(canvas) {
         });
       }
       ctx.restore();
+      return lacking;
     },
 
     /**
-     * いまと、すぐ前後の状態で使うページの画像のうち、まだないものを1枚だけ作る。
+     * 次に使うページの画像（neededImages）のうち、まだないものを1枚だけ作る。
+     * 無地がどちらの側もないときは、ほかの画像より先に無地を作る。
      * 画面には描かない。本がないときと、めくっている間は、何もしない。
      * @param {Scene} scene 描くもの
      * @returns {boolean} 1枚作ったら true、作るものがなければ false
      */
     prepare(scene) {
-      const { layout, book, turn } = scene;
+      const { layout, book, turn, plan } = scene;
       if (!book || turn) return false;
 
       // 作る前に、ある画像すべてを「使った」ことにする（作るときに、必要な画像が捨てられないように）
-      const missing = neededImages(layout, book)
+      const missing = neededImages(layout, book, plan)
         .filter(([number, spineSide]) => !images.keep(scene, number, spineSide));
       if (missing.length === 0) return false;
-      const [number, spineSide] = missing[0];
+      const hasBlank = SPINE_SIDES.some((side) => images.keep(scene, null, side));
+      const [number, spineSide] = hasBlank ? missing[0] : [null, missing[0][1]];
       images.get(scene, number, spineSide);
       return true;
     },

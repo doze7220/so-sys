@@ -6,7 +6,7 @@ import { PAGE_KIND } from '../core/pageKind.js';
 import { createPageView } from './pageView.js';
 import { createSharpSheet } from './texture.js';
 
-/** 持っておく画像の枚数の上限。見開きの「今・次・前」の6枚に余りを足した数 */
+/** 持っておく画像の枚数の上限。見開きの今・次・前の6枚と、無地の2枚 */
 const MAX_IMAGES = 8;
 
 /**
