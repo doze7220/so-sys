@@ -18,6 +18,7 @@ AIは新規にファイルを作成、あるいはログを記録する際、必
 
 ```
 index.html     公開ページの入口
+system.html    エンジンの入口。見本の本を開く
 js/            エンジン（本の器）。特定の本の内容を持たない
   main.js      起動と、各層の組み立て
   core/        どの層からも使う土台（設定、手触りの数字、乱数、時間、保存）
@@ -34,6 +35,7 @@ _secret/       公開しない資料。リポジトリに登録しない
 ```
 
 * import してよい向き：`main.js` → すべての層。`input/` → `view/`（どこに何が描かれているかを尋ねるときだけ）・`book/`・`core/`。`view/` → `book/`（読み取りだけ）・`core/`。`book/` → `data/`・`core/`。`data/` → `core/`。`core/` は、ほかの層を import しない。
+* `system.html` → `js/main.js` だけ。`tools/` → `js/` のすべての層。`js/` は `tools/` を import しない。
 * `js/` は `books/` のファイルを import しない（読む本の場所は `main.js` が `data/` に渡す）。
 
 ---
