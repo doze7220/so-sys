@@ -62,6 +62,18 @@ export function maxTurned(mode, pageCount) {
 }
 
 /**
+ * その向きへ、あと何枚めくれるか。
+ * @param {SheetMode} mode 紙の見せ方
+ * @param {number} pageCount 本のページ数
+ * @param {number} turned めくり終えた枚数（0 以上 maxTurned 以下）
+ * @param {1 | -1} direction 進むとき +1、戻るとき -1
+ * @returns {number} めくれる枚数（0以上）
+ */
+export function turnableSheets(mode, pageCount, turned, direction) {
+  return direction > 0 ? maxTurned(mode, pageCount) - turned : turned;
+}
+
+/**
  * その枚数をめくって開いたときに、読んでいるページ。
  * @param {SheetMode} mode 紙の見せ方
  * @param {number} turned めくり終えた枚数（0 以上 maxTurned 以下）
@@ -85,6 +97,18 @@ export function sheetFaces(mode, sheet) {
   return mode === 'spread'
     ? { front: 2 * sheet + 1, back: 2 * sheet + 2 }
     : { front: sheet + 1, back: null };
+}
+
+/**
+ * 紙 first 以上 end 未満をまとめた束の、表と裏のページ。
+ * 表は最初の紙の表、裏は最後の紙の裏になる。
+ * @param {SheetMode} mode 紙の見せ方
+ * @param {number} first 束の最初の紙の番号
+ * @param {number} end 束の最後の紙の次の番号（first より大きい）
+ * @returns {SheetFaces} 表と裏
+ */
+export function bundleFaces(mode, first, end) {
+  return { front: sheetFaces(mode, first).front, back: sheetFaces(mode, end - 1).back };
 }
 
 /**

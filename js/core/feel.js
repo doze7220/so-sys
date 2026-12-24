@@ -45,6 +45,7 @@ export const FEEL_ITEMS = Object.freeze([
   // 0.56 以上にすると、40ページの本も縮める側に入り、400ページの本と同じ厚みになる。
   { key: 'sheetOffset', label: '紙1枚ごとのずれ幅', unit: 'ページの幅の%', initial: 0.4, min: 0.1, max: 0.5, step: 0.02 },
   { key: 'lineGap', label: 'まとめた線の間隔', unit: 'px', initial: 1.5, min: 0.5, max: 4, step: 0.1 },
+  { key: 'aimSpread', label: 'つかんだ所から、開くページがずれる範囲', unit: '枚', initial: 3, min: 0, max: 10, step: 1 },
 ].map((item) => Object.freeze(item)));
 
 /** いまの値の置き場。書き換えるのは setFeel と resetFeel だけ。 */

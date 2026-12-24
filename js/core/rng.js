@@ -17,3 +17,11 @@ export function createRng(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+/**
+ * 作るたびに違う並びを返す乱数を作る。毎回同じ結果にしたいときは createRng を使う。
+ * @returns {() => number} 呼ぶたびに、0以上1未満の次の値を返す関数
+ */
+export function createFreshRng() {
+  return createRng(Math.floor(Math.random() * 4294967296));
+}
