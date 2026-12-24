@@ -1,17 +1,22 @@
 /**
- * @file 画面の位置に、本のどこが描かれているかを答える。
+ * @file 画面の位置に、本のどこ（挟んだ指を含む）が描かれているか、指を挟み始められる所かを答える。
  */
 
+import { turnedSheets } from '../book/sheetOrder.js';
 import { feel } from '../core/feel.js';
 import { bookPose } from './bookPose.js';
-import { isOnPage } from './layout.js';
+import { FOOT_ROOM, isOnPage } from './layout.js';
 import { sheetsAt } from './stackView.js';
 
 /**
  * 画面の位置にあるもの。
  * @typedef {object} BookHit
- * @property {'stack' | 'page' | 'cover' | 'desk'} kind 本の厚み、ページ、閉じた本の表紙か裏表紙、
- *   机（本のないところ）のどれか
+ * @property {'finger' | 'stack' | 'page' | 'cover' | 'desk'} kind 挟んだ指、本の厚み、ページ、
+ *   閉じた本の表紙か裏表紙、机（本のないところ）のどれか
+ * @property {number} [page] 指を挟んだページ（kind が 'finger' のときだけ）
+ * @property {boolean} [here] いま開いている所に挟んだ指なら true（kind が 'finger' のときだけ）
+ * @property {{ x: number } | null} [entry] 指を挟み始められる所なら、挟んだ指を見せる横の位置
+ *   （CSS ピクセル）。ほかは null（kind が 'page' と 'desk' のときだけ）
  * @property {'left' | 'right'} [side] どちら側の厚みか（kind が 'stack' のときだけ）
  * @property {number} [grabbed] ページの外の端から、つかんだ所までの枚数（kind が 'stack' のときだけ。紙がなければ 0）
  * @property {boolean} [atSpine] 片面で、ページの右の端から feel.spineTap 以内なら true（kind が 'page' のときだけ）
@@ -19,8 +24,49 @@ import { sheetsAt } from './stackView.js';
  */
 
 /**
+ * 画面の位置にある指を返す。指に触れられるのは、横は指の中心から左右に feel.fingerTouch の半分か
+ * 太さの半分の広いほう、縦は紙に隠れる境から、ページの下の端の FOOT_ROOM 下まで。
+ * @param {import('./bookPose.js').BookPose} pose 本の各部のいまの位置
+ * @param {number} x 横の位置（CSS ピクセル）
+ * @param {number} y 縦の位置（CSS ピクセル）
+ * @returns {import('./bookPose.js').PoseFinger | null} 当たった指（複数なら横の位置が近いほう。なければ null）
+ */
+function fingerAt({ layout: { slots, pageHeight }, fingers }, x, y) {
+  const floor = slots[0].y + pageHeight + FOOT_ROOM;
+  let found = null;
+  for (const finger of fingers) {
+    const distance = Math.abs(x - finger.x);
+    const reach = Math.max(feel.fingerTouch, finger.width) / 2;
+    if (distance > reach || y < finger.coverY || y > floor) continue;
+    if (!found || distance < Math.abs(x - found.x)) found = finger;
+  }
+  return found;
+}
+
+/**
+ * 画面の位置が指を挟み始められる所なら、挟んだ指を見せる横の位置を返す。範囲は、横はいちばん左のページの
+ * 左の端から feel.fingerZone（ページの幅の倍率）、縦はページの下の端の feel.fingerReach（mm）上から
+ * 画面の下の端まで。本をずらしている間と、BookPose.entryX がないとき（閉じた本とめくっている間）はない。
+ * @param {import('./screenView.js').Scene} scene 描いているもの
+ * @param {import('./bookPose.js').BookPose} pose 本の各部のいまの位置
+ * @param {number} x 横の位置（CSS ピクセル）
+ * @param {number} y 縦の位置（CSS ピクセル）
+ * @returns {{ x: number } | null} 挟み始められる所でなければ null
+ */
+function entryAt({ shift }, { layout, entryX }, x, y) {
+  if (shift || entryX === null) return null;
+  const { slots, pageWidth, pageHeight, scale, height } = layout;
+  const edge = Math.min(...slots.map((slot) => slot.x));
+  const top = slots[0].y + pageHeight - feel.fingerReach * scale;
+  const inside = x >= edge && x <= edge + feel.fingerZone * pageWidth && y >= top && y <= height;
+  return inside ? { x: entryX } : null;
+}
+
+/**
  * 画面の位置に、本のどこが描かれているかを答える。状態は変えない。
  * 描く側と同じ bookPose の位置と枚数から答える。操作の受け取りは、配置から計算し直さず、ここに尋ねる。
+ * 指（BookPose.fingers）はほかの何よりも先に調べ、本を左へずらしている間も 'finger' と答える。
+ * 閉じた本では指を答えない。
  * 厚みは、縦はページの高さの範囲、横はページの外の端から外へ、厚みの幅か feel.edgeGrab の広いほうまで。
  * ページの上は、端の近くでもページとする。
  * 片面で本を左へずらしている間の厚みは、右（読み終えた側）だけで、左の厚みの所と、読み終えた側の無地の紙の上は
@@ -33,25 +79,33 @@ import { sheetsAt } from './stackView.js';
  * @returns {BookHit} その位置にあるもの
  */
 export function hitBook(scene, x, y) {
-  if (!scene.book) return { kind: 'desk', spineX: scene.layout.spineX };
+  if (!scene.book) return { kind: 'desk', entry: null, spineX: scene.layout.spineX };
 
-  const { layout, places, left, right, readSide } = bookPose(scene);
+  const pose = bookPose(scene);
+  const { layout, places, left, right, readSide } = pose;
   const { mode, spineX, slots, pageHeight } = layout;
   const base = { spineX };
   if (scene.book.closed) {
     // 片面の裏表紙は読み終えた側の場所にあるので、すべての面で調べる
     const covers = places.map(({ slot }) => slot);
-    return { kind: isOnPage({ ...layout, slots: covers }, x, y) ? 'cover' : 'desk', ...base };
+    if (isOnPage({ ...layout, slots: covers }, x, y)) return { kind: 'cover', ...base };
+    return { kind: 'desk', entry: null, ...base };
   }
+  const finger = fingerAt(pose, x, y);
+  if (finger) {
+    const here = turnedSheets(mode, finger.page) === scene.book.turned(mode);
+    return { kind: 'finger', page: finger.page, here, ...base };
+  }
+  const entry = entryAt(scene, pose, x, y);
   // 読み終えた側の紙は、ページとしては答えない
   const pageSlots = places.map(({ slot }) => slot).filter((slot) => slot !== readSide);
   if (isOnPage({ ...layout, slots: pageSlots }, x, y)) {
     const atSpine = mode === 'single' && x >= slots[0].x + slots[0].width - feel.spineTap;
-    return { kind: 'page', atSpine, ...base };
+    return { kind: 'page', atSpine, entry, ...base };
   }
 
   const top = slots[0].y;
-  if (y < top || y >= top + pageHeight) return { kind: 'desk', ...base };
+  if (y < top || y >= top + pageHeight) return { kind: 'desk', entry, ...base };
 
   const sides = [['left', readSide ? null : left, -1], ['right', right, 1]];
   for (const [side, pose, outward] of sides) {
@@ -61,5 +115,5 @@ export function hitBook(scene, x, y) {
       return { kind: 'stack', side, grabbed: sheetsAt(pose.stack, pose.sheets, distance), ...base };
     }
   }
-  return { kind: 'desk', ...base };
+  return { kind: 'desk', entry, ...base };
 }
