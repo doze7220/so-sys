@@ -59,8 +59,8 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  *   （何かを終わらせたら true）
  * @returns {{ cancel: () => void, getPlan: () => Readonly<TurnPlan> | null }} cancel は、いまの指を離すまで無視する。
  *   画面の大きさが変わるときと、この操作のほかでページが動くときは、呼ぶ側が先に cancel を呼び、
- *   続けて PageTurn の finish を呼ぶ（cancel は紙を動かさない）。getPlan は、指が持っている、
- *   まだ引き始めていない紙を返す
+ *   続けて PageTurn の finish と、本のずらしを戻す BookShift の reset を呼ぶ（cancel は紙を動かさない）。
+ *   getPlan は、指が持っている、まだ引き始めていない紙を返す
  */
 export function attachTurnInput({
   canvas, getScene, getTurn, requestDraw, requestPrepare, shift, finishMotion,

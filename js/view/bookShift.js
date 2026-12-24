@@ -27,7 +27,7 @@ import { feel } from '../core/feel.js';
 
 /**
  * ずらしの状態と、その操作の口。
- * 動かすのは操作の受け取り（input/）と main.js の step だけで、描画は active を読むだけとする。
+ * 動かすのは操作の受け取り（input/）と main.js（step と、動きを終わらせる所）だけで、描画は active を読むだけとする。
  * 操作は描画を呼ばない。描き直しは呼び出し側が依頼する。
  * @typedef {object} BookShift
  * @property {Readonly<ActiveShift> | null} active いまの写し（読み取り専用。ずらしていなければ null）

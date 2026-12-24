@@ -93,7 +93,7 @@ export function pageOfTurned(mode, turned) {
  * @param {number} sheet 紙の番号
  * @returns {SheetFaces} 表と裏
  */
-export function sheetFaces(mode, sheet) {
+function sheetFaces(mode, sheet) {
   return mode === 'spread'
     ? { front: 2 * sheet + 1, back: 2 * sheet + 2 }
     : { front: sheet + 1, back: null };

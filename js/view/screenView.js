@@ -41,7 +41,7 @@ function fitCanvas(canvas, { width, height, dpr }) {
 /**
  * 並んだページと、左右の厚みを合わせた範囲の下に、机へ落ちる影を描く。塗った面はあとで厚みとページが覆う。
  * @param {CanvasRenderingContext2D} ctx 描く先
- * @param {import('./layout.js').Layout} layout 配置
+ * @param {Pick<import('./layout.js').Layout, 'slots' | 'dpr' | 'pageHeight'>} layout 配置のうち、影に使う項目
  * @param {import('./stackView.js').Stack | undefined} leftStack 左に積まれた紙の形（左の厚みがなければ undefined）
  * @param {import('./stackView.js').Stack | undefined} rightStack 右に積まれた紙の形（右の厚みがなければ undefined）
  * @param {number} [strength] 影の濃さに掛ける割合（0〜1）

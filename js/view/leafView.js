@@ -45,7 +45,8 @@ const EDGE_PIXELS = 1;
  * @property {number} spine 綴じ目の横の位置
  * @property {number} top ページの上端
  * @property {{ left: number, right: number }} pages ページが並ぶ範囲の左右の端（影はこの中だけに落とす）
- * @property {number} exit 紙が右へ倒れきるまでに、全体を右へずらして画面の外へ出す量（ずらさないときは 0）
+ * @property {number} exit 紙が右へ倒れきるまでに、全体を右へずらして画面の外へ出す量（ずらさないときは 0）。
+ *   片面で本を左へずらしているとき（behind）は、読み終えた側の紙の位置まで動かす量になる
  */
 
 /**

@@ -24,7 +24,8 @@ import { stackLines } from './stackView.js';
  * @property {number} sheets 動いている紙の枚数
  * @property {import('../book/sheetOrder.js').SheetFaces} faces 紙の表と裏のページ
  * @property {import('./stackView.js').Stack} stack 動いている紙を重ねた厚みの形
- * @property {number} exit 紙が右へ倒れきるまでに、全体を右へずらして画面の外へ出す量（CSS ピクセル。ずらさないときは 0）
+ * @property {number} exit 紙が右へ倒れきるまでに、全体を右へずらして画面の外へ出す量（CSS ピクセル。ずらさないときは 0）。
+ *   片面で本を左へずらしているとき（behind）は、読み終えた側の紙の位置まで動かす量になる
  */
 
 /**
