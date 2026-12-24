@@ -10,6 +10,7 @@ import { createFreshRng } from './core/rng.js';
 import { loadBook } from './data/bookLoader.js';
 import { attachTurnInput } from './input/turnInput.js';
 import { loadBookFont } from './view/bookFont.js';
+import { createBookShift } from './view/bookShift.js';
 import { computeLayout, readScreen, watchScreen } from './view/layout.js';
 import { createScreenView } from './view/screenView.js';
 
@@ -41,17 +42,38 @@ export function startBook({ canvas, bookDir, onDraw }) {
   let fontLoaded = false;
 
   const screen = createScreenView(canvas);
+  const shift = createBookShift();
 
   /**
    * いま画面に描くもの。
    * @returns {Parameters<typeof screen.draw>[0]} 画面の組み立てに渡す値
    */
   const scene = () => ({
-    layout, book, turn: turn?.active ?? null, grid: PAGE_GRID, fontLoaded, plan: input.getPlan(),
+    layout,
+    book,
+    turn: turn?.active ?? null,
+    shift: shift.active,
+    grid: PAGE_GRID,
+    fontLoaded,
+    plan: input.getPlan(),
   });
 
+  /**
+   * 紙と本の動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
+   * （めくり終えた紙の位置は、ずらしていないときの位置と同じなので、絵は飛ばない）。
+   * @param {number} dt 進める秒数
+   * @returns {boolean} 紙か本のどちらかが、まだ動くなら true
+   */
+  function step(dt) {
+    const page = book?.current;
+    const turning = turn?.advance(dt) ?? false;
+    if (book?.current !== page) shift.reset();
+    const shifting = shift.advance(dt);
+    return turning || shifting;
+  }
+
   const loop = createLoop({
-    step: (dt) => turn?.advance(dt) ?? false,
+    step,
     draw: () => screen.draw(scene()),
     prepare: () => screen.prepare(scene()),
     onDraw,
@@ -66,12 +88,15 @@ export function startBook({ canvas, bookDir, onDraw }) {
   });
 
   /**
-   * 指の操作のほかでページや配置が変わる前に、いまの指を無視させ、めくりを終わらせる。
-   * @returns {boolean} 紙の動きを終わらせたら true
+   * 指の操作のほかでページや配置が変わる前に、いまの指を無視させ、めくりを終わらせて、本のずらしをなくす。
+   * 引いている途中の紙は、めくる前に戻る。
+   * @returns {boolean} 紙の動きを終わらせたか、ずれていた本を戻したら true
    */
   function endTurn() {
     input.cancel();
-    return turn?.finish() ?? false;
+    const finished = turn?.finish() ?? false;
+    const shifted = shift.reset();
+    return finished || shifted;
   }
 
   /**
@@ -114,10 +139,10 @@ export function startBook({ canvas, bookDir, onDraw }) {
      */
     goToPage(page) {
       if (!book) return;
-      // finish だけでページや紙が動くことがあるので、両方を呼んでから判断する
-      const finished = endTurn();
+      // ページが同じでも紙や本が動くことがあるので、両方を呼んでから判断する
+      const ended = endTurn();
       const moved = book.goTo(page);
-      if (finished || moved) loop.request();
+      if (ended || moved) loop.request();
     },
 
     /**

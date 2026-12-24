@@ -1,11 +1,11 @@
 /**
- * @file 配置・本・めくりから、本の各部をいま描く位置と、見せる厚みを求める（描画はしない）。
+ * @file 配置・本・めくり・ずらしから、本の各部をいま描く位置と、見せる厚みを求める（描画はしない）。
  * 厚みを見せるために本をずらすときの、動かす幅も求める。
  */
 
 import { bundleFaces, openSheets, totalSheets, turnedSheets } from '../book/sheetOrder.js';
 import { feel } from '../core/feel.js';
-import { peekOffset } from './layout.js';
+import { peekOffset, shiftLayout } from './layout.js';
 import { stackLines } from './stackView.js';
 
 /**
@@ -30,10 +30,13 @@ import { stackLines } from './stackView.js';
 /**
  * 本の各部の、いま描く位置と枚数。
  * @typedef {object} BookPose
- * @property {import('./layout.js').Layout} layout 本を描く配置
+ * @property {import('./layout.js').Layout} layout 本を描く配置（本をずらしているときは、slots と spineX が動いている）
  * @property {import('../book/sheetOrder.js').OpenSheets['pages']} pages 下に見えているページ番号
  * @property {PoseSide} left 左の厚み
  * @property {PoseSide | null} right 右の厚み（見せないときは null）
+ * @property {import('./layout.js').Slot | null} readSide 片面で本を左へずらしたときの、読み終えた側の無地の紙の場所
+ *   （右の厚みは、この紙の外の端に積まれる。ないときは null）
+ * @property {number} readShade 読み終えた側の紙が本の下へ落とす影の濃さに掛ける割合（0〜1。readSide がなければ 0）
  * @property {PoseLeaf | null} leaf めくっている紙（めくっていなければ null）
  */
 
@@ -44,11 +47,15 @@ import { stackLines } from './stackView.js';
  * 厚みが急に変わって見えないように、浮いている紙の枚数は、紙の傾きに合わせて左右へ少しずつ移す
  * （紙が立っている間は、どちらにも数えない）。進み具合が 0 と 1 のときは、めくる前・めくった後に
  * 止まっているときの枚数と同じになる。
+ *
+ * 片面で本をずらしているとき（scene.shift）は、紙をめくるにつれて本が元の位置へ戻る。'ahead' は紙が右へ、
+ * 'behind' は紙が左へ倒れきると、ずらしが効かなくなる（元の位置に戻り、厚みの幅も元になる）。
+ * そのあとで shift を外しても、絵は変わらない。
  * @param {import('./screenView.js').Scene} scene 描くもの。book は null でないこと
  * @returns {BookPose} いまの位置と枚数
  */
-export function bookPose({ layout, book, turn }) {
-  const { mode, width, spineX, slots } = layout;
+export function bookPose({ layout: base, book, turn, shift }) {
+  const { mode, width } = base;
   const { pageCount } = book;
   const turned = turnedSheets(mode, book.current);
   // 宙に浮いている紙は、下に見えるページと、寝ている枚数から除く
@@ -61,31 +68,71 @@ export function bookPose({ layout, book, turn }) {
   // 紙の傾きの横の成分。左に寝ていて 1、立って 0、右に寝て -1
   const lean = turn ? Math.cos(Math.PI * turn.progress) : 0;
 
+  const ahead = shift?.side === 'ahead';
+  const behind = shift?.side === 'behind';
+  // めくっている紙の傾きで、ずらしを残す割合
+  let keep = 1;
+  if (turn) keep = behind ? (1 - lean) / 2 : (1 + lean) / 2;
+  // ずらしが効いている量
+  const amount = shift ? shift.amount * keep : 0;
+  // 見せる側の厚みと、動いている紙の厚みを広げる倍率
+  const widen = 1 + (feel.peekSpread - 1) * amount;
+  const layout = shift
+    ? shiftLayout(base, (behind ? -1 : 1) * shift.distance * amount)
+    : base;
+  const { spineX, slots } = layout;
+  // 綴じ目の右の、ずらす前の画面の端までの幅。この分だけ離れたものは、画面の外になる
+  const outside = width - base.spineX;
+  const readSide = behind ? {
+    role: 'right',
+    x: spineX + outside * (1 - amount),
+    y: slots[0].y,
+    width: layout.pageWidth,
+    height: layout.pageHeight,
+    spineSide: 'left',
+  } : null;
+
   /**
    * 片側の厚みを求める。
    * @param {number} sheets 見せる枚数
    * @param {number} edge ページの外の端の横の位置
+   * @param {number} [scale] 厚みを横へ広げる倍率
    * @returns {PoseSide} 厚み
    */
-  const side = (sheets, edge) => ({ stack: stackLines(layout, sheets, total), sheets, edge });
+  const side = (sheets, edge, scale = 1) => (
+    { stack: stackLines(layout, sheets, total, scale), sheets, edge }
+  );
 
   const leftEdge = Math.min(...slots.map((slot) => slot.x));
   const rightEdge = Math.max(...slots.map((slot) => slot.x + slot.width));
 
+  // 片面は、読み終えた側の紙を出したときだけ、右の厚みがある
+  let right = null;
+  if (mode === 'spread' || readSide) {
+    right = side(
+      stacks.right + floating * Math.max(0, -lean),
+      readSide ? readSide.x + readSide.width : rightEdge,
+      readSide ? widen : 1,
+    );
+  }
+  // 片面は綴じ目の右に机が見えるため、紙を画面の外まで出す。読み終えた側の紙があるときは、その紙の上へ倒す
+  let exit = 0;
+  if (mode === 'single') exit = behind ? outside * (1 - shift.amount) : outside;
+
   return {
     layout,
     pages,
-    left: side(stacks.left + floating * Math.max(0, lean), leftEdge),
-    // 片面は、右に読み終えた側の紙の場所がない
-    right: mode === 'spread' ? side(stacks.right + floating * Math.max(0, -lean), rightEdge) : null,
+    left: side(stacks.left + floating * Math.max(0, lean), leftEdge, ahead ? widen : 1),
+    right,
+    readSide,
+    readShade: readSide ? amount : 0,
     leaf: turn && {
       progress: turn.progress,
       speed: turn.speed,
       sheets: floating,
       faces: bundleFaces(mode, first, end),
-      stack: stackLines(layout, floating, total),
-      // 片面は綴じ目の右に机が見えるため、紙を画面の外まで出す
-      exit: mode === 'single' ? width - spineX : 0,
+      stack: stackLines(layout, floating, total, widen),
+      exit,
     },
   };
 }

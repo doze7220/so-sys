@@ -42,20 +42,22 @@ function fitCanvas(canvas, { width, height, dpr }) {
  * 並んだページと、左右の厚みを合わせた範囲の下に、机へ落ちる影を描く。塗った面はあとで厚みとページが覆う。
  * @param {CanvasRenderingContext2D} ctx 描く先
  * @param {import('./layout.js').Layout} layout 配置
- * @param {import('./stackView.js').Stack} leftStack 左に積まれた紙の形
+ * @param {import('./stackView.js').Stack | undefined} leftStack 左に積まれた紙の形（左の厚みがなければ undefined）
  * @param {import('./stackView.js').Stack | undefined} rightStack 右に積まれた紙の形（右の厚みがなければ undefined）
+ * @param {number} [strength] 影の濃さに掛ける割合（0〜1）
  * @returns {void}
  */
-function drawBookShadow(ctx, { slots, dpr, pageHeight }, leftStack, rightStack) {
+function drawBookShadow(ctx, { slots, dpr, pageHeight }, leftStack, rightStack, strength = 1) {
   const left = Math.min(...slots.map((slot) => slot.x));
   const right = Math.max(...slots.map((slot) => slot.x + slot.width));
   const top = slots[0].y;
   const bottom = top + pageHeight;
   const none = { offset: 0, inset: 0 };
-  const outerLeft = leftStack.lines.at(-1) ?? none;
+  const outerLeft = leftStack?.lines.at(-1) ?? none;
   const outerRight = rightStack?.lines.at(-1) ?? none;
 
   ctx.save();
+  ctx.globalAlpha = strength;
   // 影のぼかしとずれは座標の変換が掛からないため、dpr を掛けて画素で指定する
   ctx.shadowColor = SHADOW_COLOR;
   ctx.shadowBlur = SHADOW_BLUR * dpr;
@@ -81,6 +83,8 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, leftStack, rightStack) 
  * @property {import('./layout.js').Layout} layout 配置
  * @property {import('../book/bookState.js').BookState | null} book 本の状態（読むだけ）。null は読み込み中
  * @property {Readonly<import('../book/pageTurn.js').ActiveTurn> | null} turn めくっている紙（めくっていなければ null）
+ * @property {Readonly<import('./bookShift.js').ActiveShift> | null} shift 本を横へずらしている状態
+ *   （ずらしていなければ null。片面のときだけ持つ）
  * @property {{ chars: number, lines: number }} grid 字数・行数
  * @property {boolean} fontLoaded 本の書体を読み終えていれば true
  * @property {Readonly<import('../book/pageTurn.js').TurnPlan> | null} plan これから引き始めるかもしれない紙（なければ null）。
@@ -216,7 +220,8 @@ export function createScreenView(canvas) {
     /**
      * 画面全体を描き直す。キャンバスの大きさも配置に合わせる。
      * ページは、画像を画素の整数の位置へ等倍で置く。
-     * 描く順は、机、本の下の影、厚み、下に見えているページ、めくっている紙の影、めくっている紙。
+     * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、めくっている紙の影、
+     * めくっている紙。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
      * @returns {boolean} 作りきれない画像を無地で代えたら true（次のコマで描き直す）
      */
@@ -229,10 +234,14 @@ export function createScreenView(canvas) {
 
       // 本の位置と枚数は bookPose が求める。ここでは描くだけにする
       const pose = bookPose(scene);
-      const { pages, left, right, leaf } = pose;
+      const { pages, left, right, readSide, readShade, leaf } = pose;
       const { dpr, slots, pageHeight, spineX } = pose.layout;
 
-      drawBookShadow(ctx, pose.layout, left.stack, right?.stack);
+      // 読み終えた側の紙は本から離れることがあるので、その分の影は別に描く
+      drawBookShadow(ctx, pose.layout, left.stack, readSide ? undefined : right?.stack);
+      if (readSide) {
+        drawBookShadow(ctx, { slots: [readSide], dpr, pageHeight }, undefined, right.stack, readShade);
+      }
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       const side = {
@@ -244,17 +253,20 @@ export function createScreenView(canvas) {
       if (right) {
         drawStack(ctx, right.stack, { ...side, edge: Math.round(right.edge * dpr), direction: 1 });
       }
-      // 下に見えているページ、紙の表、紙の裏の順。画像が足りないときは、この順に作る
+      // ページを置く場所（読み終えた側の紙は無地）
+      const placed = readSide ? [...slots, readSide] : slots;
+      // 下に見えているページ、読み終えた側の無地、紙の表、紙の裏の順。画像が足りないときは、この順に作る
       const { taken, lacking } = takeImages(scene, [
         ...slotImages(slots, pages),
+        ...(readSide ? [[null, readSide.spineSide]] : []),
         ...(leaf ? faceImages(leaf.faces) : []),
       ]);
-      slots.forEach(({ x, y }, i) => {
+      placed.forEach(({ x, y }, i) => {
         ctx.drawImage(taken[i], Math.round(x * dpr), Math.round(y * dpr));
       });
       if (leaf) {
         const spine = Math.round(spineX * dpr);
-        const [front, back] = taken.slice(slots.length);
+        const [front, back] = taken.slice(placed.length);
         drawLeaf(ctx, {
           progress: leaf.progress,
           speed: leaf.speed,
@@ -267,7 +279,7 @@ export function createScreenView(canvas) {
           top: side.top,
           pages: {
             left: Math.round(left.edge * dpr),
-            // 片面は右の厚みがない。片面のページの右端は、綴じ目と同じ位置
+            // 右の厚みがないのは片面で、そのページの右端は綴じ目と同じ位置
             right: Math.round((right?.edge ?? spineX) * dpr),
           },
           // 位置にしてから画素に丸める（画面の右の端まで出すときに、画素がずれないように）
