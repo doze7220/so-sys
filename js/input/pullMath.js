@@ -30,35 +30,38 @@ function clamp01(value) {
  */
 
 /**
- * 紙の通り道を決める。見開きはすべて 'across'。片面は、進むとき 'out'、戻るときは、
- * ページを引いたなら 'in'、厚みをつかんだなら 'across'（右の厚みが画面にあるときに限られる）。
+ * 紙の通り道を決める。見開きはすべて 'across'。片面は、右に倒れた紙が画面の中に見えるなら 'across'、
+ * そうでなければ、進むとき 'out'、戻るとき 'in'。
  * @param {object} grab つかんだときの様子
  * @param {'spread' | 'single'} grab.mode 紙の見せ方
  * @param {number} grab.direction 進むとき +1、戻るとき -1
- * @param {boolean} grab.fromStack 厚みをつかんだなら true
+ * @param {boolean} grab.rightShown 片面で、右に倒れた紙が画面の中に見えるなら true
+ *   （厚みから戻るときと、裏表紙を含む板）
  * @returns {PullPath} 通り道
  */
-export function pullPath({ mode, direction, fromStack }) {
-  if (mode === 'spread') return 'across';
-  if (direction > 0) return 'out';
-  return fromStack ? 'across' : 'in';
+export function pullPath({ mode, direction, rightShown }) {
+  if (mode === 'spread' || rightShown) return 'across';
+  return direction > 0 ? 'out' : 'in';
 }
 
 /**
  * つかんだ所の長さ（grip）を求める。
- * 'in' はページの左端まで、ほかは綴じ目までの距離から、本をずらしている幅の半分を引く
- * （引くと本が元の位置へ一緒に戻るので、指の動く距離はその分短くなる）。feel.gripMin * pageWidth を下限とする。
+ * 'in' はページの左端までの距離から drift を引き、ほかは綴じ目までの距離から drift の半分を引く
+ * （引くと本が一緒に動くので、指の動く距離はその分変わる。'in' は、引き終わりまでに本が動ききる）。
+ * feel.gripMin * pageWidth を下限とする。
  * @param {object} grab つかんだときの様子
  * @param {PullPath} grab.path 紙の通り道
  * @param {number} grab.x つかんだ所の横の位置（px）
  * @param {number} grab.spineX 綴じ目の横の位置（px）
  * @param {number} grab.pageWidth ページの幅（px）
- * @param {number} grab.shiftDistance 本を横へずらしている幅（px。ずらしていなければ 0）
+ * @param {number} grab.drift めくり終えるまでに、綴じ目が指と逆向きへ動く幅（px。同じ向きなら負、動かなければ 0）
  * @returns {number} 長さ（px）
  */
-export function gripLength({ path, x, spineX, pageWidth, shiftDistance }) {
-  const distance = path === 'in' ? x - (spineX - pageWidth) : Math.abs(spineX - x);
-  return Math.max(feel.gripMin * pageWidth, distance - shiftDistance / 2);
+export function gripLength({ path, x, spineX, pageWidth, drift }) {
+  const length = path === 'in'
+    ? x - (spineX - pageWidth) - drift
+    : Math.abs(spineX - x) - drift / 2;
+  return Math.max(feel.gripMin * pageWidth, length);
 }
 
 /**

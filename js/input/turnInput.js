@@ -4,7 +4,7 @@
 
 import { feel } from '../core/feel.js';
 import { hitBook } from '../view/bookHit.js';
-import { peekDistance } from '../view/bookPose.js';
+import { peekDistance, spineDrift } from '../view/bookPose.js';
 import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTurns } from './pullMath.js';
 
 /** @typedef {import('../book/pageTurn.js').PageTurn} PageTurn */
@@ -47,6 +47,7 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  *   読み終えた紙があれば読み終えた側を見る側へ、本をずらす。
  * - ずらしているとき：めくる紙のある厚みのほかをタップすると、元の位置へ戻す。
  * ずらしている間は、ページを引いてもめくれない（厚みは引ける）。
+ * 閉じた本では、表紙と裏表紙を引いて開ける。厚みを引く操作と、タップは効かない。
  * @param {object} options 受け取る先と、参照の取り方
  * @param {HTMLCanvasElement} options.canvas 操作を受けるキャンバス
  * @param {() => Scene} options.getScene いま画面に描いているものを返す
@@ -99,11 +100,12 @@ export function attachTurnInput({
   function startPull(active, dx, dy) {
     const { layout, x0, hit, shifted } = active;
     const { mode, pageWidth } = layout;
-    const { spineX, shiftDistance } = hit;
+    const { spineX } = hit;
     const direction = dx > 0 ? 1 : -1;
     const fromStack = active.plan !== null;
-    // 引けるのは、めくる紙のある厚みと、ずらしていないときのページだけ
-    if (!fromStack && (hit.kind !== 'page' || shifted)) {
+    // 引けるのは、めくる紙のある厚みと、ずらしていないときのページ・表紙・裏表紙だけ
+    const onFace = hit.kind === 'page' || hit.kind === 'cover';
+    if (!fromStack && (!onFace || shifted)) {
       ignore(active);
       return;
     }
@@ -126,8 +128,10 @@ export function attachTurnInput({
       return;
     }
     active.plan = null;
-    const path = pullPath({ mode, direction, fromStack });
-    const grip = gripLength({ path, x: x0, spineX, pageWidth, shiftDistance });
+    const rightShown = (fromStack && direction < 0) || plan.board === 'back' || plan.board === 'both';
+    const path = pullPath({ mode, direction, rightShown });
+    const drift = spineDrift(getScene(), plan);
+    const grip = gripLength({ path, x: x0, spineX, pageWidth, drift });
     active.pull = { turn, path, direction, grip };
   }
 
@@ -147,8 +151,10 @@ export function attachTurnInput({
       let side = null;
       if (plan) {
         side = 'ahead';
-      } else if (hit.atSpine && getTurn().plan(mode, -1)) {
-        side = 'behind';
+      } else if (hit.atSpine) {
+        // 表紙を閉じる紙しかないときは、読み終えた側に見せるものがない
+        const back = getTurn().plan(mode, -1);
+        if (back && !back.board) side = 'behind';
       }
       if (!side) return;
       shift.open(side, peekDistance(getScene(), side));

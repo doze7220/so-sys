@@ -1,6 +1,7 @@
 /**
  * @file 配置・本・めくり・ずらしから、本の各部をいま描く位置と、見せる厚みを求める（描画はしない）。
- * 影の範囲（机に落ちる影と、めくっている紙の影を落としてよい範囲）と、本をずらすときの動かす幅も求める。
+ * 影の範囲（机に落ちる影と、めくっている紙の影を落としてよい範囲）と、本をずらすときの動かす幅、
+ * めくり終えるまでに綴じ目が動く幅も求める。
  */
 
 import { bundleFaces, openSheets, totalSheets } from '../book/sheetOrder.js';
@@ -312,6 +313,23 @@ export function bookPose({ layout: base, book, turn, shift }) {
       over,
     },
   };
+}
+
+/**
+ * めくり終えるまでに、綴じ目が指と逆向きへ動く幅を求める（同じ向きに動くなら負）。状態は変えない。
+ * 指はめくる向きに動くので、進むときは綴じ目が左へ、戻るときは右へ動く幅が正になる。
+ * ずらしが戻る分も、板をめくって本が動く分も、ここだけで求める。
+ * @param {import('./screenView.js').Scene} scene 描いているもの。book は null でないこと。turn は使わない
+ *   （めくる前の、止まっているときの位置から数える）
+ * @param {Readonly<import('../book/pageTurn.js').TurnPlan>} plan これからめくる紙
+ * @returns {number} 動く幅（CSS ピクセル）
+ */
+export function spineDrift(scene, plan) {
+  const { direction } = plan;
+  const progress = direction > 0 ? 1 : 0;
+  const now = bookPose({ ...scene, turn: null }).layout.spineX;
+  const done = bookPose({ ...scene, turn: { ...plan, progress, speed: 0 } }).layout.spineX;
+  return direction * (now - done);
 }
 
 /**

@@ -16,7 +16,6 @@ import { sheetsAt } from './stackView.js';
  * @property {number} [grabbed] ページの外の端から、つかんだ所までの枚数（kind が 'stack' のときだけ。紙がなければ 0）
  * @property {boolean} [atSpine] 片面で、ページの右の端から feel.spineTap 以内なら true（kind が 'page' のときだけ）
  * @property {number} spineX いまの綴じ目の横の位置（CSS ピクセル）
- * @property {number} shiftDistance 本を横へずらしている幅（CSS ピクセル。ずらしていなければ 0）
  */
 
 /**
@@ -34,11 +33,11 @@ import { sheetsAt } from './stackView.js';
  * @returns {BookHit} その位置にあるもの
  */
 export function hitBook(scene, x, y) {
-  if (!scene.book) return { kind: 'desk', spineX: scene.layout.spineX, shiftDistance: 0 };
+  if (!scene.book) return { kind: 'desk', spineX: scene.layout.spineX };
 
   const { layout, places, left, right, readSide } = bookPose(scene);
   const { mode, spineX, slots, pageHeight } = layout;
-  const base = { spineX, shiftDistance: Math.abs(spineX - scene.layout.spineX) };
+  const base = { spineX };
   if (scene.book.closed) {
     // 片面の裏表紙は読み終えた側の場所にあるので、すべての面で調べる
     const covers = places.map(({ slot }) => slot);
