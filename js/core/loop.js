@@ -1,5 +1,6 @@
 /**
  * @file 頼まれたときと、動くものや描き残しがある間だけ描き、止まったあとや頼まれたときに準備の仕事を少しずつ回し、描いたコマの長さを測る。
+ * 頼まれた時間を、描かずに待つ。
  */
 
 /** 1回に進める時間の上限（秒）。更新の間が空いても、動きを一度に進めない */
@@ -7,8 +8,9 @@ const MAX_DT = 0.05;
 
 /**
  * 描画ループを作る。描く依頼も準備の仕事もない間は、何も予約しない。
- * 時刻の取得と描画の予約はこのファイルだけで行う。
- * ほかの場所で requestAnimationFrame・performance.now・Date.now を呼ばない。
+ * 時刻の取得、描画の予約、時間を待つことはこのファイルだけで行う。
+ * ほかの場所で requestAnimationFrame・performance.now・Date.now・setTimeout を呼ばない。
+ * 時間を待つときは、返す wait を使う。
  *
  * コマの長さ（ミリ秒）は、続けて描いているときは、前の更新からの間隔（dt の上限で切らない）と、
  * その更新の step・draw にかかった時間の、大きい方。描き始めのコマは、かかった時間だけとする
@@ -23,8 +25,12 @@ const MAX_DT = 0.05;
  * @param {() => boolean} jobs.prepare 次に使うものを1つ準備する（準備したら true、することがなければ false）。描画はしない
  * @param {(count: number, length: number) => void} [jobs.onDraw] 描き終えるたびに、描いた回数の累計と、
  *   そのコマの長さ（ミリ秒）を渡して呼ぶ
- * @returns {{ request: () => void, prepare: () => void }} request は描き直しの依頼。次の更新までに何度呼んでも、
- *   描くのは1回。prepare は準備だけの依頼
+ * @returns {{
+ *   request: () => void,
+ *   prepare: () => void,
+ *   wait: (seconds: number, action: () => void) => () => void
+ * }} request は描き直しの依頼。次の更新までに何度呼んでも、描くのは1回。prepare は準備だけの依頼。
+ *   wait は描かずに時間を待つ口
  */
 export function createLoop({ step, draw, prepare, onDraw }) {
   /** 次の更新を予約済みなら true */
@@ -114,6 +120,19 @@ export function createLoop({ step, draw, prepare, onDraw }) {
       if (drawing) return;
       preparing = true;
       schedule();
+    },
+
+    /**
+     * seconds 秒たったら action を1回だけ呼ぶ。待つ間は、描画も準備も予約しない。
+     * action の中で描き直しや準備が要るときは、action が request・prepare を呼ぶ。
+     * @param {number} seconds 待つ秒数
+     * @param {() => void} action 時間がたったら呼ぶ仕事
+     * @returns {() => void} 取り消す関数。呼んだあとは action を呼ばない。action を呼んだあとや、
+     *   2回目以降に呼んでも何もしない
+     */
+    wait(seconds, action) {
+      const timer = setTimeout(action, seconds * 1000);
+      return () => clearTimeout(timer);
     },
   };
 }
