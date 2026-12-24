@@ -1,9 +1,10 @@
 /**
- * @file 画面全体（机、本の下の影、本の厚み、各ページ）を1枚のキャンバスに組み立てて描く。
+ * @file 画面全体（机、本の下の影、本の厚み、各ページ、めくっている紙）を1枚のキャンバスに組み立てて描く。
  */
 
-import { maxTurned, openSheets, totalSheets, turnedSheets } from '../book/sheetOrder.js';
+import { maxTurned, openSheets, sheetFaces, totalSheets, turnedSheets } from '../book/sheetOrder.js';
 import { createDeskView } from './deskView.js';
+import { drawLeaf } from './leafView.js';
 import { createPageImages } from './pageImages.js';
 import { drawStack, stackLines } from './stackView.js';
 
@@ -133,11 +134,12 @@ export function createScreenView(canvas) {
     /**
      * 画面全体を描き直す。キャンバスの大きさも配置に合わせる。
      * ページは、画像を画素の整数の位置へ等倍で置く。
+     * 描く順は、机、本の下の影、厚み、下に見えているページ、めくっている紙の影、めくっている紙。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
      * @returns {void}
      */
     draw(scene) {
-      const { layout, book } = scene;
+      const { layout, book, turn } = scene;
       fitCanvas(canvas, layout);
       ctx.setTransform(layout.dpr, 0, 0, layout.dpr, 0, 0);
       desk.draw(ctx, layout);
@@ -145,7 +147,8 @@ export function createScreenView(canvas) {
 
       const { mode, dpr, slots, pageHeight } = layout;
       const turned = turnedSheets(mode, book.current);
-      const { pages, stacks } = openSheets(mode, book.pageCount, turned, turned);
+      // 宙に浮いている紙は、下に見えるページと、左右の厚みから除く
+      const { pages, stacks } = openSheets(mode, book.pageCount, turn?.first ?? turned, turn?.end ?? turned);
       const total = totalSheets(mode, book.pageCount);
       const leftStack = stackLines(layout, stacks.left, total);
       const rightStack = stackLines(layout, stacks.right, total);
@@ -165,6 +168,21 @@ export function createScreenView(canvas) {
       for (const { role, x, y, spineSide } of slots) {
         const image = images.get(scene, pages[role], spineSide);
         ctx.drawImage(image, Math.round(x * dpr), Math.round(y * dpr));
+      }
+      if (turn) {
+        const faces = sheetFaces(mode, turn.first);
+        const spine = Math.round(layout.spineX * dpr);
+        drawLeaf(ctx, {
+          progress: turn.progress,
+          direction: turn.direction,
+          front: images.get(scene, faces.front, 'right'),
+          back: images.get(scene, faces.back, 'left'),
+          spine,
+          top: side.top,
+          pages: { left: Math.round(leftEdge * dpr), right: Math.round(rightEdge * dpr) },
+          // 片面は綴じ目の右に机が見えるため、紙を画面の外まで出す
+          exit: mode === 'single' ? canvas.width - spine : 0,
+        });
       }
       ctx.restore();
     },
