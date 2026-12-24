@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<!-- エンジンの入口。画面のキャンバス1枚を置き、見本の本を開く。 -->
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>so-sys</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #1d130c; }
+  canvas { display: block; position: fixed; left: 0; top: 0; touch-action: none; user-select: none; -webkit-user-select: none; }
+</style>
+</head>
+<body>
+<canvas id="screen"></canvas>
+<script type="module">
+  import { startBook } from './js/main.js';
+
+  startBook({ canvas: document.getElementById('screen'), bookDir: './books/sample-40' });
+</script>
+</body>
+</html>
