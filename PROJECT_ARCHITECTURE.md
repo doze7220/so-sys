@@ -30,6 +30,7 @@ assets/        エンジンの共通の素材（フォントなど）
 tools/         開発用ツール。公開ページからは読み込まない
 _doc/          発注者・設計AI用の資料
 _log/          作業の記録（req/・res/）
+_secret/       公開しない資料。リポジトリに登録しない
 ```
 
 * import してよい向き：`main.js` → すべての層。`input/` → `view/`（どこに何が描かれているかを尋ねるときだけ）・`book/`・`core/`。`view/` → `book/`（読み取りだけ）・`core/`。`book/` → `data/`・`core/`。`data/` → `core/`。`core/` は、ほかの層を import しない。

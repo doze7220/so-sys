@@ -11,7 +11,7 @@
 ---
 
 ### 1. プロジェクト現況スナップショット（最終更新：2026-12-24）
-* 立ち上げ完了・Phase 1 未着手。Phase の並び（`PROJECT_MILESTONE.md`）は案で、発注者の承認待ち。
+* 立ち上げ完了・Phase 1 未着手。Phase 1 のテーマは「白紙の本」に決定（2026-12-24）。次は Phase 1 の DIR 策定で、材料は `PROJECT_MILESTONE.md` の「決まっていること」と機能バックログの「本の手触り」。
 * 試作『消えない火の洞窟』を、`index.html` として GitHub Pages（`https://doze7220.github.io/so-sys/`）で公開している。
 
 ---
