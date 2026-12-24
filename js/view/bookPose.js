@@ -3,7 +3,7 @@
  * 厚みを見せるために本をずらすときの、動かす幅も求める。
  */
 
-import { bundleFaces, openSheets, totalSheets, turnedSheets } from '../book/sheetOrder.js';
+import { bundleFaces, openSheets, totalSheets } from '../book/sheetOrder.js';
 import { feel } from '../core/feel.js';
 import { peekOffset, shiftLayout } from './layout.js';
 import { stackLines } from './stackView.js';
@@ -58,7 +58,7 @@ import { stackLines } from './stackView.js';
 export function bookPose({ layout: base, book, turn, shift }) {
   const { mode, width } = base;
   const { pageCount } = book;
-  const turned = turnedSheets(mode, book.current);
+  const turned = book.turned(mode);
   // 宙に浮いている紙は、下に見えるページと、寝ている枚数から除く
   const first = turn?.first ?? turned;
   const end = turn?.end ?? turned;
@@ -150,7 +150,7 @@ export function bookPose({ layout: base, book, turn, shift }) {
 export function peekDistance({ layout, book }, side) {
   const { mode, scale } = layout;
   const { pageCount } = book;
-  const turned = turnedSheets(mode, book.current);
+  const turned = book.turned(mode);
   const { stacks } = openSheets(mode, pageCount, turned, turned);
   const sheets = side === 'ahead' ? stacks.left : stacks.right;
   const { thickness } = stackLines(layout, sheets, totalSheets(mode, pageCount), feel.peekSpread);

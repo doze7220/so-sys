@@ -4,7 +4,7 @@
 
 import { feel } from '../core/feel.js';
 import { aimSheets } from './grabAim.js';
-import { turnableSheets, turnedSheets } from './sheetOrder.js';
+import { turnableSheets } from './sheetOrder.js';
 
 /** @typedef {import('./bookState.js').BookState} BookState */
 /** @typedef {import('./sheetOrder.js').SheetMode} SheetMode */
@@ -154,7 +154,7 @@ export function createPageTurn(book, random) {
      * @returns {Readonly<TurnPlan> | null} めくる紙（その向きにめくれる紙がなければ null）
      */
     plan(mode, direction, grabbed) {
-      const turned = turnedSheets(mode, book.current);
+      const turned = book.turned(mode);
       const limit = turnableSheets(mode, book.pageCount, turned, direction);
       if (limit < 1) {
         return null;

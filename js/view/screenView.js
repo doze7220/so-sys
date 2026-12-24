@@ -2,7 +2,7 @@
  * @file 画面全体（机、本の下の影、本の厚み、各ページ、めくっている紙）を1枚のキャンバスに組み立てて描く。
  */
 
-import { bundleFaces, maxTurned, openSheets, turnedSheets } from '../book/sheetOrder.js';
+import { bundleFaces, maxTurned, openSheets } from '../book/sheetOrder.js';
 import { bookPose } from './bookPose.js';
 import { createDeskView } from './deskView.js';
 import { drawLeaf } from './leafView.js';
@@ -138,7 +138,7 @@ function faceImages({ front, back }) {
  */
 function neededImages({ mode, slots }, book, plan) {
   const { pageCount } = book;
-  const turned = turnedSheets(mode, book.current);
+  const turned = book.turned(mode);
   const limit = maxTurned(mode, pageCount);
   /**
    * めくり終えた枚数が count のときに見えるページの画像の指定。
