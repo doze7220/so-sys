@@ -1,6 +1,6 @@
 /**
  * @file 配置・本・めくり・ずらしから、本の各部をいま描く位置と、見せる厚みを求める（描画はしない）。
- * 厚みを見せるために本をずらすときの、動かす幅も求める。
+ * 影の範囲（机に落ちる影と、めくっている紙の影を落としてよい範囲）と、本をずらすときの動かす幅も求める。
  */
 
 import { bundleFaces, openSheets, totalSheets } from '../book/sheetOrder.js';
@@ -8,12 +8,37 @@ import { feel } from '../core/feel.js';
 import { peekOffset, shiftLayout } from './layout.js';
 import { stackLines } from './stackView.js';
 
+/** 厚みのない側の、影の外の端（広がりがない） */
+const NO_OUTER = Object.freeze({ offset: 0, inset: 0 });
+
 /**
  * 片側の厚みの、いまの見え方。
  * @typedef {object} PoseSide
  * @property {import('./stackView.js').Stack} stack 厚みの形
  * @property {number} sheets 見せる枚数。めくっている間は小数になる
  * @property {number} edge ページの外の端の横の位置（CSS ピクセル）
+ */
+
+/**
+ * 下に寝ている面1つと、その場所。
+ * @typedef {object} PosePlace
+ * @property {import('./layout.js').Slot} slot 面を置く場所
+ * @property {number | null} page ページ番号（無地なら null）
+ */
+
+/**
+ * 厚みの外の端の、ページの端からの広がり（厚みの形の、いちばん外の線の位置）。
+ * @typedef {Pick<import('./stackView.js').StackLine, 'offset' | 'inset'>} ShadowOuter
+ */
+
+/**
+ * 机に落ちる影1つの範囲。縦はページの高さ。長さと位置は CSS ピクセル。
+ * @typedef {object} PoseShadow
+ * @property {number} left 面の範囲の左の端
+ * @property {number} right 面の範囲の右の端
+ * @property {ShadowOuter} leftOuter 左の厚みの外の端（厚みがなければ 0 と 0）
+ * @property {ShadowOuter} rightOuter 右の厚みの外の端（厚みがなければ 0 と 0）
+ * @property {number} strength 影の濃さに掛ける割合（0〜1）
  */
 
 /**
@@ -26,18 +51,21 @@ import { stackLines } from './stackView.js';
  * @property {import('./stackView.js').Stack} stack 動いている紙を重ねた厚みの形
  * @property {number} exit 紙が右へ倒れきるまでに、全体を右へずらして画面の外へ出す量（CSS ピクセル。ずらさないときは 0）。
  *   片面で本を左へずらしているとき（behind）は、読み終えた側の紙の位置まで動かす量になる
+ * @property {{ left: number, right: number } | null} over 紙の影を落としてよい範囲の左右の端（CSS ピクセル）。
+ *   places の範囲で、面が1つもなければ null
  */
 
 /**
  * 本の各部の、いま描く位置と枚数。
  * @typedef {object} BookPose
  * @property {import('./layout.js').Layout} layout 本を描く配置（本をずらしているときは、slots と spineX が動いている）
- * @property {import('../book/sheetOrder.js').OpenSheets['pages']} pages 下に見えているページ番号
+ * @property {PosePlace[]} places 下に寝ている面。layout の slots の順、読み終えた側の順。
+ *   面のない場所（openSheets の pages に鍵がない場所）は入れない
  * @property {PoseSide} left 左の厚み
  * @property {PoseSide | null} right 右の厚み（見せないときは null）
  * @property {import('./layout.js').Slot | null} readSide 片面で本を左へずらしたときの、読み終えた側の無地の紙の場所
  *   （右の厚みは、この紙の外の端に積まれる。ないときは null）
- * @property {number} readShade 読み終えた側の紙が本の下へ落とす影の濃さに掛ける割合（0〜1。readSide がなければ 0）
+ * @property {PoseShadow[]} shadows 机に落ちる影。並びの順に描く
  * @property {PoseLeaf | null} leaf めくっている紙（めくっていなければ null）
  */
 
@@ -93,6 +121,15 @@ export function bookPose({ layout: base, book, turn, shift }) {
     spineSide: 'left',
   } : null;
 
+  // 面があるかは openSheets の鍵で決まる。鍵のない場所は入れない
+  const places = (readSide ? [...slots, readSide] : slots)
+    .filter((slot) => Object.hasOwn(pages, slot.role))
+    .map((slot) => ({ slot, page: pages[slot.role] }));
+  const over = places.length > 0 ? {
+    left: Math.min(...places.map(({ slot }) => slot.x)),
+    right: Math.max(...places.map(({ slot }) => slot.x + slot.width)),
+  } : null;
+
   /**
    * 片側の厚みを求める。
    * @param {number} sheets 見せる枚数
@@ -107,6 +144,10 @@ export function bookPose({ layout: base, book, turn, shift }) {
   const leftEdge = Math.min(...slots.map((slot) => slot.x));
   const rightEdge = Math.max(...slots.map((slot) => slot.x + slot.width));
 
+  const left = side(
+    stacks.left + floating * Math.max(0, lean), leftEdge, ahead ? widen : 1,
+  );
+
   // 片面は、読み終えた側の紙を出したときだけ、右の厚みがある
   let right = null;
   if (mode === 'spread' || readSide) {
@@ -120,13 +161,38 @@ export function bookPose({ layout: base, book, turn, shift }) {
   let exit = 0;
   if (mode === 'single') exit = behind ? outside * (1 - shift.amount) : outside;
 
+  /**
+   * 厚みの外の端を返す。
+   * @param {PoseSide | null} pose 片側の厚み
+   * @returns {ShadowOuter} いちばん外の線の位置（厚みがなければ広がりなし）
+   */
+  const outerOf = (pose) => pose?.stack.lines.at(-1) ?? NO_OUTER;
+
+  // 読み終えた側の紙は本から離れることがあるので、その分の影は分ける
+  const shadows = [{
+    left: leftEdge,
+    right: rightEdge,
+    leftOuter: outerOf(left),
+    rightOuter: outerOf(readSide ? null : right),
+    strength: 1,
+  }];
+  if (readSide) {
+    shadows.push({
+      left: readSide.x,
+      right: readSide.x + readSide.width,
+      leftOuter: NO_OUTER,
+      rightOuter: outerOf(right),
+      strength: amount,
+    });
+  }
+
   return {
     layout,
-    pages,
-    left: side(stacks.left + floating * Math.max(0, lean), leftEdge, ahead ? widen : 1),
+    places,
+    left,
     right,
     readSide,
-    readShade: readSide ? amount : 0,
+    shadows,
     leaf: turn && {
       progress: turn.progress,
       speed: turn.speed,
@@ -134,6 +200,7 @@ export function bookPose({ layout: base, book, turn, shift }) {
       faces: bundleFaces(mode, pageCount, first, end),
       stack: stackLines(layout, floating, total, widen),
       exit,
+      over,
     },
   };
 }

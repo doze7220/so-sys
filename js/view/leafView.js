@@ -44,7 +44,8 @@ const EDGE_PIXELS = 1;
  * @property {HTMLCanvasElement} back 裏のページの画像（綴じ目は左。大きさは表と同じ）
  * @property {number} spine 綴じ目の横の位置
  * @property {number} top ページの上端
- * @property {{ left: number, right: number }} pages ページが並ぶ範囲の左右の端（影はこの中だけに落とす）
+ * @property {{ left: number, right: number } | null} over 下の紙がある範囲の左右の端（影はこの中だけに落とす。
+ *   null なら下の紙への影を描かない）
  * @property {number} exit 紙が右へ倒れきるまでに、全体を右へずらして画面の外へ出す量（ずらさないときは 0）。
  *   片面で本を左へずらしているとき（behind）は、読み終えた側の紙の位置まで動かす量になる
  */
@@ -153,14 +154,14 @@ function drawBand(ctx, leaf, front, inner, outer, spine, center) {
  * @param {number} pageWidth ページの幅
  * @returns {void}
  */
-function drawShadow(ctx, { pages, top }, height, leftEnd, rightEnd, lifted, pageWidth) {
+function drawShadow(ctx, { over, top }, height, leftEnd, rightEnd, lifted, pageWidth) {
   const reach = feel.shadowReach * pageWidth * lifted;
   const alpha = feel.leafShadow * lifted;
-  if (reach <= 0 || alpha <= 0) return;
+  if (!over || reach <= 0 || alpha <= 0) return;
 
   ctx.save();
   ctx.beginPath();
-  ctx.rect(pages.left, top, pages.right - pages.left, height);
+  ctx.rect(over.left, top, over.right - over.left, height);
   ctx.clip();
   for (const [edge, side] of [[leftEnd, -1], [rightEnd, 1]]) {
     const gradient = ctx.createLinearGradient(edge, 0, edge + side * reach, 0);

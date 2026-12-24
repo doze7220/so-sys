@@ -34,10 +34,12 @@ import { sheetsAt } from './stackView.js';
 export function hitBook(scene, x, y) {
   if (!scene.book) return { kind: 'desk', spineX: scene.layout.spineX, shiftDistance: 0 };
 
-  const { layout, left, right, readSide } = bookPose(scene);
+  const { layout, places, left, right, readSide } = bookPose(scene);
   const { mode, spineX, slots, pageHeight } = layout;
   const base = { spineX, shiftDistance: Math.abs(spineX - scene.layout.spineX) };
-  if (isOnPage(layout, x, y)) {
+  // 読み終えた側の紙は、ページとしては答えない
+  const pageSlots = places.map(({ slot }) => slot).filter((slot) => slot !== readSide);
+  if (isOnPage({ ...layout, slots: pageSlots }, x, y)) {
     const atSpine = mode === 'single' && x >= slots[0].x + slots[0].width - feel.spineTap;
     return { kind: 'page', atSpine, ...base };
   }

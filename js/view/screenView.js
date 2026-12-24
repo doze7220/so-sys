@@ -22,6 +22,11 @@ const SHADOW_OFFSET_Y = 14;
 const SPINE_SIDES = Object.freeze(['left', 'right']);
 
 /**
+ * 面を置く場所の役割（Slot の role）ごとの、綴じ目の側。画像の指定は pageImage で作る。
+ */
+const ROLE_SPINE = Object.freeze({ right: 'left', left: 'right', single: 'right' });
+
+/**
  * キャンバスの画素数と表示の大きさを配置に合わせる。
  * 画素数を変えるとキャンバスが消えるため、同じ描画の中で続けて描くこと。
  * 表示の拡縮でぼやけないように、表示の大きさは画素数を dpr で割った値にする。
@@ -39,22 +44,16 @@ function fitCanvas(canvas, { width, height, dpr }) {
 }
 
 /**
- * 並んだページと、左右の厚みを合わせた範囲の下に、机へ落ちる影を描く。塗った面はあとで厚みとページが覆う。
+ * 机へ落ちる影を1つ描く。塗った面はあとで厚みとページが覆う。
  * @param {CanvasRenderingContext2D} ctx 描く先
  * @param {Pick<import('./layout.js').Layout, 'slots' | 'dpr' | 'pageHeight'>} layout 配置のうち、影に使う項目
- * @param {import('./stackView.js').Stack | undefined} leftStack 左に積まれた紙の形（左の厚みがなければ undefined）
- * @param {import('./stackView.js').Stack | undefined} rightStack 右に積まれた紙の形（右の厚みがなければ undefined）
- * @param {number} [strength] 影の濃さに掛ける割合（0〜1）
+ * @param {import('./bookPose.js').PoseShadow} shadow 影の範囲と濃さ
  * @returns {void}
  */
-function drawBookShadow(ctx, { slots, dpr, pageHeight }, leftStack, rightStack, strength = 1) {
-  const left = Math.min(...slots.map((slot) => slot.x));
-  const right = Math.max(...slots.map((slot) => slot.x + slot.width));
+function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
+  const { left, right, leftOuter, rightOuter, strength } = shadow;
   const top = slots[0].y;
   const bottom = top + pageHeight;
-  const none = { offset: 0, inset: 0 };
-  const outerLeft = leftStack?.lines.at(-1) ?? none;
-  const outerRight = rightStack?.lines.at(-1) ?? none;
 
   ctx.save();
   ctx.globalAlpha = strength;
@@ -66,12 +65,12 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, leftStack, rightStack, 
   ctx.beginPath();
   ctx.moveTo(left, top);
   ctx.lineTo(right, top);
-  ctx.lineTo(right + outerRight.offset, top + outerRight.inset);
-  ctx.lineTo(right + outerRight.offset, bottom - outerRight.inset);
+  ctx.lineTo(right + rightOuter.offset, top + rightOuter.inset);
+  ctx.lineTo(right + rightOuter.offset, bottom - rightOuter.inset);
   ctx.lineTo(right, bottom);
   ctx.lineTo(left, bottom);
-  ctx.lineTo(left - outerLeft.offset, bottom - outerLeft.inset);
-  ctx.lineTo(left - outerLeft.offset, top + outerLeft.inset);
+  ctx.lineTo(left - leftOuter.offset, bottom - leftOuter.inset);
+  ctx.lineTo(left - leftOuter.offset, top + leftOuter.inset);
   ctx.closePath();
   ctx.fill();
   ctx.restore();
@@ -101,20 +100,29 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, leftStack, rightStack, 
  * @param {import('./layout.js').Layout['mode']} mode 見開きか片面か
  * @param {number} pageCount 本のページ数
  * @param {number} turned めくり終えた枚数
- * @returns {{ right?: number, left?: number, single?: number }} 鍵は場所の役割（Slot の role）
+ * @returns {{ right?: number | null, left?: number, single?: number }} 鍵は場所の役割（Slot の role）
  */
 function pagesAt(mode, pageCount, turned) {
   return openSheets(mode, pageCount, turned, turned).pages;
 }
 
 /**
- * 下に見えるページの画像の指定。
- * @param {import('./layout.js').Slot[]} slots ページを置く場所
- * @param {{ right?: number, left?: number, single?: number }} pages 場所の役割ごとのページ番号
- * @returns {ImageSpec[]} slots の順の指定
+ * 寝ている面の画像の指定。
+ * @param {string} role 面を置く場所の役割（Slot の role）
+ * @param {number | null} page ページ番号（無地は null）
+ * @returns {ImageSpec} 指定
  */
-function slotImages(slots, pages) {
-  return slots.map(({ role, spineSide }) => [pages[role], spineSide]);
+function pageImage(role, page) {
+  return [page, ROLE_SPINE[role]];
+}
+
+/**
+ * 場所ごとのページ番号から、下に見える面の画像の指定を作る。面のない場所（鍵のない場所）は入らない。
+ * @param {{ right?: number | null, left?: number, single?: number }} pages 場所の役割ごとのページ番号
+ * @returns {ImageSpec[]} pages の鍵の順の指定
+ */
+function openImages(pages) {
+  return Object.entries(pages).map(([role, page]) => pageImage(role, page));
 }
 
 /**
@@ -136,22 +144,22 @@ function faceImages({ front, back }) {
  * @param {Scene['plan']} plan これから引き始めるかもしれない紙
  * @returns {ImageSpec[]} 画像の指定（同じものが2度入ることがある）
  */
-function neededImages({ mode, slots }, book, plan) {
+function neededImages({ mode }, book, plan) {
   const { pageCount } = book;
   const turned = book.turned(mode);
   const limit = maxTurned(mode, pageCount);
   /**
    * めくり終えた枚数が count のときに見えるページの画像の指定。
    * @param {number} count めくり終えた枚数
-   * @returns {ImageSpec[]} slots の順の指定
+   * @returns {ImageSpec[]} 下に見える面の指定
    */
-  const at = (count) => slotImages(slots, pagesAt(mode, pageCount, count));
+  const at = (count) => openImages(pagesAt(mode, pageCount, count));
 
   const needed = plan
     ? [
       ...at(turned),
       ...faceImages(bundleFaces(mode, pageCount, plan.first, plan.end)),
-      ...slotImages(slots, openSheets(mode, pageCount, plan.first, plan.end).pages),
+      ...openImages(openSheets(mode, pageCount, plan.first, plan.end).pages),
     ]
     : [turned, turned + 1, turned - 1]
       .filter((count) => count >= 0 && count <= limit)
@@ -234,14 +242,10 @@ export function createScreenView(canvas) {
 
       // 本の位置と枚数は bookPose が求める。ここでは描くだけにする
       const pose = bookPose(scene);
-      const { pages, left, right, readSide, readShade, leaf } = pose;
+      const { places, left, right, shadows, leaf } = pose;
       const { dpr, slots, pageHeight, spineX } = pose.layout;
 
-      // 読み終えた側の紙は本から離れることがあるので、その分の影は別に描く
-      drawBookShadow(ctx, pose.layout, left.stack, readSide ? undefined : right?.stack);
-      if (readSide) {
-        drawBookShadow(ctx, { slots: [readSide], dpr, pageHeight }, undefined, right.stack, readShade);
-      }
+      for (const shadow of shadows) drawBookShadow(ctx, pose.layout, shadow);
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       const side = {
@@ -253,20 +257,17 @@ export function createScreenView(canvas) {
       if (right) {
         drawStack(ctx, right.stack, { ...side, edge: Math.round(right.edge * dpr), direction: 1 });
       }
-      // ページを置く場所（読み終えた側の紙は無地）
-      const placed = readSide ? [...slots, readSide] : slots;
-      // 下に見えているページ、読み終えた側の無地、紙の表、紙の裏の順。画像が足りないときは、この順に作る
+      // 下に寝ている面（places の順）、紙の表、紙の裏の順。画像が足りないときは、この順に作る
       const { taken, lacking } = takeImages(scene, [
-        ...slotImages(slots, pages),
-        ...(readSide ? [[null, readSide.spineSide]] : []),
+        ...places.map(({ slot, page }) => pageImage(slot.role, page)),
         ...(leaf ? faceImages(leaf.faces) : []),
       ]);
-      placed.forEach(({ x, y }, i) => {
+      places.forEach(({ slot: { x, y } }, i) => {
         ctx.drawImage(taken[i], Math.round(x * dpr), Math.round(y * dpr));
       });
       if (leaf) {
         const spine = Math.round(spineX * dpr);
-        const [front, back] = taken.slice(placed.length);
+        const [front, back] = taken.slice(places.length);
         drawLeaf(ctx, {
           progress: leaf.progress,
           speed: leaf.speed,
@@ -277,10 +278,9 @@ export function createScreenView(canvas) {
           back,
           spine,
           top: side.top,
-          pages: {
-            left: Math.round(left.edge * dpr),
-            // 右の厚みがないのは片面で、そのページの右端は綴じ目と同じ位置
-            right: Math.round((right?.edge ?? spineX) * dpr),
+          over: leaf.over && {
+            left: Math.round(leaf.over.left * dpr),
+            right: Math.round(leaf.over.right * dpr),
           },
           // 位置にしてから画素に丸める（画面の右の端まで出すときに、画素がずれないように）
           exit: Math.round((spineX + leaf.exit) * dpr) - spine,
