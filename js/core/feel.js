@@ -1,0 +1,80 @@
+/**
+ * @file 触り心地で変える数字の一覧と、いまの値を持つ。
+ */
+
+/*
+ * 触り心地で変える数字はこのファイルにだけ書く。
+ * 数字を足すときは、FEEL_ITEMS に1行足し、使う所で feel.<key> を読む。つまみは自動で増える。
+ * 使う側は使うたびに feel.<key> を読む。別の定数に写すと、つまみで変えた値が効かなくなる。
+ * initial は、min から step の整数倍の所に置く（ずれると、つまみの表示と合わない）。
+ */
+
+/**
+ * 手触りの数字1つ分の定義。
+ * @typedef {object} FeelItem
+ * @property {string} key feel と setFeel で使う名前
+ * @property {string} label 日本語の名前
+ * @property {string} unit 単位（割合などの単位がない数字は空文字列）
+ * @property {number} initial 最初の値
+ * @property {number} min 下限
+ * @property {number} max 上限
+ * @property {number} step つまみの刻み
+ */
+
+/**
+ * 手触りの数字の一覧。並びは、つまみを並べる順。
+ * @type {ReadonlyArray<Readonly<FeelItem>>}
+ */
+export const FEEL_ITEMS = Object.freeze([
+  { key: 'dragStart', label: 'ドラッグとみなす距離', unit: 'px', initial: 7, min: 2, max: 30, step: 1 },
+  { key: 'gripMin', label: 'つかむ所から綴じ目までの長さの下限', unit: 'ページの幅の倍率', initial: 0.3, min: 0.1, max: 1, step: 0.05 },
+  { key: 'commitRatio', label: 'めくれると判断する割合', unit: '', initial: 0.5, min: 0.1, max: 0.9, step: 0.05 },
+  { key: 'enterRatio', label: '片面で戻る紙が、画面の外から綴じ目に現れるまでに引く割合', unit: '', initial: 0.25, min: 0.1, max: 0.5, step: 0.05 },
+  { key: 'flickSpeed', label: '払ったとみなす速さ', unit: 'px/秒', initial: 380, min: 100, max: 1500, step: 20 },
+  { key: 'flickWindow', label: '速さを測る時間', unit: '秒', initial: 0.1, min: 0.04, max: 0.3, step: 0.01 },
+  { key: 'settleMax', label: '離してから倒れきるまでの秒数', unit: '秒', initial: 0.42, min: 0.1, max: 1.5, step: 0.02 },
+  { key: 'settleMin', label: '倒れきるまでの秒数の下限', unit: '秒', initial: 0.1, min: 0.02, max: 0.5, step: 0.02 },
+  { key: 'settleEase', label: '倒れぎわのゆるやかさ', unit: '', initial: 2.4, min: 1, max: 5, step: 0.1 },
+  { key: 'curl', label: '紙のたわみの強さ', unit: 'ラジアン', initial: 0.9, min: 0, max: 1.8, step: 0.05 },
+  { key: 'lift', label: '持ち上がった紙が大きく見える度合い', unit: '', initial: 0.15, min: 0, max: 0.4, step: 0.01 },
+  { key: 'leafShadow', label: '下の紙に落ちる影の濃さ', unit: '', initial: 0.34, min: 0, max: 0.8, step: 0.02 },
+  { key: 'shadowReach', label: '下の紙に落ちる影の広がり', unit: 'ページの幅の倍率', initial: 0.2, min: 0, max: 0.6, step: 0.02 },
+  { key: 'leafShade', label: 'めくっている紙の陰の濃さ', unit: '', initial: 0.3, min: 0, max: 0.8, step: 0.02 },
+  // sheetOffset の max は 0.5 より大きくしない。この範囲なら、40ページの本は厚みが縮まず
+  // （ページの幅が90画素以上のとき）、400ページの本より必ず薄く、線も1枚に1本のままになる。
+  // 0.56 以上にすると、40ページの本も縮める側に入り、400ページの本と同じ厚みになる。
+  { key: 'sheetOffset', label: '紙1枚ごとのずれ幅', unit: 'ページの幅の%', initial: 0.4, min: 0.1, max: 0.5, step: 0.02 },
+  { key: 'lineGap', label: 'まとめた線の間隔', unit: 'px', initial: 1.5, min: 0.5, max: 4, step: 0.1 },
+].map((item) => Object.freeze(item)));
+
+/** いまの値の置き場。書き換えるのは setFeel と resetFeel だけ。 */
+const values = Object.fromEntries(FEEL_ITEMS.map((item) => [item.key, item.initial]));
+
+/**
+ * いまの値。読むだけで、変えるときは setFeel か resetFeel を呼ぶ（代入すると例外になる）。
+ * @type {Readonly<Record<string, number>>}
+ */
+export const feel = Object.freeze(Object.defineProperties({}, Object.fromEntries(
+  FEEL_ITEMS.map(({ key }) => [key, { get: () => values[key], enumerable: true }]),
+)));
+
+/**
+ * 値を1つ変える。範囲の外の値は、下限か上限に丸める（刻みには合わせない）。
+ * 知らない名前と、数でない値（NaN と文字列を含む）は無視する。
+ * @param {string} key FEEL_ITEMS の key
+ * @param {number} value 新しい値
+ * @returns {void}
+ */
+export function setFeel(key, value) {
+  const item = FEEL_ITEMS.find((candidate) => candidate.key === key);
+  if (!item || typeof value !== 'number' || Number.isNaN(value)) return;
+  values[key] = Math.min(item.max, Math.max(item.min, value));
+}
+
+/**
+ * すべての値を、最初の値に戻す。
+ * @returns {void}
+ */
+export function resetFeel() {
+  for (const item of FEEL_ITEMS) values[item.key] = item.initial;
+}
