@@ -1,12 +1,23 @@
 /**
- * @file めくっている途中の紙と、その進み具合を持ち、倒れきったらページを移す。
+ * @file めくる紙を決め、めくっている途中の紙とその進み具合を持ち、倒れきったらページを移す。
  */
 
 import { feel } from '../core/feel.js';
-import { turnedSheets } from './sheetOrder.js';
+import { aimSheets } from './grabAim.js';
+import { turnableSheets, turnedSheets } from './sheetOrder.js';
 
 /** @typedef {import('./bookState.js').BookState} BookState */
 /** @typedef {import('./sheetOrder.js').SheetMode} SheetMode */
+
+/**
+ * これからめくる紙と、めくり終えたときに読むページ。作ったあとは変わらない。
+ * @typedef {object} TurnPlan
+ * @property {SheetMode} mode 紙の見せ方
+ * @property {1 | -1} direction 進むとき +1、戻るとき -1
+ * @property {number} first めくる最初の紙の番号
+ * @property {number} end めくる最後の紙の次の番号
+ * @property {number} target めくり終えたときに読むページ
+ */
 
 /**
  * 宙に浮いている紙と、その進み具合。
@@ -18,6 +29,7 @@ import { turnedSheets } from './sheetOrder.js';
  * @property {number} first 動いている最初の紙の番号
  * @property {number} end 動いている最後の紙の次の番号
  * @property {number} progress 進み具合。0（左に寝ている）〜1（右に倒れきった）
+ * @property {number} id めくりの通し番号。引き始めるたびに変わり、本を開き直しても重ならない
  */
 
 /**
@@ -36,7 +48,8 @@ import { turnedSheets } from './sheetOrder.js';
  * いま読んでいるページが変わるのは、倒れきったとき（advance）か finish のときだけ。
  * @typedef {object} PageTurn
  * @property {Readonly<ActiveTurn> | null} active めくっている紙の、いまの写し（読み取り専用。めくっていなければ null）
- * @property {(mode: SheetMode, direction: number) => boolean} begin 紙を1枚引き始める（端で動けないときは false）
+ * @property {(mode: SheetMode, direction: 1 | -1, grabbed?: number) => Readonly<TurnPlan> | null} plan めくる紙を決める（めくれる紙がなければ null）
+ * @property {(plan: Readonly<TurnPlan>) => boolean} begin 決めた紙を引き始める（動いている紙があれば false）
  * @property {(progress: number) => boolean} pull 引いている紙の進み具合を置き換える（変わったら true）
  * @property {(turns: boolean) => boolean} release 手を離して、倒れる動きを始める（引いていなければ false）
  * @property {(dt: number) => boolean} advance 倒れる動きを dt 秒進める（まだ動くなら true）
@@ -44,11 +57,17 @@ import { turnedSheets } from './sheetOrder.js';
  */
 
 /**
+ * 最後に引き始めためくりの通し番号。本を開き直しても番号が重ならないように、状態の外で数える。
+ */
+let lastTurnId = 0;
+
+/**
  * 1冊の本の、めくりの状態を作る。
  * @param {BookState} book ページを移す先の本の状態
+ * @param {() => number} random 狙いのずれに使う、0以上1未満を返す乱数（core/rng.js で作る）
  * @returns {PageTurn} めくっていない状態
  */
-export function createPageTurn(book) {
+export function createPageTurn(book, random) {
   /** @type {ActiveTurn | null} いま動いている紙 */
   let leaf = null;
   /** @type {number} めくり終えたときに読むページ（leaf があるときだけ意味を持つ） */
@@ -100,22 +119,43 @@ export function createPageTurn(book) {
     },
 
     /**
-     * 紙を1枚引き始める。すでに動いている紙があれば、先に終わらせる。
-     * そのため、false を返したときも、ページが移っていることがある。
+     * どの紙をめくるかを、いま読んでいるページから決める。状態は変えない。
+     * grabbed を渡すと狙いのずれが乗り、呼ぶたびに結果が変わるので、1回のめくりで呼ぶのは1回だけにする。
      * @param {SheetMode} mode 紙の見せ方
-     * @param {number} direction 進むとき +1、戻るとき -1
-     * @returns {boolean} 引き始めたら true（本の端で動けないときは false）
+     * @param {1 | -1} direction 進むとき +1、戻るとき -1
+     * @param {number} [grabbed] つかんだ所の枚数（整数）。省くと、ずらさずに1枚
+     * @returns {Readonly<TurnPlan> | null} めくる紙（その向きにめくれる紙がなければ null）
      */
-    begin(mode, direction) {
-      finish();
-      const next = book.pageAfterTurn(mode, direction);
-      if (next === null) {
+    plan(mode, direction, grabbed) {
+      const turned = turnedSheets(mode, book.current);
+      const limit = turnableSheets(mode, book.pageCount, turned, direction);
+      if (limit < 1) {
+        return null;
+      }
+      const sheets = grabbed === undefined ? 1 : aimSheets(grabbed, limit, random);
+      return Object.freeze({
+        mode,
+        direction,
+        first: direction > 0 ? turned : turned - sheets,
+        end: direction > 0 ? turned + sheets : turned,
+        target: book.pageAfterTurn(mode, direction * sheets),
+      });
+    },
+
+    /**
+     * plan で決めた紙を引き始める。動いている紙は終わらせないので、呼ぶ側が先に finish を呼ぶ。
+     * plan は、作ったときと同じページを読んでいる間だけ渡せる。
+     * @param {Readonly<TurnPlan>} plan この状態の plan が返した値
+     * @returns {boolean} 引き始めたら true（動いている紙があるときは false）
+     */
+    begin(plan) {
+      if (leaf !== null) {
         return false;
       }
-      const turned = turnedSheets(mode, book.current);
-      const first = direction > 0 ? turned : turned - 1;
-      leaf = { mode, direction, first, end: first + 1, progress: direction > 0 ? 0 : 1 };
-      target = next;
+      const { mode, direction, first, end: last } = plan;
+      lastTurnId += 1;
+      leaf = { mode, direction, first, end: last, progress: direction > 0 ? 0 : 1, id: lastTurnId };
+      target = plan.target;
       return true;
     },
 

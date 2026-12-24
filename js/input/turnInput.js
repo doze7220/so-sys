@@ -59,7 +59,9 @@ export function attachTurnInput({ canvas, getLayout, getTurn, requestDraw }) {
     // 見開きは、左の紙は右へ（進む）、右の紙は左へ（戻る）だけ引ける
     const reversed = mode === 'spread' && direction !== (x0 < spineX ? 1 : -1);
     const turn = getTurn();
-    if (Math.abs(dy) >= Math.abs(dx) || reversed || !turn || !turn.begin(mode, direction)) {
+    const vertical = Math.abs(dy) >= Math.abs(dx);
+    const plan = vertical || reversed || !turn ? null : turn.plan(mode, direction);
+    if (!plan || !turn.begin(plan)) {
       active.ignored = true;
       return;
     }

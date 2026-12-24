@@ -23,7 +23,7 @@ const ENDPAPER_PAGE = Object.freeze({ type: PAGE_KIND.ENDPAPER });
  * @property {number} pageCount 本のページ数（読み取り専用。必ず偶数）
  * @property {(n: number) => Readonly<Page>} pageAt n ページ目を返す（1〜pageCount の外は見返し）
  * @property {(page: number) => boolean} goTo 指定のページへ動く
- * @property {(mode: SheetMode, direction: number) => number | null} pageAfterTurn 紙を1枚めくった先のページを返す（本の端より先なら null）
+ * @property {(mode: SheetMode, delta: number) => number | null} pageAfterTurn 紙を何枚かめくった先のページを返す（本の端より先なら null）
  */
 
 /**
@@ -76,13 +76,13 @@ export function createBookState(book) {
     },
 
     /**
-     * 紙を1枚めくった先のページ番号。状態は変えない。
+     * 紙を何枚かめくった先のページ番号。状態は変えない。
      * @param {SheetMode} mode 紙の見せ方
-     * @param {number} direction 進むとき +1、戻るとき -1
+     * @param {number} delta 向き × 枚数（整数。進むときは正、戻るときは負）
      * @returns {number | null} 移る先のページ番号（本の端より先なら null）
      */
-    pageAfterTurn(mode, direction) {
-      const turned = turnedSheets(mode, current) + direction;
+    pageAfterTurn(mode, delta) {
+      const turned = turnedSheets(mode, current) + delta;
       if (turned < 0 || turned > maxTurned(mode, pageCount)) {
         return null;
       }

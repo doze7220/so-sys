@@ -6,6 +6,7 @@ import { createBookState } from './book/bookState.js';
 import { createPageTurn } from './book/pageTurn.js';
 import { createLoop } from './core/loop.js';
 import { PAGE_GRID } from './core/pageSpec.js';
+import { createFreshRng } from './core/rng.js';
 import { loadBook } from './data/bookLoader.js';
 import { attachTurnInput } from './input/turnInput.js';
 import { loadBookFont } from './view/bookFont.js';
@@ -85,7 +86,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
     if (serial !== openCount) return;
     endTurn();
     book = createBookState(data);
-    turn = createPageTurn(book);
+    turn = createPageTurn(book, createFreshRng());
     loop.request();
   }
 
