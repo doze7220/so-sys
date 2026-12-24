@@ -1,5 +1,5 @@
 /**
- * @file 指とマウスの操作を受け取り、紙をめくる操作と、本をずらす操作に訳す。
+ * @file 指とマウスの操作を受け取り、紙をめくる操作と本をずらす操作に訳し、指しおりの操作は fingerInput.js に任せる。
  */
 
 import { feel } from '../core/feel.js';
@@ -13,6 +13,8 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
 /** @typedef {import('../view/bookShift.js').BookShift} BookShift */
 /** @typedef {import('../view/layout.js').Layout} Layout */
 /** @typedef {import('../view/screenView.js').Scene} Scene */
+/** @typedef {import('./fingerInput.js').FingerGrip} FingerGrip */
+/** @typedef {import('./fingerInput.js').FingerInput} FingerInput */
 
 /**
  * 引いている紙と、引き具合を求めるための値。
@@ -37,6 +39,7 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * @property {number} y0 触れた所の縦の位置（px）
  * @property {Array<{ time: number, x: number }>} points 指が通った点（時刻はイベントの timeStamp）
  * @property {Pull | null} pull 引き始めるまでは null
+ * @property {FingerGrip | null} grip 指しおりの操作を任せているときの口（ほかは null）
  */
 
 /**
@@ -48,23 +51,30 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * - ずらしているとき：めくる紙のある厚みのほかをタップすると、元の位置へ戻す。
  * ずらしている間は、ページを引いてもめくれない（厚みは引ける）。
  * 閉じた本では、表紙と裏表紙を引いて開ける。厚みを引く操作と、タップは効かない。
+ * 指しおりの操作は fingerInput.js に任せ、離すまでその指では紙も本のずらしも動かさない。
+ * - 挟んである指に触れたとき（ほかの何よりも優先する）。ただし、本をずらしている間は任せない
+ *   （タップは本を元の位置へ戻すだけで、ドラッグは無視する）。
+ * - 指を挟み始められる所（BookHit.entry）から、上へ（縦が横より大きく）ドラッグしたとき。
+ *   ドラッグとみなしたときに1回だけ決め、途中で変えない。挟めない所なら、離すまで無視する。
  * @param {object} options 受け取る先と、参照の取り方
  * @param {HTMLCanvasElement} options.canvas 操作を受けるキャンバス
  * @param {() => Scene} options.getScene いま画面に描いているものを返す
  * @param {() => PageTurn | null} options.getTurn いまの本のめくりの状態を返す（本がない間は null）
- * @param {() => void} options.requestDraw 描き直しを頼む（紙かページか本のずらしが変わったときだけ呼ぶ）
+ * @param {() => void} options.requestDraw 描き直しを頼む（紙かページか本のずらしが変わったときだけ呼ぶ。
+ *   指しおりの指が変わるときは fingerInput.js が頼む）
  * @param {() => void} options.requestPrepare 描かずに画像の準備を頼む（getPlan の値が変わったときに呼ぶ。
  *   引き始めたときは、描き直しが続くので呼ばない）
  * @param {BookShift} options.shift 本のずらしの状態（ここから開き閉じする）
- * @param {() => boolean} options.finishMotion 指が触れたときに、紙と本の動きをその場で終わらせる
+ * @param {() => boolean} options.finishMotion 指が触れたときに、紙と本と指の動きをその場で終わらせる
  *   （何かを終わらせたら true）
+ * @param {FingerInput} options.fingerInput 指しおりの操作
  * @returns {{ cancel: () => void, getPlan: () => Readonly<TurnPlan> | null }} cancel は、いまの指を離すまで無視する。
  *   画面の大きさが変わるときと、この操作のほかでページが動くときは、呼ぶ側が先に cancel を呼び、
  *   続けて PageTurn の finish と、本のずらしを戻す BookShift の reset を呼ぶ（cancel は紙を動かさない）。
  *   getPlan は、指が持っている、まだ引き始めていない紙を返す
  */
 export function attachTurnInput({
-  canvas, getScene, getTurn, requestDraw, requestPrepare, shift, finishMotion,
+  canvas, getScene, getTurn, requestDraw, requestPrepare, shift, finishMotion, fingerInput,
 }) {
   /** @type {Finger | null} */
   let finger = null;
@@ -87,6 +97,8 @@ export function attachTurnInput({
    */
   function ignore(active) {
     active.ignored = true;
+    active.grip?.cancel();
+    active.grip = null;
     discardPlan(active);
   }
 
@@ -136,6 +148,24 @@ export function attachTurnInput({
   }
 
   /**
+   * ドラッグとみなす距離を超えた指を、何の操作にするかを1回だけ決める。指を挟み始められる所から
+   * 上へ動いたら指を挟み、ほかは紙を引く。
+   * @param {Finger} active いまの指
+   * @param {number} dx 触れた所から横に動いた距離（px）
+   * @param {number} dy 触れた所から縦に動いた距離（px）
+   * @returns {void}
+   */
+  function startDrag(active, dx, dy) {
+    const { hit, x0 } = active;
+    if (!hit.entry || dy >= 0 || Math.abs(dy) <= Math.abs(dx)) {
+      startPull(active, dx, dy);
+      return;
+    }
+    active.grip = fingerInput.enter(getScene(), hit, x0);
+    if (!active.grip) ignore(active);
+  }
+
+  /**
    * タップを、本をずらす操作に訳す。何もしないタップもある。
    * @param {Finger} active タップした指（ignored でなく、引き始めていないもの）
    * @returns {void}
@@ -163,12 +193,13 @@ export function attachTurnInput({
   }
 
   /**
-   * 指を使い終える。引いていれば手を離して、紙を倒し始める。
+   * 指を使い終える。引いていれば手を離して、紙を倒し始める。指しおりの操作が残っていれば打ち切る。
    * @param {(pull: Pull) => boolean} decide 引いている紙を、めくり終わる側へ倒すなら true を返す
    * @returns {void}
    */
   function end(decide) {
-    const { ignored, pull } = finger;
+    const { ignored, pull, grip } = finger;
+    grip?.cancel();
     discardPlan(finger);
     finger = null;
     // 描き直しを頼まないと倒れる動きが進まず、紙が途中で止まる
@@ -202,17 +233,19 @@ export function attachTurnInput({
     const plan = hit?.kind === 'stack'
       ? turn.plan(layout.mode, hit.side === 'left' ? 1 : -1, hit.grabbed)
       : null;
+    const shifted = scene.shift !== null;
     finger = {
       id: event.pointerId,
       ignored: hit === null,
       layout,
       hit,
-      shifted: scene.shift !== null,
+      shifted,
       plan,
       x0: x,
       y0: y,
       points: [{ time: event.timeStamp, x }],
       pull: null,
+      grip: hit?.kind === 'finger' && !shifted ? fingerInput.hold(scene, hit) : null,
     };
     if (plan) requestPrepare();
   });
@@ -222,13 +255,17 @@ export function attachTurnInput({
 
     const x = event.offsetX;
     finger.points.push({ time: event.timeStamp, x });
-    if (!finger.pull) {
-      const dx = x - finger.x0;
-      const dy = event.offsetY - finger.y0;
+    const dx = x - finger.x0;
+    const dy = event.offsetY - finger.y0;
+    if (!finger.pull && !finger.grip) {
       if (Math.hypot(dx, dy) <= feel.dragStart) return;
-      startPull(finger, dx, dy);
-      if (!finger.pull) return;
+      startDrag(finger, dx, dy);
     }
+    if (finger.grip) {
+      finger.grip.drag(dx, dy);
+      return;
+    }
+    if (!finger.pull) return;
 
     const { turn, path, direction, grip } = finger.pull;
     const ratio = pullRatio(path, direction * (x - finger.x0), grip);
@@ -240,7 +277,12 @@ export function attachTurnInput({
 
     const { points, x0, y0 } = finger;
     const moved = Math.hypot(event.offsetX - x0, event.offsetY - y0);
-    if (!finger.ignored && !finger.pull && moved <= feel.dragStart) tap(finger);
+    if (finger.grip) {
+      finger.grip.release(event.offsetX - x0, event.offsetY - y0);
+      finger.grip = null;
+    } else if (!finger.ignored && !finger.pull && moved <= feel.dragStart) {
+      tap(finger);
+    }
     end(({ path, direction, grip }) => {
       /**
        * 指が通った点を、めくる向きに動いた距離に直す。

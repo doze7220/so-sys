@@ -9,6 +9,7 @@ import { createLoop } from './core/loop.js';
 import { PAGE_GRID } from './core/pageSpec.js';
 import { createFreshRng } from './core/rng.js';
 import { loadBook } from './data/bookLoader.js';
+import { createFingerInput } from './input/fingerInput.js';
 import { attachTurnInput } from './input/turnInput.js';
 import { loadBookFont } from './view/bookFont.js';
 import { createBookShift } from './view/bookShift.js';
@@ -114,6 +115,12 @@ export function startBook({ canvas, bookDir, onDraw }) {
     onDraw: reportDraw,
   });
 
+  const fingerInput = createFingerInput({
+    getFingers: () => fingers,
+    slide,
+    requestDraw: loop.request,
+  });
+
   const input = attachTurnInput({
     canvas,
     getScene: scene,
@@ -122,6 +129,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
     requestPrepare: loop.prepare,
     shift,
     finishMotion,
+    fingerInput,
   });
 
   /**
