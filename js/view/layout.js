@@ -20,6 +20,9 @@ const SPINE_GAP = 0.009;
 /** 丸めで切り捨てるときに、浮動小数点の誤差で1画素小さくならないための余裕（画素） */
 const ROUNDING_SLACK = 1e-6;
 
+/** 本の下にいつも空ける高さ（CSS ピクセル） */
+export const FOOT_ROOM = 44;
+
 /**
  * 画面の大きさ。
  * @typedef {object} Screen
@@ -88,7 +91,9 @@ export function watchScreen(onChange) {
 
 /**
  * 画面の大きさから配置を求める。横が縦より長ければ見開き、ほかは片面にする。
- * ページは縦横比を保ったまま、画面に収まる最大の大きさにし、厚みの幅と合わせて中央に置く。
+ * ページは縦横比を保ったまま、本の下に FOOT_ROOM を空けて画面に収まる最大の大きさにし、
+ * 厚みの幅と合わせて中央に置く。中央に置くと下が FOOT_ROOM に足りないときは、大きさを変えずに上へ寄せる。
+ * 画面の高さが FOOT_ROOM 以下なら、ページの大きさは 0 になる。
  * ページの左上と大きさは、dpr を掛けると整数になる値へ切り捨てる。
  * @param {Screen} screen 画面の大きさ
  * @returns {Layout} 配置
@@ -106,13 +111,13 @@ export function computeLayout(screen) {
 
   // ページの幅を 1 としたときの、厚みの幅とページを合わせた全体の幅
   const span = mode === 'spread' ? 2 * (1 + EDGE) : 1 + EDGE + SPINE_GAP;
-  const fitWidth = Math.min(width / span, height / PAGE_RATIO);
+  const fitWidth = Math.min(width / span, Math.max(0, height - FOOT_ROOM) / PAGE_RATIO);
   const pageWidth = snap(fitWidth);
-  // 高さは丸める前の幅から求める（丸めた幅から求めると、画面の高さいっぱいに届かない）
+  // 高さは丸める前の幅から求める（丸めた幅から求めると、使える高さいっぱいに届かない）
   const pageHeight = snap(fitWidth * PAGE_RATIO);
   const left = (width - pageWidth * span) / 2;
   const x = snap(left + pageWidth * EDGE);
-  const y = snap((height - pageHeight) / 2);
+  const y = snap(Math.min((height - pageHeight) / 2, height - FOOT_ROOM - pageHeight));
 
   /**
    * ページ1枚を置く場所を作る。
