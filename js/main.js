@@ -12,6 +12,8 @@ import { loadBook } from './data/bookLoader.js';
 import { attachTurnInput } from './input/turnInput.js';
 import { loadBookFont } from './view/bookFont.js';
 import { createBookShift } from './view/bookShift.js';
+import { createFingerPeek } from './view/fingerPeek.js';
+import { createFingerSlide } from './view/fingerSlide.js';
 import { computeLayout, readScreen, watchScreen } from './view/layout.js';
 import { createScreenView } from './view/screenView.js';
 
@@ -45,6 +47,8 @@ export function startBook({ canvas, bookDir, onDraw }) {
   let book = null;
   /** いまの本のめくりの状態。book と組で作り替える（本を読み込む前は null） */
   let turn = null;
+  /** いまの本に挟んだ指。book と組で作り替える（本を読み込む前は null） */
+  let fingers = null;
   /** openBook を呼んだ通し番号。読み終えた順ではなく、呼んだ順で採用する本を決める */
   let openCount = 0;
   /** @type {number | null} いまのコマで動きを進める前の、めくりの通し番号 */
@@ -55,6 +59,8 @@ export function startBook({ canvas, bookDir, onDraw }) {
 
   const screen = createScreenView(canvas);
   const shift = createBookShift();
+  const slide = createFingerSlide();
+  const peek = createFingerPeek();
 
   /**
    * いま画面に描くもの。
@@ -65,16 +71,19 @@ export function startBook({ canvas, bookDir, onDraw }) {
     book,
     turn: turn?.active ?? null,
     shift: shift.active,
+    slide: slide.active,
+    peek: peek.active,
+    fingers: fingers?.pages ?? [],
     grid: PAGE_GRID,
     fontLoaded,
     plan: input.getPlan(),
   });
 
   /**
-   * 紙と本の動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
+   * 紙と本と指の動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
    * （めくり終えた紙の位置は、ずらしていないときの位置と同じなので、絵は飛ばない）。
    * @param {number} dt 進める秒数
-   * @returns {boolean} 紙か本のどちらかが、まだ動くなら true
+   * @returns {boolean} 紙か本か指のどれかが、まだ動くなら true
    */
   function step(dt) {
     // 紙が増えるのは操作の受け取りの中だけなので、進める前を見れば、このコマのめくりが分かる
@@ -83,7 +92,9 @@ export function startBook({ canvas, bookDir, onDraw }) {
     const turning = turn?.advance(dt) ?? false;
     if (book?.current !== page) shift.reset();
     const shifting = shift.advance(dt);
-    return turning || shifting;
+    const sliding = slide.advance(dt);
+    const peeking = peek.advance(dt);
+    return turning || shifting || sliding || peeking;
   }
 
   /**
@@ -114,27 +125,32 @@ export function startBook({ canvas, bookDir, onDraw }) {
   });
 
   /**
-   * 指が触れたときに、紙と本の動きをその場で終わらせる。めくり終わって読むページが変わったら本のずらしをなくし、
+   * 指が触れたときに、紙と本と指の動きをその場で終わらせる。めくり終わって読むページが変わったら本のずらしをなくし、
    * 変わらなければ、ずれる途中の本を行き先にする。
-   * @returns {boolean} 紙か本の動きを終わらせたら（ずれていた本を戻したときを含む）true
+   * @returns {boolean} 紙か本か指の動きを終わらせたら（ずれていた本を戻したときを含む）true
    */
   function finishMotion() {
     const page = book?.current;
     const finished = turn?.finish() ?? false;
     const shifted = book?.current !== page ? shift.reset() : shift.finish();
-    return finished || shifted;
+    const slid = slide.finish();
+    const peeked = peek.finish();
+    return finished || shifted || slid || peeked;
   }
 
   /**
-   * 指の操作のほかでページや配置が変わる前に、いまの指を無視させ、めくりを終わらせて、本のずらしをなくす。
+   * 指の操作のほかでページや配置が変わる前に、いまの指を無視させ、めくりを終わらせて、
+   * 本のずらし、指の出し入れ、覗きをなくす。
    * 引いている途中の紙は、めくる前に戻る。
-   * @returns {boolean} 紙の動きを終わらせたか、ずれていた本を戻したら true
+   * @returns {boolean} 紙の動きを終わらせたか、ずれていた本を戻したか、出し入れや覗きの指をなくしたら true
    */
   function endTurn() {
     input.cancel();
     const finished = turn?.finish() ?? false;
     const shifted = shift.reset();
-    return finished || shifted;
+    const slid = slide.reset();
+    const peeked = peek.reset();
+    return finished || shifted || slid || peeked;
   }
 
   /**
@@ -150,7 +166,8 @@ export function startBook({ canvas, bookDir, onDraw }) {
     if (serial !== openCount) return;
     endTurn();
     book = createBookState(data);
-    turn = createPageTurn(book, createBookFingers(book), createFreshRng());
+    fingers = createBookFingers(book);
+    turn = createPageTurn(book, fingers, createFreshRng());
     loop.request();
   }
 
