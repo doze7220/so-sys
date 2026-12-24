@@ -25,7 +25,7 @@ js/            エンジン（本の器）。特定の本の内容を持たな�
   data/        本のデータの読み込みと検査
   book/        本の状態と規則（ページの割り当て、めくり、指、折り目、記録）。描画を知らない
   view/        画面への配置と描画。本の状態を読むだけで変えない
-  input/       ポインタとキーの受け取り。操作を本の状態の変更に訳す
+  input/       ポインタとキーの受け取り。操作を、本の状態と、見え方の状態（本のずらし）の変更に訳す
 books/         本の内容（1冊1フォルダ）。データと素材だけを置く
 assets/        エンジンの共通の素材（フォントなど）
 tools/         開発用ツール。公開ページからは読み込まない
@@ -34,7 +34,7 @@ _log/          作業の記録（req/・res/）
 _secret/       公開しない資料。リポジトリに登録しない
 ```
 
-* import してよい向き：`main.js` → すべての層。`input/` → `view/`（どこに何が描かれているかを尋ねるときだけ）・`book/`・`core/`。`view/` → `book/`（読み取りだけ）・`core/`。`book/` → `data/`・`core/`。`data/` → `core/`。`core/` は、ほかの層を import しない。
+* import してよい向き：`main.js` → すべての層。`input/` → `view/`（どこに何が描かれているかを尋ねるときと、本のずらし（見え方の状態）を動かすときだけ）・`book/`・`core/`。`view/` → `book/`（読み取りだけ）・`core/`。`book/` → `data/`・`core/`。`data/` → `core/`。`core/` は、ほかの層を import しない。
 * `system.html` → `js/main.js` だけ。`tools/` → `js/` のすべての層。`js/` は `tools/` を import しない。
 * `js/` は `books/` のファイルを import しない（読む本の場所は `main.js` が `data/` に渡す）。
 
@@ -51,7 +51,9 @@ _secret/       公開しない資料。リポジトリに登録しない
 * 端末への保存 → `js/core/storage.js` だけ（ほかで `localStorage` を使わない）
 * 画面の大きさから、片面・見開きと各部の位置を決める → `js/view/layout.js` だけ（ほかで `innerWidth`・`innerHeight`・`devicePixelRatio` を読まない）
 * 紙の枚数の数え方（紙の番号、表と裏のページ、左右に積まれた枚数） → `js/book/sheetOrder.js` だけ
-* めくっている途中の紙と、その進み具合 → `js/book/pageTurn.js` だけ
+* めくっている途中の紙と、その進み具合・速さ → `js/book/pageTurn.js` だけ
+* 片面表示で本を左右にずらしている状態と、その動き → `js/view/bookShift.js` だけ
+* 本の各部をいま描く位置と、見せる厚み → `js/view/bookPose.js` だけ
 
 ---
 
