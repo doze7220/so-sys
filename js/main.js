@@ -2,6 +2,7 @@
  * @file エンジンを起動し、各層の部品をつないで、操作の口を返す。
  */
 
+import { createBookFingers } from './book/bookFingers.js';
 import { createBookState } from './book/bookState.js';
 import { createPageTurn } from './book/pageTurn.js';
 import { createLoop } from './core/loop.js';
@@ -149,7 +150,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
     if (serial !== openCount) return;
     endTurn();
     book = createBookState(data);
-    turn = createPageTurn(book, createFreshRng());
+    turn = createPageTurn(book, createBookFingers(book), createFreshRng());
     loop.request();
   }
 

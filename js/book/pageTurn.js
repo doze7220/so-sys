@@ -1,11 +1,13 @@
 /**
  * @file めくる紙や板を決め、めくっている途中の紙とその進み具合・速さを持ち、倒れきったら本の状態を移す。
+ * 移った先で本が閉じたら、挟んだ指を抜く。
  */
 
 import { feel } from '../core/feel.js';
 import { aimSheets } from './grabAim.js';
 import { boardOf, stepTurned, turnableSheets, turnedSheets } from './sheetOrder.js';
 
+/** @typedef {import('./bookFingers.js').BookFingers} BookFingers */
 /** @typedef {import('./bookState.js').BookState} BookState */
 /** @typedef {import('./sheetOrder.js').SheetMode} SheetMode */
 /** @typedef {import('./sheetOrder.js').Board} Board */
@@ -73,10 +75,11 @@ let lastTurnId = 0;
 /**
  * 1冊の本の、めくりの状態を作る。
  * @param {BookState} book めくり終えた先へ移す本の状態
+ * @param {BookFingers} fingers その本に挟んだ指。めくり終えて本が閉じたら、すべて抜く
  * @param {() => number} random 狙いのずれに使う、0以上1未満を返す乱数（core/rng.js で作る）
  * @returns {PageTurn} めくっていない状態
  */
-export function createPageTurn(book, random) {
+export function createPageTurn(book, fingers, random) {
   /** @type {ActiveTurn | null} いま動いている紙 */
   let leaf = null;
   /** @type {number} めくり終えたときの、めくり終えた枚数（leaf があるときだけ意味を持つ） */
@@ -98,6 +101,7 @@ export function createPageTurn(book, random) {
 
   /**
    * 動いている紙をなくす。
+   * 本が閉じる道はここだけなので、閉じたときに指を抜くのもここで行う。
    * @param {boolean} turns めくり終えたとして、本の状態を移すなら true
    * @returns {void}
    */
@@ -107,6 +111,7 @@ export function createPageTurn(book, random) {
     settle = null;
     if (turns) {
       book.turnTo(mode, turnedAfter, pageAfter);
+      if (book.closed !== null) fingers.clear();
     }
   }
 
