@@ -1,5 +1,5 @@
 /**
- * @file 画面の大きさから、片面・見開きと、ページを置く位置と大きさを決める。
+ * @file 画面の大きさから、片面・見開きと、ページや綴じ目など各部の位置と大きさを決める。
  */
 
 import { PAGE_RATIO, PAGE_WIDTH } from '../core/pageSpec.js';
@@ -48,6 +48,8 @@ const ROUNDING_SLACK = 1e-6;
  * @property {number} scale 紙面の 1mm あたりの CSS ピクセル
  * @property {number} pageWidth ページの幅
  * @property {number} pageHeight ページの高さ
+ * @property {number} spineX 綴じ目の横の位置
+ * @property {number} edgeWidth ページの外側で、本の厚みに使える幅
  * @property {Slot[]} slots ページを置く場所（見開きは右・左の順に2つ、片面は1つ）
  */
 
@@ -135,6 +137,21 @@ export function computeLayout(screen) {
     scale: pageWidth / PAGE_WIDTH,
     pageWidth,
     pageHeight,
+    // 見開きの2ページの間も、片面のページの右端も、左端のページの右端が綴じ目になる
+    spineX: x + pageWidth,
+    edgeWidth: snap(pageWidth * EDGE),
     slots,
   };
+}
+
+/**
+ * 画面の位置が、ページの上かどうかを答える。厚みの部分と机は含まない。
+ * @param {Layout} layout 配置
+ * @param {number} x 横の位置
+ * @param {number} y 縦の位置
+ * @returns {boolean} どれかのページの上なら true
+ */
+export function isOnPage({ slots }, x, y) {
+  return slots.some((slot) => x >= slot.x && x < slot.x + slot.width
+    && y >= slot.y && y < slot.y + slot.height);
 }

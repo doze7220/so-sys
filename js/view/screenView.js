@@ -1,10 +1,11 @@
 /**
- * @file 画面全体（机、本の下の影、各ページ）を1枚のキャンバスに組み立てて描く。
+ * @file 画面全体（机、本の下の影、本の厚み、各ページ）を1枚のキャンバスに組み立てて描く。
  */
 
-import { maxTurned, openSheets, turnedSheets } from '../book/sheetOrder.js';
+import { maxTurned, openSheets, totalSheets, turnedSheets } from '../book/sheetOrder.js';
 import { createDeskView } from './deskView.js';
 import { createPageImages } from './pageImages.js';
+import { drawStack, stackLines } from './stackView.js';
 
 /** 本の下の影の色 */
 const SHADOW_COLOR = 'rgba(20,8,2,.65)';
@@ -33,14 +34,21 @@ function fitCanvas(canvas, { width, height, dpr }) {
 }
 
 /**
- * 並んだページ全体の下に、机へ落ちる影を描く。塗った面はあとでページが覆う。
+ * 並んだページと、左右の厚みを合わせた範囲の下に、机へ落ちる影を描く。塗った面はあとで厚みとページが覆う。
  * @param {CanvasRenderingContext2D} ctx 描く先
  * @param {import('./layout.js').Layout} layout 配置
+ * @param {import('./stackView.js').Stack} leftStack 左に積まれた紙の形
+ * @param {import('./stackView.js').Stack} rightStack 右に積まれた紙の形
  * @returns {void}
  */
-function drawBookShadow(ctx, { slots, dpr, pageHeight }) {
+function drawBookShadow(ctx, { slots, dpr, pageHeight }, leftStack, rightStack) {
   const left = Math.min(...slots.map((slot) => slot.x));
   const right = Math.max(...slots.map((slot) => slot.x + slot.width));
+  const top = slots[0].y;
+  const bottom = top + pageHeight;
+  const none = { offset: 0, inset: 0 };
+  const outerLeft = leftStack.lines.at(-1) ?? none;
+  const outerRight = rightStack.lines.at(-1) ?? none;
 
   ctx.save();
   // 影のぼかしとずれは座標の変換が掛からないため、dpr を掛けて画素で指定する
@@ -48,7 +56,17 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }) {
   ctx.shadowBlur = SHADOW_BLUR * dpr;
   ctx.shadowOffsetY = SHADOW_OFFSET_Y * dpr;
   ctx.fillStyle = '#35160f';
-  ctx.fillRect(left, slots[0].y, right - left, pageHeight);
+  ctx.beginPath();
+  ctx.moveTo(left, top);
+  ctx.lineTo(right, top);
+  ctx.lineTo(right + outerRight.offset, top + outerRight.inset);
+  ctx.lineTo(right + outerRight.offset, bottom - outerRight.inset);
+  ctx.lineTo(right, bottom);
+  ctx.lineTo(left, bottom);
+  ctx.lineTo(left - outerLeft.offset, bottom - outerLeft.inset);
+  ctx.lineTo(left - outerLeft.offset, top + outerLeft.inset);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
 }
 
@@ -125,11 +143,25 @@ export function createScreenView(canvas) {
       desk.draw(ctx, layout);
       if (!book) return;
 
-      drawBookShadow(ctx, layout);
-      const { mode, dpr, slots } = layout;
-      const pages = pagesAt(mode, book.pageCount, turnedSheets(mode, book.current));
+      const { mode, dpr, slots, pageHeight } = layout;
+      const turned = turnedSheets(mode, book.current);
+      const { pages, stacks } = openSheets(mode, book.pageCount, turned, turned);
+      const total = totalSheets(mode, book.pageCount);
+      const leftStack = stackLines(layout, stacks.left, total);
+      const rightStack = stackLines(layout, stacks.right, total);
+
+      drawBookShadow(ctx, layout, leftStack, rightStack);
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
+      const side = {
+        top: Math.round(slots[0].y * dpr),
+        height: Math.round(pageHeight * dpr),
+        dpr,
+      };
+      const leftEdge = Math.min(...slots.map((slot) => slot.x));
+      const rightEdge = Math.max(...slots.map((slot) => slot.x + slot.width));
+      drawStack(ctx, leftStack, { ...side, edge: Math.round(leftEdge * dpr), direction: -1 });
+      drawStack(ctx, rightStack, { ...side, edge: Math.round(rightEdge * dpr), direction: 1 });
       for (const { role, x, y, spineSide } of slots) {
         const image = images.get(scene, pages[role], spineSide);
         ctx.drawImage(image, Math.round(x * dpr), Math.round(y * dpr));
