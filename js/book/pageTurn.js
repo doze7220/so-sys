@@ -4,7 +4,7 @@
 
 import { feel } from '../core/feel.js';
 import { aimSheets } from './grabAim.js';
-import { boardOf, stepTurned, turnableSheets } from './sheetOrder.js';
+import { boardOf, stepTurned, turnableSheets, turnedSheets } from './sheetOrder.js';
 
 /** @typedef {import('./bookState.js').BookState} BookState */
 /** @typedef {import('./sheetOrder.js').SheetMode} SheetMode */
@@ -22,6 +22,7 @@ const STILL_SPEED = 0.02;
  * @property {number} end めくる最後の紙の次の番号
  * @property {number} turned めくり終えたときの、めくり終えた枚数（閉じる先は板の外側の値）
  * @property {Board} board めくる範囲に含まれる板（板がなければ null）
+ * @property {number | null} page めくり終えたときに読むページ（決めないときは null）
  */
 
 /**
@@ -56,6 +57,7 @@ const STILL_SPEED = 0.02;
  * @typedef {object} PageTurn
  * @property {Readonly<ActiveTurn> | null} active めくっている紙の、いまの写し（読み取り専用。めくっていなければ null）
  * @property {(mode: SheetMode, direction: 1 | -1, grabbed?: number) => Readonly<TurnPlan> | null} plan めくる紙を決める（めくれる紙がなければ null）
+ * @property {(mode: SheetMode, page: number) => Readonly<TurnPlan> | null} planTo 指定のページまでの紙を、ずらさずに決める
  * @property {(plan: Readonly<TurnPlan>) => boolean} begin 決めた紙を引き始める（動いている紙があれば false）
  * @property {(progress: number) => boolean} pull 引いている紙の進み具合を置き換える（変わったら true）
  * @property {(turns: boolean) => boolean} release 手を離して、倒れる動きを始める（引いていなければ false）
@@ -79,6 +81,8 @@ export function createPageTurn(book, random) {
   let leaf = null;
   /** @type {number} めくり終えたときの、めくり終えた枚数（leaf があるときだけ意味を持つ） */
   let turnedAfter = 0;
+  /** @type {number | null} めくり終えたときに読むページ（leaf があるときだけ意味を持つ） */
+  let pageAfter = null;
   /** @type {Settle | null} 倒れる動き（leaf があって null なら、引いている途中） */
   let settle = null;
   /** @type {number} 前に速さを更新したときの進み具合（leaf があるときだけ意味を持つ） */
@@ -102,7 +106,7 @@ export function createPageTurn(book, random) {
     leaf = null;
     settle = null;
     if (turns) {
-      book.turnTo(mode, turnedAfter);
+      book.turnTo(mode, turnedAfter, pageAfter);
     }
   }
 
@@ -140,6 +144,22 @@ export function createPageTurn(book, random) {
     return true;
   }
 
+  /**
+   * turned から next までをめくる TurnPlan を作る。
+   * @param {SheetMode} mode 紙の見せ方
+   * @param {number} turned いまのめくり終えた枚数
+   * @param {number} next めくり終えた先の枚数（turned と違う値）
+   * @param {number | null} page めくり終えたときに読むページ（決めないときは null）
+   * @returns {Readonly<TurnPlan>} 凍結した TurnPlan
+   */
+  function planBetween(mode, turned, next, page) {
+    const direction = next > turned ? 1 : -1;
+    const first = Math.min(turned, next);
+    const end = Math.max(turned, next);
+    const board = boardOf(mode, book.pageCount, first, end);
+    return Object.freeze({ mode, direction, first, end, turned: next, board, page });
+  }
+
   return {
     /**
      * めくっている紙の、いまの写し。
@@ -171,19 +191,30 @@ export function createPageTurn(book, random) {
       } else if (grabbed === undefined) {
         next = stepTurned(mode, pageCount, turned, direction);
       }
-      if (next === null) {
-        return null;
-      }
-      const first = Math.min(turned, next);
-      const end = Math.max(turned, next);
-      const board = boardOf(mode, pageCount, first, end);
-      return Object.freeze({ mode, direction, first, end, turned: next, board });
+      return next === null ? null : planBetween(mode, turned, next, null);
     },
 
     /**
-     * plan で決めた紙を引き始める。動いている紙は終わらせないので、呼ぶ側が先に finish を呼ぶ。
-     * plan は、作ったときから読んでいるページと本の開閉が変わらない間だけ渡せる。
-     * @param {Readonly<TurnPlan>} plan この状態の plan が返した値
+     * いま開いている所から、指定のページを開く所までの紙を決める。状態は変えない。
+     * 乱数は使わず、ずらさない。めくり終えると、読むページは指定のページになる。
+     * @param {SheetMode} mode 紙の見せ方
+     * @param {number} page 移る先のページ番号
+     * @returns {Readonly<TurnPlan> | null} めくる紙（本が閉じているとき、ページが 1〜pageCount の整数でないとき、
+     *   指定のページがいま開いている所にあるときは null）
+     */
+    planTo(mode, page) {
+      if (book.closed || !Number.isInteger(page) || page < 1 || page > book.pageCount) {
+        return null;
+      }
+      const turned = book.turned(mode);
+      const next = turnedSheets(mode, page);
+      return next === turned ? null : planBetween(mode, turned, next, page);
+    },
+
+    /**
+     * plan か planTo で決めた紙を引き始める。動いている紙は終わらせないので、呼ぶ側が先に finish を呼ぶ。
+     * 渡す値は、作ったときから読んでいるページと本の開閉が変わらない間だけ使える。
+     * @param {Readonly<TurnPlan>} plan この状態の plan か planTo が返した値
      * @returns {boolean} 引き始めたら true（動いている紙があるときは false）
      */
     begin(plan) {
@@ -196,6 +227,7 @@ export function createPageTurn(book, random) {
       leaf = { mode, direction, first, end: last, board, progress, id: lastTurnId, speed: 0 };
       seen = progress;
       turnedAfter = plan.turned;
+      pageAfter = plan.page;
       return true;
     },
 

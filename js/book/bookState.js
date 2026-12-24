@@ -33,7 +33,7 @@ const ENDPAPER_PAGE = Object.freeze({ type: PAGE_KIND.ENDPAPER });
  * @property {(mode: SheetMode) => number} turned いまのめくり終えた枚数を返す（閉じているときは板の外側の値）
  * @property {(n: number) => Readonly<Page>} pageAt n ページ目を返す（表紙と裏表紙の番号は表紙のページ、ほかの範囲の外は見返し）
  * @property {(page: number) => boolean} goTo 指定のページへ動く（閉じていれば開く）
- * @property {(mode: SheetMode, turned: number) => boolean} turnTo めくり終えた先へ移る
+ * @property {(mode: SheetMode, turned: number, page?: number | null) => boolean} turnTo めくり終えた先へ移る
  */
 
 /**
@@ -156,9 +156,12 @@ export function createBookState(book) {
      * @param {SheetMode} mode 紙の見せ方
      * @param {number} turned めくり終えた枚数（FRONT_TURNED 以上 backTurned 以下。
      *   sheetOrder.js の stepTurned が返す値など）
+     * @param {number | null} [page] 移った先で読むページ（1〜pageCount の整数。決めないときは null）。
+     *   開いた先で、その枚数で開けているページのときだけ使う。ほかは枚数から決める
+     *   （見開きでは右と左のページが同じ枚数なので、向きを変えても指定のページを出せるようにする）
      * @returns {boolean} いま読んでいるページか開閉が変わったら true
      */
-    turnTo(mode, turned) {
+    turnTo(mode, turned, page = null) {
       const before = closed;
       let next;
       if (turned === FRONT_TURNED) {
@@ -169,7 +172,9 @@ export function createBookState(book) {
         next = pageCount;
       } else {
         closed = null;
-        next = pageOfTurned(mode, turned);
+        next = page !== null && turnedSheets(mode, page) === turned
+          ? page
+          : pageOfTurned(mode, turned);
       }
       const moved = setCurrent(next);
       return closed !== before || moved;
