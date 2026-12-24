@@ -7,7 +7,6 @@
  * label は見出し、build はエンジンの操作の口を受け取って、項目の要素を返す。
  */
 
-import { DEFAULT_GRID_ID, GRID_CANDIDATES } from '../js/core/pageSpec.js';
 import { startBook } from '../js/main.js';
 import { createBenchPanel } from './benchPanel.js';
 
@@ -58,20 +57,6 @@ const ITEMS = [
     build(engine) {
       const choices = BOOKS.map(({ label, dir }) => ({ value: dir, label }));
       return createSelect(choices, BOOKS[0].dir, (dir) => engine.openBook(dir));
-    },
-  },
-  {
-    label: '文字の大きさ',
-    /**
-     * 字数・行数の候補を選ぶ欄を作る。
-     * @param {import('../js/main.js').Engine} engine 操作の口
-     * @returns {HTMLElement} 選ぶ欄
-     */
-    build(engine) {
-      const choices = GRID_CANDIDATES.map(({ id, chars, lines }) => (
-        { value: id, label: `${chars}字×${lines}行` }
-      ));
-      return createSelect(choices, DEFAULT_GRID_ID, (id) => engine.setGrid(id));
     },
   },
   {

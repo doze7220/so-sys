@@ -4,7 +4,7 @@
 
 import { createBookState } from './book/bookState.js';
 import { createLoop } from './core/loop.js';
-import { DEFAULT_GRID_ID, findGrid } from './core/pageSpec.js';
+import { PAGE_GRID } from './core/pageSpec.js';
 import { loadBook } from './data/bookLoader.js';
 import { attachTempControls } from './input/tempControls.js';
 import { loadBookFont } from './view/bookFont.js';
@@ -16,7 +16,6 @@ import { createScreenView } from './view/screenView.js';
  * @typedef {object} Engine
  * @property {(bookDir: string) => Promise<void>} openBook 別の本を開く
  * @property {(page: number) => void} goToPage 指定のページへ動く
- * @property {(gridId: string) => void} setGrid 文字の大きさの候補を切り替える
  */
 
 /**
@@ -30,12 +29,11 @@ import { createScreenView } from './view/screenView.js';
 export function startBook({ canvas, bookDir, onDraw }) {
   let layout = computeLayout(readScreen());
   let book = null;
-  let grid = findGrid(DEFAULT_GRID_ID);
   /** openBook を呼んだ通し番号。読み終えた順ではなく、呼んだ順で採用する本を決める */
   let openCount = 0;
 
   const screen = createScreenView(canvas);
-  const loop = createLoop(() => screen.draw({ layout, book, grid }), onDraw);
+  const loop = createLoop(() => screen.draw({ layout, book, grid: PAGE_GRID }), onDraw);
 
   /**
    * 本を読んで、1ページ目から表示する。読み終えるまでは、いまの表示のままにする。
@@ -79,18 +77,6 @@ export function startBook({ canvas, bookDir, onDraw }) {
      */
     goToPage(page) {
       if (book && book.goTo(page)) loop.request();
-    },
-
-    /**
-     * 文字の大きさの候補を切り替える。知らない id では何もしない。
-     * @param {string} gridId 候補の id
-     * @returns {void}
-     */
-    setGrid(gridId) {
-      const next = findGrid(gridId);
-      if (!next) return;
-      grid = next;
-      loop.request();
     },
   };
 }

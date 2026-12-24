@@ -14,7 +14,7 @@ export const PAGE_WIDTH = 63;
 export const PAGE_RATIO = 1.41;
 
 /**
- * 本文の範囲（mm）。どの字数・行数でも変わらない。
+ * 本文の範囲（mm）。
  * 綴じ目側の余白 gutter を左右のどちらに取るかは、描く側が綴じ目の側で決める。
  * @readonly
  * @type {{ top: number, height: number, gutter: number, width: number }}
@@ -36,34 +36,16 @@ export const NUMBER_EM = 6;
 /**
  * 字数・行数の組。
  * @typedef {object} Grid
- * @property {string} id 候補を指す名前
  * @property {number} chars 1行の字数
  * @property {number} lines 1ページの行数
  */
 
 /**
- * 字数・行数の候補。
+ * 本文の字数・行数。
  * @readonly
- * @type {ReadonlyArray<Readonly<Grid>>}
+ * @type {Readonly<Grid>}
  */
-export const GRID_CANDIDATES = Object.freeze([
-  Object.freeze({ id: '28x11', chars: 28, lines: 11 }),
-  Object.freeze({ id: '31x13', chars: 31, lines: 13 }),
-  Object.freeze({ id: '35x14', chars: 35, lines: 14 }),
-  Object.freeze({ id: '40x16', chars: 40, lines: 16 }),
-]);
-
-/** 最初に使う候補の id */
-export const DEFAULT_GRID_ID = '31x13';
-
-/**
- * 候補を id で引く。
- * @param {string} id 候補の id
- * @returns {Readonly<Grid> | undefined} 見つからなければ undefined
- */
-export function findGrid(id) {
-  return GRID_CANDIDATES.find((grid) => grid.id === id);
-}
+export const PAGE_GRID = Object.freeze({ chars: 31, lines: 13 });
 
 /**
  * 字数・行数から、文字組みの寸法を求める。
