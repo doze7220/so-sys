@@ -1,0 +1,71 @@
+/**
+ * @file 読み分けた文章を本のデータの形にする処理（js/data/storyBook.js）の規則を確かめる。
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { bookDataOf, itemOf } from '../../js/data/storyBook.js';
+
+/** 作り物の、読み分けた項目。 */
+const STORY_ITEM = {
+  id: 'gate',
+  heading: '門の前',
+  line: 6,
+  paragraphs: [
+    { text: '　門がある。', line: 7 },
+    { text: '', line: 8 },
+    { text: '「開いている」', line: 9 },
+  ],
+  choices: [
+    { to: 'yard', text: '中へ入る', line: 11 },
+    { to: 'road', text: null, line: 12 },
+    { to: '巻末', text: '本を閉じる', line: 13 },
+  ],
+  marks: ['道なし'],
+};
+
+test('段落は改行でつなぎ、空いた1行は空の段落になる。見出しと行の番号は入らない', () => {
+  assert.deepEqual(itemOf(STORY_ITEM), {
+    id: 'gate',
+    text: '　門がある。\n\n「開いている」',
+    choices: [
+      { to: 'yard', text: '中へ入る' },
+      { to: 'road', text: null },
+      { to: '巻末', text: '本を閉じる' },
+    ],
+    marks: ['道なし'],
+  });
+});
+
+test('本文のない項目は、空の本文になる', () => {
+  const item = { id: 'a', heading: '', line: 1, paragraphs: [], choices: [], marks: [] };
+  assert.deepEqual(itemOf(item), { id: 'a', text: '', choices: [], marks: [] });
+});
+
+test('本のファイルの値は、省いた文の text を書かず、空の choices と marks を書く', () => {
+  const story = {
+    title: { text: '試しの本', line: 1 },
+    id: { text: 'trial', line: 2 },
+    items: [
+      STORY_ITEM,
+      { id: 'yard', heading: '庭', line: 15, paragraphs: [], choices: [], marks: [] },
+    ],
+  };
+  assert.deepStrictEqual(bookDataOf(story), {
+    id: 'trial',
+    title: '試しの本',
+    items: [
+      {
+        id: 'gate',
+        text: '　門がある。\n\n「開いている」',
+        choices: [
+          { to: 'yard', text: '中へ入る' },
+          { to: 'road' },
+          { to: '巻末', text: '本を閉じる' },
+        ],
+        marks: ['道なし'],
+      },
+      { id: 'yard', text: '', choices: [], marks: [] },
+    ],
+  });
+});

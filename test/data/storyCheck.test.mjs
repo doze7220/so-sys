@@ -1,0 +1,232 @@
+/**
+ * @file 文章の間違いと注意を見つける処理（js/data/storyCheck.js）の規則を確かめる。
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { checkStory } from '../../js/data/storyCheck.js';
+
+/**
+ * どの字も、書体にあると答える。
+ * @returns {boolean} true
+ */
+function hasAll() {
+  return true;
+}
+
+/**
+ * 指定の字だけが書体にない、と答える関数を作る。
+ * @param {string} missing 書体にない字を並べた文字列
+ * @returns {(ch: string) => boolean} 書体に字があるかを返す関数
+ */
+function lacking(missing) {
+  const set = new Set(missing);
+  /**
+   * 書体に字があるかを返す。
+   * @param {string} ch 1字
+   * @returns {boolean} あれば true
+   */
+  const hasGlyph = (ch) => !set.has(ch);
+  return hasGlyph;
+}
+
+/**
+ * 作り物の項目を作る。指定のないものは、行き止まりの印だけが付いた空の項目。
+ * @param {string|null} id 項目の ID
+ * @param {number} line ■ の行
+ * @param {object} [rest] 差し替える欄
+ * @returns {object} 読み分けた項目
+ */
+function makeItem(id, line, rest = {}) {
+  return {
+    id,
+    heading: `見出し${line}`,
+    line,
+    paragraphs: [],
+    choices: [],
+    marks: ['道なし', '行き止まり'],
+    ...rest,
+  };
+}
+
+/**
+ * 段落を、指定の数だけ作る。1段落は1行に収まる。
+ * @param {number} count 段落の数
+ * @returns {{text: string, line: number}[]} 段落の並び
+ */
+function paragraphs(count) {
+  const list = [];
+  for (let i = 0; i < count; i += 1) {
+    list.push({ text: 'あ', line: 100 + i });
+  }
+  return list;
+}
+
+/**
+ * 項目の並びを持つ、題名と ID のある文章を検査する。
+ * @param {object[]} items 項目の並び
+ * @param {(ch: string) => boolean} [hasGlyph] 書体に字があるかを返す関数
+ * @returns {object[]} 知らせの並び
+ */
+function check(items, hasGlyph = hasAll) {
+  const story = { title: { text: '題', line: 1 }, id: { text: 'trial', line: 2 }, items };
+  return checkStory(story, hasGlyph);
+}
+
+test('項目が1つもない文章は、知らせがない', () => {
+  assert.deepEqual(checkStory({ title: null, id: null, items: [] }, hasAll), []);
+});
+
+test('13行ちょうどは間違いにしない', () => {
+  assert.deepEqual(check([makeItem('a', 3, { paragraphs: paragraphs(12) })]), []);
+});
+
+test('14行は、1行のはみ出しを ■ の行で知らせる', () => {
+  assert.deepEqual(check([makeItem('a', 3, { paragraphs: paragraphs(13) })]), [{
+    level: 'error',
+    line: 3,
+    item: { id: 'a', heading: '見出し3' },
+    message: '1ページ（13行）に収まらない（1行はみ出している）',
+  }]);
+});
+
+test('はみ出した行の数を知らせる', () => {
+  const problems = check([makeItem('a', 3, { paragraphs: paragraphs(17) })]);
+  assert.equal(problems.length, 1);
+  assert.equal(problems[0].message, '1ページ（13行）に収まらない（5行はみ出している）');
+});
+
+test('行の数には、項目の数から決まる番号の字数を使う', () => {
+  /**
+   * 文が26字の選択肢を持つ、本文10行の項目と、残りの空の項目を作る。
+   * @param {number} count 項目の数
+   * @returns {object[]} 項目の並び
+   */
+  const book = (count) => {
+    const items = [makeItem('a', 3, {
+      paragraphs: paragraphs(10),
+      choices: [{ to: 'a', text: 'い'.repeat(26), line: 21 }],
+    })];
+    for (let i = 1; i < count; i += 1) {
+      items.push(makeItem(`b${i}`, 30 + i));
+    }
+    return items;
+  };
+  // 10項目までの番号は1字なので、行き先の番号は文の行に入り、13行になる。
+  assert.deepEqual(check(book(10)), []);
+  // 11項目の本は番号が2字（十一）になるので、行き先の番号は次の行になり、14行になる。
+  const problems = check(book(11));
+  assert.equal(problems.length, 1);
+  assert.equal(problems[0].line, 3);
+  assert.equal(problems[0].message, '1ページ（13行）に収まらない（1行はみ出している）');
+});
+
+test('存在しない行き先は、→ の行で知らせる。巻末と、行き先のないものは除く', () => {
+  const problems = check([
+    makeItem('a', 3, {
+      choices: [
+        { to: '巻末', text: '閉じる', line: 4 },
+        { to: null, text: '先へ', line: 5 },
+        { to: 'brige', text: '渡る', line: 6 },
+        { to: 'b', text: null, line: 7 },
+      ],
+    }),
+    makeItem('b', 9),
+  ]);
+  assert.deepEqual(problems, [{
+    level: 'error',
+    line: 6,
+    item: { id: 'a', heading: '見出し3' },
+    message: '行き先の項目「brige」がない',
+  }]);
+});
+
+test('同じ ID の項目は、2つ目からを、1つ目の行を添えて知らせる', () => {
+  const problems = check([makeItem('a', 3), makeItem('a', 8), makeItem('a', 12)]);
+  assert.deepEqual(problems, [
+    {
+      level: 'error',
+      line: 8,
+      item: { id: 'a', heading: '見出し8' },
+      message: '同じ ID の項目がある（1つ目は 3行目）',
+    },
+    {
+      level: 'error',
+      line: 12,
+      item: { id: 'a', heading: '見出し12' },
+      message: '同じ ID の項目がある（1つ目は 3行目）',
+    },
+  ]);
+});
+
+test('ID のない項目どうしは、同じ ID にしない', () => {
+  assert.deepEqual(check([makeItem(null, 3), makeItem(null, 8)]), []);
+});
+
+test('題名、段落、選択肢の文の、書体にない字を知らせる。見出しは調べない', () => {
+  const story = {
+    title: { text: '本é', line: 1 },
+    id: { text: 'é', line: 2 },
+    items: [makeItem('a', 3, {
+      heading: 'é',
+      paragraphs: [{ text: '　éとé', line: 4 }, { text: 'é', line: 5 }],
+      choices: [{ to: '巻末', text: '𠮷', line: 7 }, { to: '巻末', text: null, line: 8 }],
+    })],
+  };
+  const item = { id: 'a', heading: 'é' };
+  assert.deepEqual(checkStory(story, lacking('é𠮷')), [
+    { level: 'error', line: 1, item: null, message: '書体にない文字「é」（U+00E9）' },
+    { level: 'error', line: 4, item, message: '書体にない文字「é」（U+00E9）' },
+    { level: 'error', line: 5, item, message: '書体にない文字「é」（U+00E9）' },
+    { level: 'error', line: 7, item, message: '書体にない文字「𠮷」（U+20BB7）' },
+  ]);
+});
+
+test('置き換えの字がある文字は、置き換えの字を添える', () => {
+  const problems = check(
+    [makeItem('a', 3, { paragraphs: [{ text: '\u2015\uFF5E\u2025', line: 4 }] })],
+    lacking('\u2015\uFF5E\u2025'),
+  );
+  assert.equal(problems.length, 3);
+  assert.equal(problems[0].message, '書体にない文字「\u2015」（U+2015）。「\u2014」（U+2014）を使う');
+  assert.equal(problems[1].message, '書体にない文字「\uFF5E」（U+FF5E）。「\u301C」（U+301C）を使う');
+  assert.equal(problems[2].message, '書体にない文字「\u2025」（U+2025）。「\u2026」（U+2026）を使う');
+});
+
+test('どこからも来られない項目は注意。最初の項目と、道なしの項目は除く', () => {
+  const problems = check([
+    makeItem('first', 3, { marks: ['行き止まり'] }),
+    makeItem('lost', 6, { marks: ['行き止まり'] }),
+    makeItem('marked', 9, { marks: ['道なし', '行き止まり'] }),
+  ]);
+  assert.deepEqual(problems, [{
+    level: 'warning',
+    line: 6,
+    item: { id: 'lost', heading: '見出し6' },
+    message: 'どこからも来られない',
+  }]);
+});
+
+test('ほかの項目の行き先なら来られる。自分だけを指す項目は来られない', () => {
+  const problems = check([
+    makeItem('first', 3, { choices: [{ to: 'next', text: null, line: 4 }], marks: [] }),
+    makeItem('next', 6, { marks: ['行き止まり'] }),
+    makeItem('loop', 9, { choices: [{ to: 'loop', text: null, line: 10 }], marks: [] }),
+  ]);
+  assert.equal(problems.length, 1);
+  assert.equal(problems[0].line, 9);
+  assert.equal(problems[0].message, 'どこからも来られない');
+});
+
+test('選択肢のない項目は注意。行き止まりの項目は除く', () => {
+  const problems = check([
+    makeItem('first', 3, { marks: [] }),
+    makeItem('end', 6, { marks: ['道なし', '行き止まり'] }),
+  ]);
+  assert.deepEqual(problems, [{
+    level: 'warning',
+    line: 3,
+    item: { id: 'first', heading: '見出し3' },
+    message: '選択肢がない',
+  }]);
+});

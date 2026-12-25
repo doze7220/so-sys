@@ -1,0 +1,223 @@
+/**
+ * @file 読み分けた文章から、間違いと注意を見つける。エンジンは使わない。
+ */
+
+import { PAGE_GRID } from '../core/pageSpec.js';
+import { ENDING, MARK } from './itemFormat.js';
+import { layoutItem, longestNumberLength } from './itemLayout.js';
+import { itemOf } from './storyBook.js';
+
+/** 書体にない字の代わりに使う字。 */
+const REPLACEMENTS = new Map([
+  ['\u2015', '\u2014'],
+  ['\uFF5E', '\u301C'],
+  ['\u2025', '\u2026'],
+]);
+
+/**
+ * 文章の、書き方のほかの間違いと注意を見つける。書き方の間違いは storyText.js が見つける。
+ * 書き方の間違いがある文章も渡せる。並びの順は決めない（行の順に並べるのは storyCompile.js）。
+ * @param {import('./storyText.js').Story} story 読み分けた文章（書き換えない）
+ * @param {(ch: string) => boolean} hasGlyph 1字を受け取り、本の書体に字があるかを返す関数
+ * @returns {import('./storyText.js').Problem[]} 知らせの並び
+ */
+export function checkStory(story, hasGlyph) {
+  return [
+    ...findOverflows(story.items),
+    ...findMissingTargets(story.items),
+    ...findDuplicateIds(story.items),
+    ...findMissingGlyphs(story, hasGlyph),
+    ...findUnreachable(story.items),
+    ...findNoChoices(story.items),
+  ];
+}
+
+/**
+ * 1ページに収まらない項目を見つける。行の数は itemLayout.js の layoutItem で数える。
+ * @param {import('./storyText.js').StoryItem[]} items 項目の並び
+ * @returns {import('./storyText.js').Problem[]} 間違いの並び
+ */
+function findOverflows(items) {
+  // 行の数は番号で変わらないので、番号はどれも 1 にする。
+  const numbering = { numberOf: numberOne, numberLength: longestNumberLength(items.length) };
+  const problems = [];
+  for (const item of items) {
+    const over = layoutItem(itemOf(item), numbering).length - PAGE_GRID.lines;
+    if (over > 0) {
+      problems.push(makeProblem(
+        'error',
+        item.line,
+        item,
+        `1ページ（${PAGE_GRID.lines}行）に収まらない（${over}行はみ出している）`,
+      ));
+    }
+  }
+  return problems;
+}
+
+/**
+ * どの項目の番号にも 1 を返す。
+ * @returns {number} 1
+ */
+function numberOne() {
+  return 1;
+}
+
+/**
+ * 行き先の項目がない選択肢を見つける。行き先が巻末か、書かれていないものは除く。
+ * @param {import('./storyText.js').StoryItem[]} items 項目の並び
+ * @returns {import('./storyText.js').Problem[]} 間違いの並び
+ */
+function findMissingTargets(items) {
+  const ids = new Set();
+  for (const { id } of items) {
+    ids.add(id);
+  }
+  const problems = [];
+  for (const item of items) {
+    for (const { to, line } of item.choices) {
+      if (to !== null && to !== ENDING && !ids.has(to)) {
+        problems.push(makeProblem('error', line, item, `行き先の項目「${to}」がない`));
+      }
+    }
+  }
+  return problems;
+}
+
+/**
+ * 前の項目と同じ ID の項目を見つける。
+ * @param {import('./storyText.js').StoryItem[]} items 項目の並び
+ * @returns {import('./storyText.js').Problem[]} 間違いの並び（2つ目から）
+ */
+function findDuplicateIds(items) {
+  const firstLines = new Map();
+  const problems = [];
+  for (const item of items) {
+    if (item.id === null) {
+      continue;
+    }
+    if (firstLines.has(item.id)) {
+      problems.push(makeProblem(
+        'error',
+        item.line,
+        item,
+        `同じ ID の項目がある（1つ目は ${firstLines.get(item.id)}行目）`,
+      ));
+    } else {
+      firstLines.set(item.id, item.line);
+    }
+  }
+  return problems;
+}
+
+/**
+ * 題名、段落、選択肢の文から、書体に字がない文字を見つける。見出しは本に載らないので調べない。
+ * @param {import('./storyText.js').Story} story 読み分けた文章
+ * @param {(ch: string) => boolean} hasGlyph 本の書体に字があるかを返す関数
+ * @returns {import('./storyText.js').Problem[]} 間違いの並び
+ */
+function findMissingGlyphs(story, hasGlyph) {
+  const problems = [];
+
+  /**
+   * 1つの行の文字列を調べ、字がない文字を足す。同じ字は1回だけ知らせる。
+   * @param {string} text 調べる文字列
+   * @param {number} line 1から数えた行
+   * @param {import('./storyText.js').StoryItem|null} item 知らせる項目
+   * @returns {void}
+   */
+  const check = (text, line, item) => {
+    for (const ch of new Set(text)) {
+      if (!hasGlyph(ch)) {
+        problems.push(makeProblem('error', line, item, glyphMessage(ch)));
+      }
+    }
+  };
+
+  if (story.title !== null) {
+    check(story.title.text, story.title.line, null);
+  }
+  for (const item of story.items) {
+    for (const { text, line } of item.paragraphs) {
+      check(text, line, item);
+    }
+    for (const { text, line } of item.choices) {
+      if (text !== null) {
+        check(text, line, item);
+      }
+    }
+  }
+  return problems;
+}
+
+/**
+ * 書体に字がない文字の知らせの文を作る。
+ * @param {string} ch 字がない文字
+ * @returns {string} 文字と文字の番号。代わりの字があれば添える
+ */
+function glyphMessage(ch) {
+  const message = `書体にない文字「${ch}」（${codeOf(ch)}）`;
+  const other = REPLACEMENTS.get(ch);
+  return other === undefined ? message : `${message}。「${other}」（${codeOf(other)}）を使う`;
+}
+
+/**
+ * 文字の番号を U+XXXX の形にする。
+ * @param {string} ch 文字
+ * @returns {string} 16進・大文字・4桁以上の番号
+ */
+function codeOf(ch) {
+  return `U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+}
+
+/**
+ * どこからも来られない項目を見つける。最初の項目と、道なしの項目は除く。
+ * 自分自身への選択肢は数えない。ID のない項目は、書き方の間違いで知らせ済みなので除く。
+ * @param {import('./storyText.js').StoryItem[]} items 項目の並び
+ * @returns {import('./storyText.js').Problem[]} 注意の並び
+ */
+function findUnreachable(items) {
+  const targets = new Set();
+  for (const item of items) {
+    for (const { to } of item.choices) {
+      if (to !== item.id) {
+        targets.add(to);
+      }
+    }
+  }
+  const problems = [];
+  for (const item of items.slice(1)) {
+    if (item.id !== null && !targets.has(item.id) && !item.marks.includes(MARK.NO_ENTRY)) {
+      problems.push(makeProblem('warning', item.line, item, 'どこからも来られない'));
+    }
+  }
+  return problems;
+}
+
+/**
+ * 選択肢のない項目を見つける。行き止まりの項目は除く。
+ * @param {import('./storyText.js').StoryItem[]} items 項目の並び
+ * @returns {import('./storyText.js').Problem[]} 注意の並び
+ */
+function findNoChoices(items) {
+  const problems = [];
+  for (const item of items) {
+    if (item.choices.length === 0 && !item.marks.includes(MARK.DEAD_END)) {
+      problems.push(makeProblem('warning', item.line, item, '選択肢がない'));
+    }
+  }
+  return problems;
+}
+
+/**
+ * 知らせを作る。
+ * @param {'error'|'warning'} level 間違いは error、注意は warning
+ * @param {number} line 1から数えた行
+ * @param {import('./storyText.js').StoryItem|null} item 知らせる項目
+ * @param {string} message 何が悪いかの文
+ * @returns {import('./storyText.js').Problem} 知らせ
+ */
+function makeProblem(level, line, item, message) {
+  const place = item === null ? null : { id: item.id, heading: item.heading };
+  return { level, line, item: place, message };
+}
