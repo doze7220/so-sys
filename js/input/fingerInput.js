@@ -14,15 +14,17 @@ import { fingerTravel } from '../view/bookPose.js';
 /** @typedef {import('../view/screenView.js').Scene} Scene */
 
 /**
- * 指しおりの操作を受け持っている間の、1回の操作の口。dx と dy は、触れた所から動いた距離
+ * 指しおり、折り目の一覧、説明のメモの操作を受け持っている間の、1回の操作の口。dx と dy は、触れた所から動いた距離
  * （CSS ピクセル。右と下が正）。release か cancel を1回呼んだら、その後は使わない。
  * @typedef {object} FingerGrip
  * @property {Readonly<TurnPlan> | null} plan このあと移るか覗くかもしれない紙（画像を先に作るために使う。
  *   ないときと、捨てたあと、release か cancel のあとは null）。値は作り直さないので、変わったかは同じものかで分かる
  * @property {(dx: number, dy: number) => void} drag ポインタが動いた
  * @property {(dx: number, dy: number, seconds: number) => void} release ポインタを離した。seconds は
- *   押していた秒数（イベントの timeStamp の差）。挟む・移る・抜くはここで決まる
- * @property {() => void} cancel 打ち切る。本の状態は変えず、覗いていれば閉じ、出し入れしている指を始める前へ戻す
+ *   押していた秒数（イベントの timeStamp の差）。指を挟む・指のページへ移る・指を抜く、一覧の行へ移る・
+ *   一覧を閉じる、メモを戻すは、ここで決まる
+ * @property {() => void} cancel 打ち切る。本の状態は変えない。指しおりでは、覗いていれば閉じ、出し入れしている指を
+ *   始める前へ戻す。一覧は開いたまま、メモは出たままにする
  */
 
 /**
