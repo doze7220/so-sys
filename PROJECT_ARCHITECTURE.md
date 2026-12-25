@@ -25,7 +25,7 @@ js/            エンジン（本の器）。特定の本の内容を持たな�
   data/        本のデータの読み込みと検査
   book/        本の状態と規則（ページの割り当て、本の開け閉め、めくり、指、折り目、記録）。描画を知らない
   view/        画面への配置と描画。本の状態を読むだけで変えない
-  input/       ポインタとキーの受け取り。操作を、本の状態と、見え方の状態（本のずらし、指の出し入れ、覗き）の変更に訳す
+  input/       ポインタとキーの受け取り。操作を、本の状態と、見え方の状態（本のずらし、指の出し入れ、覗き、角の動き、折り目の一覧、説明のメモ）の変更に訳す
 books/         本の内容（1冊1フォルダ）。データと素材だけを置く
 assets/        エンジンの共通の素材（フォントなど）
 tools/         開発用ツール。公開ページからは読み込まない
@@ -49,15 +49,23 @@ _secret/       公開しない資料。リポジトリに登録しない
 * 乱数を引く → `js/core/rng.js` だけ（ほかで `Math.random` を呼ばない）
 * 時刻の取得、時間を待つこと、描画ループの開始・停止 → `js/core/loop.js` だけ（ほかで `requestAnimationFrame`・`performance.now`・`Date.now`・`setTimeout` を呼ばない）
 * 端末への保存 → `js/core/storage.js` だけ（ほかで `localStorage` を使わない）
-* 画面の大きさから、片面・見開きと各部の位置を決める → `js/view/layout.js` だけ（ほかで `innerWidth`・`innerHeight`・`devicePixelRatio` を読まない）
+* 画面の大きさから、片面・見開きと、本の各部（ページ、綴じ目など）の位置を決める → `js/view/layout.js` だけ（ほかで `innerWidth`・`innerHeight`・`devicePixelRatio` を読まない）
 * 紙の枚数の数え方（紙の番号、表と裏のページ、左右に積まれた枚数） → `js/book/sheetOrder.js` だけ
-* 本が閉じているか・開いているか（表紙・裏表紙） → `js/book/bookState.js` だけ
+* 本が閉じているか・開いているか（表紙・裏表紙）と、次に表紙をめくると開くページ → `js/book/bookState.js` だけ
 * めくっている途中の紙と、その進み具合・速さ → `js/book/pageTurn.js` だけ
 * 挟んだ指（どのページか） → `js/book/bookFingers.js` だけ
+* 折り目とシワ（どの紙か、どのページで折ったか） → `js/book/bookFolds.js` だけ
+* 端末に残す記録の形と版、読んだ記録の検査 → `js/book/bookRecord.js` だけ
 * 片面表示で本を左右にずらしている状態と、その動き → `js/view/bookShift.js` だけ
 * 指を出し入れしている途中の位置 → `js/view/fingerSlide.js` だけ
 * 挟んだページを覗いている度合い → `js/view/fingerPeek.js` だけ
 * 本の各部（挟んだ指と隙間を含む）をいま描く位置と、見せる厚み、机に落ちる影の範囲 → `js/view/bookPose.js` だけ
+* 動いている途中の角（折れた度合い） → `js/view/cornerMotion.js` だけ
+* 角の大きさと反応する範囲、どの面の角がどう見えるか → `js/view/cornerPlace.js` だけ
+* 折り目の一覧の開閉と送り → `js/view/foldList.js` だけ
+* 折り目の一覧の紙と各行の位置 → `js/view/foldListPlace.js` だけ
+* 説明のメモの出入り → `js/view/foldNote.js` だけ
+* 説明のメモの位置 → `js/view/foldNotePlace.js` だけ
 
 ---
 
