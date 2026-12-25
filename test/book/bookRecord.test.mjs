@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createBookFolds } from '../../js/book/bookFolds.js';
-import { createBookRecord } from '../../js/book/bookRecord.js';
+import { createBookRecord, renewedRecord } from '../../js/book/bookRecord.js';
 import { createBookState } from '../../js/book/bookState.js';
 
 /** 記録がないときの記録 */
@@ -279,4 +279,56 @@ test('書けない・消せないときも、例外が出ない', () => {
     record.remove();
     assert.deepStrictEqual(record.saved, EMPTY);
   });
+});
+
+/**
+ * 版 1 の記録に指定の項目を載せて置き、6ページの本の記録をそのまま読む。
+ * @param {object} fields 記録の項目
+ * @returns {Readonly<import('../../js/book/bookRecord.js').SavedRecord>} 読んだ記録
+ */
+function readSaved(fields) {
+  let saved;
+  withStorage((storage) => {
+    storage.data.set('so-sys:book:kari', JSON.stringify({ v: 1, ...fields }));
+    ({ saved } = createBookRecord('kari', 6));
+  });
+  return saved;
+}
+
+test('持ち主の名前は、書いて読むと同じになる', () => {
+  withStorage((storage) => {
+    const record = createBookRecord('kari', 6);
+    const folds = createBookFolds(6, record.saved, () => {});
+    record.save(createBookState(makeBook(6)), folds, 'たろう');
+    assert.equal(JSON.parse(storage.data.get('so-sys:book:kari')).owner, 'たろう');
+    assert.equal(createBookRecord('kari', 6).saved.owner, 'たろう');
+  });
+});
+
+test('名前がなければ、書く形にも読んだ記録にも owner がない', () => {
+  withStorage((storage) => {
+    const record = createBookRecord('kari', 6);
+    const folds = createBookFolds(6, record.saved, () => {});
+    record.save(createBookState(makeBook(6)), folds, '');
+    assert.equal('owner' in JSON.parse(storage.data.get('so-sys:book:kari')), false);
+    assert.equal('owner' in createBookRecord('kari', 6).saved, false);
+  });
+});
+
+test('壊れた名前は、名前がないものとし、ほかの項目は残る', () => {
+  const fields = { page: 4, folds: [1], creases: [0], explained: true };
+  const owners = [
+    1, null, true, {}, ['たろう'], '', 'あ'.repeat(13), ' たろう', 'たろう\u3000', '\uff21\uff22',
+  ];
+  for (const owner of owners) {
+    assert.deepStrictEqual(readSaved({ ...fields, owner }), fields, JSON.stringify(owner));
+  }
+  assert.equal(readSaved({ ...fields, owner: 'あ'.repeat(12) }).owner, 'あ'.repeat(12));
+});
+
+test('名前を変えたときの記録は、説明を出したかだけを引き継ぐ', () => {
+  for (const explained of [true, false]) {
+    assert.deepStrictEqual(renewedRecord('たろう', explained), { ...EMPTY, explained, owner: 'たろう' });
+    assert.deepStrictEqual(renewedRecord('', explained), { ...EMPTY, explained });
+  }
 });
