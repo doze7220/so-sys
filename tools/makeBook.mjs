@@ -115,7 +115,7 @@ function readGlyphs(path) {
 /**
  * 知らせを、1行の文にする。行と項目は、指せないときは省く。
  * @param {import('../js/data/storyText.js').Problem} problem 知らせ
- * @returns {string} 「間違い　story.txt 47行目　fork（分かれ道）：…」の形の文
+ * @returns {string} 「間違い　story.txt 47行目　項目のID（見出し）：…」の形の文
  */
 function lineOf({ level, line, item, message }) {
   const place = line === null ? STORY_FILE : `${STORY_FILE} ${line}行目`;

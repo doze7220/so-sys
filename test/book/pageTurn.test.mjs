@@ -341,7 +341,9 @@ test('finish は、引いている途中なら元に戻し、倒れる途中な�
   assert.equal(book.current, 6);
 });
 
-test('めくり終えて本が閉じたら、指がすべて抜ける', () => {
+test('めくり終えて本が閉じたら、指がすべて抜ける', (t) => {
+  t.after(resetFeel);
+  setFeel('fingerMax', 2);
   for (const [from, direction, closed] of [[1, -1, 'front'], [6, 1, 'back']]) {
     const { book, fingers, turn } = make(6, { page: 3 });
     fingers.insert('spread');

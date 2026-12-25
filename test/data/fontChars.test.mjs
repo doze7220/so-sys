@@ -119,7 +119,6 @@ test('形式4の字の絵の番号の並びを引く区間では、並びの 0 �
     [
       // この区間の rangeOffset の場所から、4バイト先が並びの先頭
       { first: 0x4e00, last: 0x4e03, delta: 2, rangeOffset: 4 },
-      // この区間の rangeOffset の場所から、10バイト先が並びの5つ目
       { first: 0xffff, last: 0xffff, delta: 1, rangeOffset: 0 },
     ],
     // 0xFFFE は、delta の 2 を足すと 0 になる

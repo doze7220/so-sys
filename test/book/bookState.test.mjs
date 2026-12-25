@@ -185,6 +185,15 @@ test('onChange は、作るときには呼ばれず、ページか開閉が変�
   assert.equal(calls(), 4);
 });
 
+test('閉じた本で続きのページへ goTo すると、ページが変わらず開いただけでも、onChange が1回呼ばれる', () => {
+  const { state, calls } = counted(6);
+  assert.equal(state.current, state.resume);
+  assert.equal(state.goTo(state.resume), true);
+  assert.equal(state.closed, null);
+  assert.equal(state.current, 1);
+  assert.equal(calls(), 1);
+});
+
 test('pageAt は、表紙と裏表紙の番号で表紙のページ、ほかの範囲の外で見返しを返す', () => {
   const book = makeBook(6);
   const state = createBookState(book);

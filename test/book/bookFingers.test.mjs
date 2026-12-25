@@ -43,7 +43,9 @@ test('開いた本には、読んでいるページに指を挟め、同じ所�
   assert.deepStrictEqual(fingers.pages, [3]);
 });
 
-test('見開きでは右と左のどちらの指でも同じ所とみなし、片面では別のページになる', () => {
+test('見開きでは右と左のどちらの指でも同じ所とみなし、片面では別のページになる', (t) => {
+  t.after(resetFeel);
+  setFeel('fingerMax', 2);
   for (const [inserted, facing] of [[2, 3], [3, 2]]) {
     const { book, fingers } = make();
     book.goTo(inserted);
@@ -79,7 +81,9 @@ test('上限の本数を挟むと full になり、指のある所は上限で�
   }
 });
 
-test('挟んだページは、挟んだ順の、凍結した写しになる', () => {
+test('挟んだページは、挟んだ順の、凍結した写しになる', (t) => {
+  t.after(resetFeel);
+  setFeel('fingerMax', 2);
   const { book, fingers } = make();
   book.goTo(7);
   fingers.insert('spread');
@@ -92,7 +96,9 @@ test('挟んだページは、挟んだ順の、凍結した写しになる', ()
   assert.ok(Object.isFrozen(fingers.pages));
 });
 
-test('指は、ページを指定して抜くか、すべて抜ける', () => {
+test('指は、ページを指定して抜くか、すべて抜ける', (t) => {
+  t.after(resetFeel);
+  setFeel('fingerMax', 2);
   const { book, fingers } = make();
   book.goTo(7);
   fingers.insert('spread');
