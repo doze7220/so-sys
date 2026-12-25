@@ -1,5 +1,6 @@
 /**
- * @file めくっている紙の形（たわみの強さと、帯の境目ごとの表と裏の横の位置と高さ）を求める。描画はしない。
+ * @file 浮いている紙の形（たわみの強さと、帯の境目ごとの表と裏の横の位置と高さ）と、
+ * 紙の上の位置に当たる画面の位置を求める。描画はしない。
  */
 
 import { feel } from '../core/feel.js';
@@ -33,7 +34,7 @@ export function leafBend(speed, sheets) {
 }
 
 /**
- * めくっている紙の形を求める。
+ * 浮いている紙の形を求める。
  * progress が 0 と 1 のときは、左か右に寝たページと同じ位置と高さになる。
  * bend の大きさが 2 未満なら、傾きは 0〜π に収まる。
  * 裏の面は、厚み × 綴じ目からの割合 × sin(傾き) だけ、表の面より左にある（綴じ目では厚みがなく、
@@ -92,4 +93,26 @@ export function leafShape({ progress, bend, width, height, count, thickness }) {
     });
   }
   return stations;
+}
+
+/**
+ * 紙の上の位置が、画面のどこに当たるかを、帯の境目の間を直線で補って求める。
+ * 画面の位置にする式（綴じ目から x か backX だけ左、縦は中央から height の範囲）は、呼ぶ側が当てはめる。
+ * @param {LeafStation[]} stations 帯の境目（leafShape の結果。綴じ目から外の端の順）
+ * @param {number} u 紙の上で測った、綴じ目からの距離（画像の画素。小数でもよい。紙の外は端に丸める）
+ * @returns {LeafStation} その位置の形
+ */
+export function leafPoint(stations, u) {
+  const at = Math.min(stations.at(-1).u, Math.max(0, u));
+  const i = Math.max(1, stations.findIndex((station) => station.u >= at));
+  const inner = stations[i - 1];
+  const outer = stations[i];
+  const rate = (at - inner.u) / (outer.u - inner.u);
+  /**
+   * 前後の境目の間の値を求める。
+   * @param {'x' | 'backX' | 'height' | 'angle'} key 項目
+   * @returns {number} 補った値
+   */
+  const mix = (key) => inner[key] + (outer[key] - inner[key]) * rate;
+  return { u: at, x: mix('x'), backX: mix('backX'), height: mix('height'), angle: mix('angle') };
 }

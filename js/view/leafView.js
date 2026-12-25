@@ -1,9 +1,12 @@
 /**
- * @file 浮いている紙（めくっている紙か、覗いて持ち上げた紙。重ねた紙の端の帯を含む）と、その紙が下の紙に落とす影を描く。
+ * @file 浮いている紙（めくっている紙か、覗いて持ち上げた紙。重ねた紙の端の帯と、折れた角を含む）と、
+ * その紙が下の紙に落とす影を描く。
  */
 
 import { feel } from '../core/feel.js';
-import { leafBend, leafShape } from './leafShape.js';
+import { cutShape, cutAt, edgeCut } from './cornerShape.js';
+import { drawCorner } from './cornerView.js';
+import { leafBend, leafPoint, leafShape } from './leafShape.js';
 import { drawStack } from './stackView.js';
 
 /** 帯1本に使う画像の幅（画素） */
@@ -49,6 +52,10 @@ const BOARD_EDGE_RATIO = 0.012;
  * @property {number} dpr CSS ピクセル1つあたりの画面の画素数
  * @property {HTMLCanvasElement} front 表のページの画像（綴じ目は右）
  * @property {HTMLCanvasElement} back 裏のページの画像（綴じ目は左。大きさは表と同じ）
+ * @property {{ front: import('./cornerPlace.js').PoseCorner | null,
+ *   back: import('./cornerPlace.js').PoseCorner | null }} corners 紙の表と裏の角の見え方
+ * @property {boolean} backed 角の欠けの向こうに、束の次の紙か板があれば true（輪郭を欠かさない）
+ * @property {number} cornerSize 角の1辺
  * @property {number} spine 綴じ目の横の位置
  * @property {number} top ページの上端
  * @property {{ left: number, right: number } | null} over 下の紙がある範囲の左右の端（影はこの中だけに落とす。
@@ -92,14 +99,49 @@ function segmentsOf(stations) {
  * @returns {import('./leafShape.js').LeafStation[]} 区間の境目。x は見えている面の位置
  */
 function faceStations(stations, { front, from, to }) {
-  const points = stations.slice(from, to + 1);
+  return facing(stations.slice(from, to + 1), front);
+}
+
+/**
+ * 境目を、見えている面の位置にして返す。
+ * @param {import('./leafShape.js').LeafStation[]} points 境目
+ * @param {boolean} front 表が見えるなら true
+ * @returns {import('./leafShape.js').LeafStation[]} 境目。x は見えている面の位置
+ */
+function facing(points, front) {
   return front ? points : points.map((point) => ({ ...point, x: point.backX }));
+}
+
+/**
+ * 角が欠けた区間の輪郭の境目を作る。帯の境目に、欠けの縁の折れ線の頂点（外の端から τ と角の1辺の所）を足し
+ * （境目だけを結ぶと、欠け始めに外の端の帯1本分が三角に欠ける）、それぞれに上の縁を下げる量（drop）を持たせる。
+ * @param {Leaf} leaf 紙
+ * @param {import('./leafShape.js').LeafStation[]} stations 帯の境目
+ * @param {Segment} segment 区間
+ * @param {number} amount 折れた度合い（0 より大きい）
+ * @returns {(import('./leafShape.js').LeafStation & { drop: number })[]} 区間の境目。x は見えている面の位置
+ */
+function notchedStations(leaf, stations, { front, from, to }, amount) {
+  const { cornerSize: size } = leaf;
+  const { width, height } = leaf.front;
+  const [, [a], [tau]] = cutShape(size, amount);
+  const added = [width - a, width - tau]
+    .filter((u) => u > stations[from].u && u < stations[to].u)
+    .map((u) => leafPoint(stations, u));
+  const points = [...stations.slice(from, to + 1), ...added]
+    .sort((one, other) => one.u - other.u)
+    .map((point) => ({
+      ...point,
+      drop: (cutAt(width - point.u, size, amount) * point.height) / height,
+    }));
+  return facing(points, front);
 }
 
 /**
  * 区間の輪郭を、いまのパスに足す。表と裏のどちらも同じ回り方でなぞる（重なりに穴をあけないため）。
  * @param {CanvasRenderingContext2D} ctx 描く先
- * @param {import('./leafShape.js').LeafStation[]} face 区間の境目（faceStations の結果）
+ * @param {(import('./leafShape.js').LeafStation & { drop?: number })[]} face 区間の境目
+ *   （faceStations か notchedStations の結果。drop があれば、上の縁をその分だけ下げる）
  * @param {boolean} front 表が見える区間なら true
  * @param {number} spine 綴じ目の横の位置
  * @param {number} center ページの縦の中央
@@ -109,8 +151,8 @@ function traceSegment(ctx, face, front, spine, center) {
   // 画面の左から右の順にそろえる（表の区間は、外の端ほど左にある）
   const points = front ? [...face].reverse() : face;
 
-  ctx.moveTo(spine - points[0].x, center - points[0].height / 2);
-  for (const { x, height } of points) ctx.lineTo(spine - x, center - height / 2);
+  ctx.moveTo(spine - points[0].x, center - points[0].height / 2 + (points[0].drop ?? 0));
+  for (const { x, height, drop = 0 } of points) ctx.lineTo(spine - x, center - height / 2 + drop);
   for (let i = points.length - 1; i >= 0; i--) {
     ctx.lineTo(spine - points[i].x, center + points[i].height / 2);
   }
@@ -206,7 +248,61 @@ function shadeSegment(ctx, points, front, spine, center) {
 }
 
 /**
- * 区間を1つ、区間の輪郭で切り抜いて描く。画像の帯を綴じ目の側から並べ、紙の陰を重ねる。
+ * 浮いている紙の角の上の位置を、画面の画素の位置に直す関数を作る。
+ * @param {Leaf} leaf 紙
+ * @param {import('./leafShape.js').LeafStation[]} stations 帯の境目
+ * @param {boolean} front 表の面なら true
+ * @param {number} spine 綴じ目の横の位置
+ * @param {number} center ページの縦の中央
+ * @returns {import('./cornerView.js').CornerToScreen} 画面の位置に直す関数
+ */
+function leafToScreen(leaf, stations, front, spine, center) {
+  const { width, height } = leaf.front;
+  return (d, v) => {
+    const point = leafPoint(stations, width - d);
+    return [
+      spine - (front ? point.x : point.backX),
+      center - point.height / 2 + (v * point.height) / height,
+    ];
+  };
+}
+
+/**
+ * 本当に欠ける角（backed でない紙）の欠けの陰を、紙が寝ていた所の下のページに描く（引き始めに急に消えないように）。
+ * 紙が持ち上がるほど薄くする。半分より手前は左に寝た表の角、半分より先は右に寝た裏の角の位置に描く。
+ * @param {CanvasRenderingContext2D} ctx 描く先
+ * @param {Leaf} leaf 紙
+ * @param {number} spine 綴じ目の横の位置
+ * @param {number} lifted 紙の持ち上がり具合（0〜1）
+ * @returns {void}
+ */
+function drawCutBelow(ctx, leaf, spine, lifted) {
+  const { progress, over, top, backed, corners, cornerSize: size } = leaf;
+  const front = progress < 0.5;
+  const corner = front ? corners.front : corners.back;
+  if (backed || !over || !corner || corner.amount <= 0 || lifted >= 1) return;
+
+  const { width, height } = leaf.front;
+  // 紙の外の端から内側へ向かう向き
+  const inward = front ? 1 : -1;
+  const edge = spine - inward * width;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(over.left, top, over.right - over.left, height);
+  ctx.clip();
+  ctx.globalAlpha *= 1 - lifted;
+  drawCorner(
+    ctx,
+    { ...corner, flap: false, creased: false },
+    (d, v) => [edge + inward * d, top + v],
+    size,
+  );
+  ctx.restore();
+}
+
+/**
+ * 区間を1つ、区間の輪郭で切り抜いて描く。画像の帯を綴じ目の側から並べ、角を描き、紙の陰を重ねる。
+ * backed でない紙の角が折れている間は、輪郭を欠かす（欠けた所は下のページが見える）。
  * @param {CanvasRenderingContext2D} ctx 描く先
  * @param {Leaf} leaf 紙
  * @param {import('./leafShape.js').LeafStation[]} stations 帯の境目
@@ -218,14 +314,22 @@ function shadeSegment(ctx, points, front, spine, center) {
 function drawSegment(ctx, leaf, stations, segment, spine, center) {
   const { front } = segment;
   const points = faceStations(stations, segment);
+  const corner = front ? leaf.corners.front : leaf.corners.back;
+  const outline = corner && !leaf.backed && corner.amount > 0
+    ? notchedStations(leaf, stations, segment, corner.amount)
+    : points;
 
   ctx.save();
   ctx.beginPath();
-  traceSegment(ctx, points, front, spine, center);
+  traceSegment(ctx, outline, front, spine, center);
   ctx.clip();
   // 外の端ほど高い所にあるので、綴じ目の側から描いて重ねる
   for (let i = 0; i + 1 < points.length; i++) {
     drawBand(ctx, leaf, front, points[i], points[i + 1], spine, center);
+  }
+  // 角のある所を含まない区間には描かない（別の区間の上に重なるため）
+  if (corner && stations[segment.to].u > leaf.front.width - leaf.cornerSize) {
+    drawCorner(ctx, corner, leafToScreen(leaf, stations, front, spine, center), leaf.cornerSize);
   }
   shadeSegment(ctx, points, front, spine, center);
   ctx.restore();
@@ -234,13 +338,14 @@ function drawSegment(ctx, leaf, stations, segment, spine, center) {
 /**
  * 浮いている紙（めくっている紙か、覗いて持ち上げた紙）を描く。下に見えているページを描いたあとに呼ぶ。
  * 何枚重ねても、描くのは表の面、裏の面、重なった紙の端の帯だけで、1枚のときも同じ描き方を通す。
- * 描く順は、下の紙に落ちる影、外の端を含まない区間（綴じ目の側から）、端の帯、外の端を含む区間、
+ * 描く順は、下のページの欠けの陰、下の紙に落ちる影、外の端を含まない区間（綴じ目の側から）、端の帯、外の端を含む区間、
  * 外の端の線（外の端を含む区間がないときは、帯を区間のあとに描く）。
  *
  * 端の帯と線は、外の端の傾き φ で見えている面の端に置く。cos φ が 0 以上なら表の端（x）から左へ、
  * 0 未満なら裏の端（backX）から右へ、紙の厚みの幅だけ帯を描く（φ が 90 度の所で、帯の範囲はつながる）。
  * 硬い板（rigid）は、速さによらずたわませず、外の端の線を板の厚みの色と太さにする。
  * progress が 0 と 1 のときは、紙の面は左か右に寝たページと、帯は寝ている厚み（drawStack）と同じ形になる。
+ * 角は区間の中に描く。backed でない紙の欠けた角では、端の帯と外の端の線の上の端も下げる。
  * @param {CanvasRenderingContext2D} ctx 描く先（座標の変換は画素の単位）
  * @param {Leaf} leaf 紙
  * @returns {void}
@@ -271,7 +376,14 @@ export function drawLeaf(ctx, leaf) {
 
   const across = stations.flatMap(({ x, backX }) => [spine - x, spine - backX]);
   across.push(edge + direction * thickness);
+  drawCutBelow(ctx, leaf, spine, lifted);
   drawShadow(ctx, leaf, height, Math.min(...across), Math.max(...across), lifted, width);
+
+  // 欠けた角の分だけ、端の帯と外の端の線の上の端を下げる量
+  const edgeCorner = outerFront ? leaf.corners.front : leaf.corners.back;
+  const drop = edgeCorner && !leaf.backed
+    ? (edgeCut(leaf.cornerSize, edgeCorner.amount) * outer.height) / height
+    : 0;
 
   /**
    * 重なった紙の端の帯を描く。厚みが1画素に満たないときは描かない（線が紙の面に掛かるため）。
@@ -279,11 +391,13 @@ export function drawLeaf(ctx, leaf) {
    */
   const drawEdgeBand = () => {
     if (thickness <= 0) return;
+    // 寝ているときは下げない（置いてある厚みとずれないように）
+    const bandDrop = Math.round(drop * lifted);
     drawStack(ctx, stack, {
       edge: Math.round(edge),
       direction,
-      top: Math.round(center - outer.height / 2),
-      height: Math.round(outer.height),
+      top: Math.round(center - outer.height / 2) + bandDrop,
+      height: Math.round(outer.height) - bandDrop,
       dpr,
       taper: Math.abs(lean),
       // 裏の側に帯を描くときは、隙間の位置を帯の反対の端から測る
@@ -306,9 +420,9 @@ export function drawLeaf(ctx, leaf) {
   if (lifted > 1e-6) {
     ctx.fillRect(
       edge - (outerFront ? 0 : line),
-      center - outer.height / 2,
+      center - outer.height / 2 + drop,
       line,
-      outer.height,
+      outer.height - drop,
     );
   }
   ctx.restore();

@@ -333,6 +333,9 @@ export function createScreenView(canvas) {
           dpr,
           front,
           back,
+          corners: leaf.corners,
+          backed: leaf.backed,
+          cornerSize: cornerSize(pose.layout) * dpr,
           spine,
           top: side.top,
           over: leaf.over && {
