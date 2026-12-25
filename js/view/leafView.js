@@ -7,7 +7,7 @@ import { feel } from '../core/feel.js';
 import { cutShape, cutAt, edgeCut } from './cornerShape.js';
 import { drawCorner } from './cornerView.js';
 import { leafBend, leafPoint, leafShape } from './leafShape.js';
-import { drawStack } from './stackView.js';
+import { drawStack, edgeColor } from './stackView.js';
 
 /** 帯1本に使う画像の幅（画素） */
 const BAND_PIXELS = 8;
@@ -20,9 +20,6 @@ const OVERLAP_PIXELS = 1;
 
 /** 紙の陰と、下の紙に落ちる影の色（赤・緑・青） */
 const SHADE_RGB = '30,18,8';
-
-/** 紙の外の端の線の色（紙が立っているときの濃さ） */
-const EDGE_COLOR = 'rgba(86,56,28,.6)';
 
 /** 紙の外の端の線の太さ（画素） */
 const EDGE_PIXELS = 1;
@@ -414,7 +411,8 @@ export function drawLeaf(ctx, leaf) {
 
   ctx.save();
   ctx.globalAlpha = lifted;
-  ctx.fillStyle = rigid ? BOARD_EDGE_COLOR : EDGE_COLOR;
+  // 紙の線の濃さは、立っているときの値（寝るにつれて globalAlpha で消える）
+  ctx.fillStyle = rigid ? BOARD_EDGE_COLOR : edgeColor(1);
   const line = rigid ? Math.max(EDGE_PIXELS, Math.round(width * BOARD_EDGE_RATIO)) : EDGE_PIXELS;
   // 寝たときは線を消す（sin(π) は誤差で 0 にならないので、ごく薄いものは描かない）
   if (lifted > 1e-6) {

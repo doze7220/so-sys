@@ -60,6 +60,15 @@ const GAP_MAX_RATIO = 0.5;
  */
 
 /**
+ * 紙の端の線の色を返す。紙の端の線の色は、ここだけで決める（折れた角の縁の色は別で、cornerView.js が持つ）。
+ * @param {number} strength 線の濃さ（0〜1）
+ * @returns {string} CSS の色
+ */
+export function edgeColor(strength) {
+  return `rgba(${LINE_RGB},${LINE_ALPHA * strength})`;
+}
+
+/**
  * 片側に積まれた紙の、厚みと線の位置を求める。描画はしない。
  * 紙1枚の幅は本ごとに一定で（枚数の多い本は、総数が edgeWidth に収まる幅に縮める）、厚みは枚数に比例する。
  * 複数枚を1本の線にまとめるのは、幅を縮めたときと、本の紙の総数が MAX_LINES を超えるときだけ。
@@ -213,7 +222,7 @@ export function drawStack(ctx, { lines, gaps }, { edge, direction, top, height, 
 
     ctx.fillStyle = STACK_COLOR;
     ctx.fillRect(Math.min(inner, outer), y, Math.abs(outer - inner), length);
-    ctx.fillStyle = `rgba(${LINE_RGB},${LINE_ALPHA * strength})`;
+    ctx.fillStyle = edgeColor(strength);
     ctx.fillRect(direction < 0 ? outer : outer - LINE_PIXELS, y, LINE_PIXELS, length);
     drawn = offset;
     bands.push({ offset, inset });

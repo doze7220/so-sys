@@ -111,6 +111,22 @@ function insetAt({ lines }, distance) {
 }
 
 /**
+ * ページの外の端から、指までの紙の枚数を求める。指の位置も隙間の位置も、この式だけを使う。
+ * 浮いている紙が1つのときの式で、浮いている紙（板は数えない）は、傾いている側の厚みの上にある分だけ数える。
+ * @param {FingerScene} scene 本のいまの形
+ * @param {number} t 指のページを開いたときの、めくり終えた枚数
+ * @param {'left' | 'right'} side 指のある側の厚み
+ * @returns {number} 枚数（0 以上。小数のこともある）
+ */
+function outerSheets({ total, stacks, lean }, t, side) {
+  const floating = total - stacks.left - stacks.right;
+  const sheets = side === 'left'
+    ? t - (total - stacks.left) + floating * Math.max(0, lean)
+    : stacks.right - t + floating * Math.max(0, -lean);
+  return Math.max(0, sheets);
+}
+
+/**
  * 挟んだページごとの、紙の上の場所を求める関数を作る。
  * r = 0（めくり終えた枚数が first）と r = 1（end）で止まっているときの場所を、紙が倒れた割合で混ぜる。
  * 表紙の板をめくるとき、浮くのは板だけとは限らない（続きを開くめくりは、間の紙も一緒に浮き、end は
@@ -120,11 +136,9 @@ function insetAt({ lines }, distance) {
  * @returns {(t: number) => FingerSpot} 指のページを開いたときの、めくり終えた枚数 t から場所を返す
  */
 function spotFinder(scene, tip) {
-  const { layout, first, end, lean, fallen, total, stacks, left, right, readShown } = scene;
+  const { layout, first, end, fallen, left, right, readShown } = scene;
   const { mode, spineX, pageWidth, pageHeight, slots } = layout;
   const bottom = slots[0].y + pageHeight;
-  // 浮いている紙の枚数。板は数えない
-  const floating = total - stacks.left - stacks.right;
 
   /**
    * 厚みの下の場所。
@@ -143,9 +157,7 @@ function spotFinder(scene, tip) {
    * @param {number} t 指のページを開いたときの、めくり終えた枚数
    * @returns {FingerSpot} 場所
    */
-  const ahead = (t) => under(
-    left, -1, Math.max(0, t - (total - stacks.left) + floating * Math.max(0, lean)),
-  );
+  const ahead = (t) => under(left, -1, outerSheets(scene, t, 'left'));
 
   /**
    * 読み終えた側の場所。片面では綴じ目のそばに置き、本を左へずらした分だけ、右の厚みの下へ寄せる。
@@ -153,7 +165,7 @@ function spotFinder(scene, tip) {
    * @returns {FingerSpot} 場所
    */
   const read = (t) => {
-    const sheets = Math.max(0, stacks.right - t + floating * Math.max(0, -lean));
+    const sheets = outerSheets(scene, t, 'right');
     if (mode === 'spread') return under(right, 1, sheets);
     const spine = { x: spineX - pageWidth * SPINE_AT, coverY: bottom };
     return right && readShown > 0 ? mixSpot(spine, under(right, 1, sheets), readShown) : spine;
@@ -284,8 +296,7 @@ export function placeFingers(scene) {
 export function placeGaps(scene) {
   const { layout, first, end, lean, total, stacks, left, right, rest, band } = scene;
   const { scale } = layout;
-  // 浮いている紙の枚数（板は数えない）と、紙の枚数に丸めた first と end
-  const floating = total - stacks.left - stacks.right;
+  // 紙の枚数に丸めた first と end
   const lowest = stacks.right;
   const highest = total - stacks.left;
   const gaps = { left: [], right: [], band: [] };
@@ -311,11 +322,11 @@ export function placeGaps(scene) {
 
     if (t > first) {
       const openness = inside * (t > end ? 1 : Math.max(0, lean));
-      add(gaps.left, left.stack, t - highest + floating * Math.max(0, lean), openness);
+      add(gaps.left, left.stack, outerSheets(scene, t, 'left'), openness);
     }
     if (right && t < end) {
       const openness = inside * (t < first ? 1 : Math.max(0, -lean));
-      add(gaps.right, right.stack, lowest - t + floating * Math.max(0, -lean), openness);
+      add(gaps.right, right.stack, outerSheets(scene, t, 'right'), openness);
     }
 
     if (!band) continue;
