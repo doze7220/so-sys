@@ -5,10 +5,11 @@
 import { toKanjiDigits } from '../core/kanjiNumber.js';
 import { breakLines } from '../core/lineBreak.js';
 import { PAGE_KIND } from '../core/pageKind.js';
-import { gridMetrics, NUMBER_EM, TEXT_AREA } from '../core/pageSpec.js';
+import { NUMBER_EM } from '../core/pageSpec.js';
 import { drawCover } from './coverView.js';
 import { INK } from './inkColor.js';
 import { createPaperView } from './paperView.js';
+import { textFrame } from './textPlace.js';
 import { drawTitlePage } from './titlePageView.js';
 import { drawGlyph, drawVerticalLines } from './verticalText.js';
 
@@ -31,7 +32,7 @@ function drawNumber(ctx, slot, scale, number) {
 }
 
 /**
- * 行の並びを、本文の範囲に縦書きで描く。綴じ目の側には gutter の余白を取る。
+ * 行の並びを、本文の範囲（textFrame）に縦書きで描く。
  * 行は受け取ったまま描き、ここでは分け直さない。
  * @param {CanvasRenderingContext2D} ctx 描く先
  * @param {import('./layout.js').Slot} slot ページを置く場所
@@ -41,17 +42,7 @@ function drawNumber(ctx, slot, scale, number) {
  * @returns {void}
  */
 function drawText(ctx, slot, scale, rows, grid) {
-  const { lines, em, pitch } = gridMetrics(grid);
-  const right = slot.spineSide === 'right'
-    ? slot.x + slot.width - TEXT_AREA.gutter * scale
-    : slot.x + (TEXT_AREA.gutter + TEXT_AREA.width) * scale;
-  drawVerticalLines(ctx, rows, {
-    right,
-    top: slot.y + TEXT_AREA.top * scale,
-    em: em * scale,
-    pitch: pitch * scale,
-    maxLines: lines,
-  });
+  drawVerticalLines(ctx, rows, textFrame(slot, scale, grid));
 }
 
 /**
