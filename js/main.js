@@ -12,6 +12,7 @@ import { PAGE_KIND } from './core/pageKind.js';
 import { PAGE_GRID } from './core/pageSpec.js';
 import { createFreshRng } from './core/rng.js';
 import { loadBook } from './data/bookLoader.js';
+import { bindBook, pageOfNumber } from './data/bookPages.js';
 import { createCornerInput } from './input/cornerInput.js';
 import { createFingerInput } from './input/fingerInput.js';
 import { createFoldListInput } from './input/foldListInput.js';
@@ -32,7 +33,8 @@ import { createScreenView } from './view/screenView.js';
  * 起動したエンジンの操作の口。
  * @typedef {object} Engine
  * @property {(bookDir: string) => Promise<void>} openBook 別の本を、閉じた表紙から表示する
- * @property {(page: number) => void} goToPage 指定のページへ動く（閉じていれば開く）
+ * @property {(number: number) => void} goToPage 指定の番号の項目へ動く（項目を持たない本では、指定のページ）。
+ *   閉じていれば開く
  * @property {() => void} redraw 描き直しを頼む
  * @property {() => void} clearRecord いまの本の端末の記録を消して、記録のないときの閉じた表紙に戻す
  */
@@ -64,9 +66,10 @@ export function startBook({ canvas, bookDir, onDraw }) {
   /** いまの本の折り目とシワ。book と組で作り替える（本を読み込む前は null） */
   let folds = null;
   /**
-   * いまの本のデータと、端末の記録の口。記録を消すときに使う（本を読み込む前は null）
+   * いまの本の、読み込んだままのデータ、端末の記録の口、持ち主の名前（本を読み込む前は null）。
+   * data の pages は名前のない並びなので、読んでいる本のページは book から読む。
    * @type {{ data: import('./data/bookFormat.js').Book,
-   *   record: import('./book/bookRecord.js').BookRecord } | null}
+   *   record: import('./book/bookRecord.js').BookRecord, owner: string } | null}
    */
   let current = null;
   /** openBook を呼んだ通し番号。読み終えた順ではなく、呼んだ順で採用する本を決める */
@@ -246,24 +249,28 @@ export function startBook({ canvas, bookDir, onDraw }) {
   }
 
   /**
-   * 読んだ本の状態を、端末の記録から作り、いまの本を置き換える。前の本のめくりは、呼ぶ前に終わらせる。
-   * 出ている説明のメモは、ここで消す。
+   * 読んだ本の状態を記録から作り、いまの本を置き換える。ページは、記録の持ち主の名前の並びに作り直す。
+   * 前の本のめくりは、呼ぶ前に終わらせる。出ている説明のメモは、ここで消す。
    * 作る間は onChange が呼ばれないので、読み込みだけでは記録は変わらない。
-   * @param {import('./data/bookFormat.js').Book} data 整えた本
+   * @param {import('./data/bookFormat.js').Book} data 読み込んだままの、整えた本
+   * @param {Readonly<import('./book/bookRecord.js').SavedRecord>} [saved] 状態のもとにする記録。
+   *   省くと、端末の記録
    * @returns {void}
    */
-  function setBook(data) {
+  function setBook(data, saved) {
     foldNoteInput.reset();
     const record = createBookRecord(data.id, data.pages.length);
+    const source = saved ?? record.saved;
+    const owner = source.owner ?? '';
     /**
-     * この回に作った本の状態を、記録に書く。
+     * この回に作った本の状態と持ち主の名前を、記録に書く。
      * main.js の変数を後から読むと、本を切り替えたときに別の本の状態を書くので、この回に作った組を渡す。
      * @returns {void}
      */
-    const save = () => record.save(nextBook, nextFolds);
-    const nextBook = createBookState(data, { resume: record.saved.page, onChange: save });
-    const nextFolds = createBookFolds(nextBook.pageCount, record.saved, save);
-    current = { data, record };
+    const save = () => record.save(nextBook, nextFolds, owner);
+    const nextBook = createBookState(bindBook(data, owner), { resume: source.page, onChange: save });
+    const nextFolds = createBookFolds(nextBook.pageCount, source, save);
+    current = { data, record, owner };
     book = nextBook;
     folds = nextFolds;
     fingers = createBookFingers(book);
@@ -303,15 +310,18 @@ export function startBook({ canvas, bookDir, onDraw }) {
     openBook,
 
     /**
-     * いまの本の指定のページへ動く。閉じていれば開く。本を読み込み中のときは何もしない。
-     * @param {number} page 移る先のページ番号（範囲の外は本の端に丸める。整数でなければ動かない）
+     * いまの本の指定の番号へ動く。閉じていれば開く。本を読み込み中のときは何もしない。
+     * 番号に当たるページは data/bookPages.js の pageOfNumber が決める。
+     * @param {number} number 移る先の項目の番号（項目を持たない本では、ページ番号）。
+     *   範囲の外は端に丸める。整数でなければ動かない
      * @returns {void}
      */
-    goToPage(page) {
-      if (!book) return;
+    goToPage(number) {
+      if (!book || !current) return;
       // ページが同じでも紙や本が動くことがあるので、両方を呼んでから判断する
       const ended = endTurn();
-      const moved = book.goTo(page);
+      const page = pageOfNumber(current.data, number);
+      const moved = page !== null && book.goTo(page);
       if (ended || moved) loop.request();
     },
 
