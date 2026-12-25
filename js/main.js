@@ -12,8 +12,9 @@ import { PAGE_KIND } from './core/pageKind.js';
 import { PAGE_GRID } from './core/pageSpec.js';
 import { createFreshRng } from './core/rng.js';
 import { loadBook } from './data/bookLoader.js';
-import { bindBook, pageOfNumber } from './data/bookPages.js';
+import { bindBook, pageOfNumber, pageOfTarget } from './data/bookPages.js';
 import { cleanOwnerName } from './data/ownerName.js';
+import { createChoiceInput } from './input/choiceInput.js';
 import { createCornerInput } from './input/cornerInput.js';
 import { createFingerInput } from './input/fingerInput.js';
 import { createFoldListInput } from './input/foldListInput.js';
@@ -70,9 +71,10 @@ export function startBook({ canvas, bookDir, onDraw }) {
   /** いまの本の折り目とシワ。book と組で作り替える（本を読み込む前は null） */
   let folds = null;
   /**
-   * いまの本の、読み込んだままのデータ、端末の記録の口、持ち主の名前（本を読み込む前は null）。
-   * data の pages は名前のない並びなので、読んでいる本のページは book から読む。
-   * @type {{ data: import('./data/bookFormat.js').Book,
+   * いまの本の、読み込んだままのデータ、持ち主の名前の並びの本（bindBook の結果。book と組で作り替える）、
+   * 端末の記録の口、持ち主の名前（本を読み込む前は null）。
+   * data の pages は名前のない並びなので、読んでいる本のページは book から、選択肢の行き先は bound から読む。
+   * @type {{ data: import('./data/bookFormat.js').Book, bound: import('./data/bookFormat.js').Book,
    *   record: import('./book/bookRecord.js').BookRecord, owner: string } | null}
    */
   let current = null;
@@ -118,7 +120,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
     fontLoaded,
     nameFontLoaded,
     writing: nameInput.writing,
-    plan: input.getPlan() ?? nameInput.plan,
+    plan: turn?.riffling ?? input.getPlan() ?? nameInput.plan ?? choiceInput.plan,
   });
 
   /**
@@ -156,7 +158,10 @@ export function startBook({ canvas, bookDir, onDraw }) {
     const cornering = corner.advance(dt);
     const listing = list.advance(dt);
     const noting = note.advance(dt);
-    return turning || shifting || sliding || peeking || cornering || listing || noting;
+    const moving = turning || shifting || sliding || peeking || cornering || listing || noting;
+    // 止まった紙面で、マウスの下の選択肢を調べ直す
+    if (!moving) choiceInput.refresh();
+    return moving;
   }
 
   /**
@@ -172,7 +177,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
   const loop = createLoop({
     step,
     draw: () => screen.draw(scene()),
-    prepare: () => screen.prepare(scene()),
+    prepare: () => screen.prepare(scene(), choiceInput.plans()),
     onDraw: reportDraw,
   });
 
@@ -206,6 +211,17 @@ export function startBook({ canvas, bookDir, onDraw }) {
     requestDraw: loop.request,
   });
 
+  const choiceInput = createChoiceInput({
+    getScene: scene,
+    getBook: () => book,
+    getTurn: () => turn,
+    pageOf: (to) => (current ? pageOfTarget(current.bound, to) : null),
+    mark,
+    isPressing: () => input.isPressing(),
+    requestDraw: loop.request,
+    requestPrepare: loop.prepare,
+  });
+
   const screenHold = createScreenHold({
     getLayout: () => layout,
     relayout: () => {
@@ -236,6 +252,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
     finishMotion,
     fingerInput,
     cornerInput,
+    choiceInput,
     foldListInput,
     foldNoteInput,
     nameInput,
@@ -260,10 +277,10 @@ export function startBook({ canvas, bookDir, onDraw }) {
 
   /**
    * 指の操作のほかでページや配置が変わる前に、いまの指を無視させ、めくりを終わらせて、
-   * 本のずらし、指の出し入れ、覗き、角の動き、折り目の一覧をなくす。
+   * 本のずらし、指の出し入れ、覗き、角の動き、選択肢の薄い線、折り目の一覧をなくす。
    * 引いている途中の紙は、めくる前に戻る。名前を書いたあとのめくりを待っていれば、始めて終わらせる。
-   * @returns {boolean} 紙の動きを終わらせたか、ずれていた本を戻したか、出し入れや覗きの指、動いている角、一覧のどれかを
-   *   なくしたら true
+   * @returns {boolean} 紙の動きを終わらせたか、ずれていた本を戻したか、出し入れや覗きの指、動いている角、薄い線、一覧の
+   *   どれかをなくしたら true
    */
   function endTurn() {
     nameInput.hurry();
@@ -273,8 +290,9 @@ export function startBook({ canvas, bookDir, onDraw }) {
     const slid = slide.reset();
     const peeked = peek.reset();
     const cornered = corner.reset();
+    const unmarked = choiceInput.reset();
     const listed = list.reset();
-    return finished || shifted || slid || peeked || cornered || listed;
+    return finished || shifted || slid || peeked || cornered || unmarked || listed;
   }
 
   /**
@@ -298,9 +316,10 @@ export function startBook({ canvas, bookDir, onDraw }) {
      * @returns {void}
      */
     const save = () => record.save(nextBook, nextFolds, owner);
-    const nextBook = createBookState(bindBook(data, owner), { resume: source.page, onChange: save });
+    const bound = bindBook(data, owner);
+    const nextBook = createBookState(bound, { resume: source.page, onChange: save });
     const nextFolds = createBookFolds(nextBook.pageCount, source, save);
-    current = { data, record, owner };
+    current = { data, bound, record, owner };
     book = nextBook;
     folds = nextFolds;
     fingers = createBookFingers(book);
