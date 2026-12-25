@@ -1,0 +1,170 @@
+/**
+ * @file 項目の並びの検査と整え方（js/data/itemFormat.js）の規則を確かめる。
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ENDING, MARK, parseItems } from '../../js/data/itemFormat.js';
+
+/**
+ * 検査を通る、作り物の項目を作る。
+ * @param {string} id 項目の ID
+ * @param {object} [overrides] 差し替える項目
+ * @returns {object} 項目のデータ
+ */
+function makeItem(id, overrides = {}) {
+  return { id, text: '本文', ...overrides };
+}
+
+/**
+ * 値と、その中の値をすべて凍結する。
+ * @param {unknown} value 凍結する値
+ * @returns {unknown} 渡した値
+ */
+function deepFreeze(value) {
+  if (typeof value === 'object' && value !== null) {
+    Object.values(value).forEach(deepFreeze);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+/**
+ * 検査が失敗し、理由の文が指定の形であることを確かめる。
+ * @param {unknown} raw 項目の並びの値
+ * @param {RegExp} pattern 理由の文に含まれるはずの形
+ * @returns {void}
+ */
+function assertRejected(raw, pattern) {
+  const { items, problem } = parseItems(raw);
+  assert.equal(items, null);
+  assert.equal(typeof problem, 'string');
+  assert.match(problem, pattern);
+}
+
+test('巻末と印の言葉は、文章のファイルと同じ日本語で書く', () => {
+  assert.equal(ENDING, '巻末');
+  assert.deepEqual({ ...MARK }, { NO_ENTRY: '道なし', DEAD_END: '行き止まり' });
+});
+
+test('省いた choices・marks は空の並びに、省いた選択肢の text は null になる', () => {
+  const raw = [
+    makeItem('a', { choices: [{ to: 'b' }, { to: 'a', text: '戻る' }] }),
+    { id: 'b', text: '' },
+  ];
+  assert.deepEqual(parseItems(raw), {
+    items: [
+      { id: 'a', text: '本文', choices: [{ to: 'b', text: null }, { to: 'a', text: '戻る' }], marks: [] },
+      { id: 'b', text: '', choices: [], marks: [] },
+    ],
+    problem: null,
+  });
+});
+
+test('後ろの項目への行き先と、巻末への行き先と、印が通る', () => {
+  const raw = [
+    makeItem('a', { choices: [{ to: 'c', text: '先へ' }] }),
+    makeItem('b', { choices: [{ to: '巻末', text: '終わる' }], marks: ['道なし'] }),
+    makeItem('c', { choices: [], marks: ['行き止まり', '道なし'] }),
+  ];
+  const { items, problem } = parseItems(raw);
+  assert.equal(problem, null);
+  assert.deepEqual(items.map((item) => item.id), ['a', 'b', 'c']);
+  assert.deepEqual(items[0].choices, [{ to: 'c', text: '先へ' }]);
+  assert.deepEqual(items[1].choices, [{ to: '巻末', text: '終わる' }]);
+  assert.deepEqual(items[1].marks, ['道なし']);
+  assert.deepEqual(items[2].marks, ['行き止まり', '道なし']);
+});
+
+test('空の並びは通る', () => {
+  assert.deepEqual(parseItems([]), { items: [], problem: null });
+});
+
+test('items は配列でなければならない', () => {
+  for (const raw of [undefined, null, 0, '', 'items', {}]) {
+    assertRejected(raw, /items が配列ではない/);
+  }
+});
+
+test('項目はオブジェクトでなければならない', () => {
+  for (const item of [undefined, null, 0, 'a', []]) {
+    assertRejected([item], /^items\[0\]: .*オブジェクト/);
+    assertRejected([makeItem('a'), item], /^items\[1\]: .*オブジェクト/);
+  }
+});
+
+test('id は、空でなく、巻末でない文字列でなければならない', () => {
+  for (const id of [undefined, null, '', 1, ['a']]) {
+    assertRejected([makeItem('a'), makeItem(id, { id })], /^items\[1\]: id/);
+  }
+  assertRejected([makeItem('巻末')], /^items\[0\]: .*巻末/);
+});
+
+test('id が重なる項目は、後ろの項目の場所を入れて失敗する', () => {
+  assertRejected([makeItem('a'), makeItem('b'), makeItem('a')], /^items\[2\]（a）: id が重なっている/);
+});
+
+test('text は文字列でなければならない', () => {
+  for (const text of [undefined, null, 0, ['a']]) {
+    assertRejected([makeItem('a', { text })], /^items\[0\]（a）: text/);
+    assertRejected([makeItem('a'), makeItem('fall', { text })], /^items\[1\]（fall）: text/);
+  }
+});
+
+test('choices は、書くなら配列でなければならない', () => {
+  for (const choices of [null, 0, 'a', {}]) {
+    assertRejected([makeItem('a', { choices })], /^items\[0\]（a）: choices が配列ではない/);
+  }
+});
+
+test('選択肢の間違いは、項目と選択肢の場所を入れて失敗する', () => {
+  const cases = [
+    [null, /オブジェクト/],
+    ['a', /オブジェクト/],
+    [[], /オブジェクト/],
+    [{}, /to が/],
+    [{ to: '' }, /to が/],
+    [{ to: 1 }, /to が/],
+    [{ to: 'x' }, /行き先の項目 "x" がない/],
+    [{ to: 'a', text: '' }, /text/],
+    [{ to: 'a', text: null }, /text/],
+    [{ to: 'a', text: 1 }, /text/],
+    [{ to: '巻末' }, /text を省けない/],
+    [{ to: '巻末', text: '' }, /text/],
+  ];
+  for (const [choice, reason] of cases) {
+    const first = parseItems([makeItem('a', { choices: [choice] })]);
+    assert.equal(first.items, null);
+    assert.match(first.problem, /^items\[0\]（a）の choices\[0\]: /);
+    assert.match(first.problem, reason);
+    assertRejected(
+      [makeItem('a'), makeItem('fall', { choices: [{ to: 'a' }, choice] })],
+      /^items\[1\]（fall）の choices\[1\]: /,
+    );
+  }
+});
+
+test('marks は、書くなら印の言葉の配列でなければならない', () => {
+  for (const marks of [null, 0, '道なし', {}]) {
+    assertRejected([makeItem('a', { marks })], /^items\[0\]（a）: marks が配列ではない/);
+  }
+  for (const mark of [undefined, null, '', '行き止り', 'NO_ENTRY', 1]) {
+    assertRejected([makeItem('a', { marks: [mark] })], /^items\[0\]（a）: marks\[0\]/);
+    assertRejected([makeItem('a', { marks: ['道なし', mark] })], /^items\[0\]（a）: marks\[1\]/);
+  }
+});
+
+test('渡したデータは書き換えない', () => {
+  const raw = [makeItem('a', { choices: [{ to: 'a', extra: 1 }], marks: ['道なし'], extra: 1 }), makeItem('b')];
+  const before = structuredClone(raw);
+  const { problem } = parseItems(deepFreeze(raw));
+  assert.equal(problem, null);
+  assert.deepEqual(raw, before);
+});
+
+test('知らない項目は写さない', () => {
+  const { items } = parseItems([
+    makeItem('a', { heading: '見出し', choices: [{ to: 'a', text: 'b', note: 'x' }], number: 3 }),
+  ]);
+  assert.deepEqual(items, [{ id: 'a', text: '本文', choices: [{ to: 'a', text: 'b' }], marks: [] }]);
+});

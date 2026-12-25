@@ -1,0 +1,150 @@
+/**
+ * @file 項目の並びの形と言葉（巻末、印）を決め、検査して整える。
+ */
+
+import { isPlainObject } from './plainObject.js';
+
+/**
+ * 項目の選択肢。
+ * @typedef {object} Choice
+ * @property {string} to 行き先の項目の ID か、ENDING
+ * @property {string|null} text 選択肢の文（文を省いた選択肢は null。行き先が ENDING なら必ず文字列）
+ */
+
+/**
+ * 整えた項目。
+ * @typedef {object} Item
+ * @property {string} id 項目の ID（本の中で重ならない。ENDING は使えない）
+ * @property {string} text 本文（'\n' が段落の区切り）
+ * @property {Choice[]} choices 選択肢の並び（ないときは空）
+ * @property {string[]} marks 印の並び（MARK の値。ないときは空）
+ */
+
+/** 選択肢の行き先に書く、巻末を指す言葉。 */
+export const ENDING = '巻末';
+
+/**
+ * 項目に付ける印の言葉。
+ * @readonly
+ * @enum {string}
+ */
+export const MARK = Object.freeze({
+  /** どこからも来られなくてよい項目 */
+  NO_ENTRY: '道なし',
+  /** 選択肢がなくてよい項目 */
+  DEAD_END: '行き止まり',
+});
+
+/**
+ * 項目の並びを検査し、整える。raw は書き換えない。知らない項目は写さない。
+ * 省いた choices と marks は空の並びに、省いた選択肢の text は null にする。
+ * @param {unknown} raw JSON として読んだ items の値
+ * @returns {{items: Item[]|null, problem: string|null}} 成功すれば items、形が違えば problem に理由の文
+ */
+export function parseItems(raw) {
+  if (!Array.isArray(raw)) {
+    return fail('items が配列ではない');
+  }
+
+  // 後ろの項目への行き先があるので、ID を先にすべて集める。
+  const ids = new Set();
+  for (let i = 0; i < raw.length; i += 1) {
+    if (!isPlainObject(raw[i])) {
+      return fail(`items[${i}]: 項目がオブジェクトではない`);
+    }
+    const { id } = raw[i];
+    if (typeof id !== 'string' || id === '') {
+      return fail(`items[${i}]: id が空でない文字列ではない`);
+    }
+    if (id === ENDING) {
+      return fail(`items[${i}]: id に "${ENDING}" は使えない`);
+    }
+    if (ids.has(id)) {
+      return fail(`items[${i}]（${id}）: id が重なっている`);
+    }
+    ids.add(id);
+  }
+
+  const items = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const { id, text, choices, marks } = raw[i];
+    const place = `items[${i}]（${id}）`;
+    if (typeof text !== 'string') {
+      return fail(`${place}: text が文字列ではない`);
+    }
+    if (choices !== undefined && !Array.isArray(choices)) {
+      return fail(`${place}: choices が配列ではない`);
+    }
+    const parsedChoices = [];
+    for (let j = 0; j < (choices?.length ?? 0); j += 1) {
+      const { choice, problem } = parseChoice(choices[j], ids);
+      if (problem !== null) {
+        return fail(`${place}の choices[${j}]: ${problem}`);
+      }
+      parsedChoices.push(choice);
+    }
+    const { marks: parsedMarks, problem } = parseMarks(marks);
+    if (problem !== null) {
+      return fail(`${place}: ${problem}`);
+    }
+    items.push({ id, text, choices: parsedChoices, marks: parsedMarks });
+  }
+
+  return { items, problem: null };
+}
+
+/**
+ * 選択肢1つ分の値を検査して写す。
+ * @param {unknown} raw 選択肢の値
+ * @param {Set<string>} ids 本にある項目の ID
+ * @returns {{choice: Choice|null, problem: string|null}} 成功すれば choice、形が違えば problem に理由の文
+ */
+function parseChoice(raw, ids) {
+  if (!isPlainObject(raw)) {
+    return { choice: null, problem: '選択肢がオブジェクトではない' };
+  }
+  const { to, text } = raw;
+  if (typeof to !== 'string' || to === '') {
+    return { choice: null, problem: 'to が空でない文字列ではない' };
+  }
+  if (to !== ENDING && !ids.has(to)) {
+    return { choice: null, problem: `行き先の項目 ${JSON.stringify(to)} がない` };
+  }
+  if (text !== undefined && (typeof text !== 'string' || text === '')) {
+    return { choice: null, problem: 'text が空でない文字列ではない' };
+  }
+  if (to === ENDING && text === undefined) {
+    return { choice: null, problem: `行き先が "${ENDING}" の選択肢は text を省けない` };
+  }
+  return { choice: { to, text: text ?? null }, problem: null };
+}
+
+/**
+ * 印の並びを検査して写す。
+ * @param {unknown} raw marks の値（省略されていれば undefined）
+ * @returns {{marks: string[]|null, problem: string|null}} 成功すれば marks、形が違えば problem に理由の文
+ */
+function parseMarks(raw) {
+  if (raw === undefined) {
+    return { marks: [], problem: null };
+  }
+  if (!Array.isArray(raw)) {
+    return { marks: null, problem: 'marks が配列ではない' };
+  }
+  const known = Object.values(MARK);
+  for (let i = 0; i < raw.length; i += 1) {
+    if (!known.includes(raw[i])) {
+      return { marks: null, problem: `marks[${i}] が知らない印（${JSON.stringify(raw[i])}）` };
+    }
+  }
+  return { marks: [...raw], problem: null };
+}
+
+/**
+ * 検査の失敗の戻り値を作る。
+ * @param {string} problem どこがどう違うかの文
+ * @returns {{items: null, problem: string}} 失敗の戻り値
+ */
+function fail(problem) {
+  return { items: null, problem };
+}

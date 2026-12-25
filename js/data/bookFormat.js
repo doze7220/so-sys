@@ -3,6 +3,7 @@
  */
 
 import { PAGE_KIND } from '../core/pageKind.js';
+import { isPlainObject } from './plainObject.js';
 
 /**
  * 本の1ページ。
@@ -127,15 +128,6 @@ function parsePage(raw) {
     default:
       return { page: null, problem: `type が知らない値（${JSON.stringify(raw.type)}）` };
   }
-}
-
-/**
- * 配列でも null でもないオブジェクトかを調べる。
- * @param {unknown} value 調べる値
- * @returns {boolean} オブジェクトなら true
- */
-function isPlainObject(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**
