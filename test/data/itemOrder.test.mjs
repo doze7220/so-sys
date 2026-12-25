@@ -3,8 +3,10 @@
  */
 
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { orderItems } from '../../js/data/itemOrder.js';
+import { parseBook } from '../../js/data/bookFormat.js';
 import { ENDING } from '../../js/data/itemFormat.js';
 import { spreadOf } from '../../js/data/pageOrder.js';
 
@@ -115,4 +117,26 @@ test('渡した並びは書き換えない', () => {
   const ordered = orderItems(items, 'あかり');
   assert.notStrictEqual(ordered, items);
   assert.deepStrictEqual(items, sample());
+});
+
+test('『消えない火の洞窟』は、どの名前でも、固定した番号と見開きの条件を守り、40項目が1回ずつ入る', () => {
+  const url = new URL('../../books/kienai-hi/book.json', import.meta.url);
+  const { book, problem } = parseBook(JSON.parse(readFileSync(url, 'utf8')));
+  assert.equal(problem, null);
+  const allIds = book.items.map(({ id }) => id).sort();
+  assert.equal(allIds.length, 40);
+  for (const [owner] of EXPECTED) {
+    const ordered = orderItems(book.items, owner);
+    assert.equal(ordered[0].id, 'start', `名前: ${owner}`);
+    assert.equal(ordered[13].id, 'death', `名前: ${owner}`);
+    assert.equal(ordered[39].id, 'endA', `名前: ${owner}`);
+    assert.deepStrictEqual(ordered.map(({ id }) => id).sort(), allIds, `名前: ${owner}`);
+    const spread = new Map(ordered.map(({ id }, i) => [id, spreadOf(i + 1).right]));
+    for (const { id, choices } of ordered) {
+      for (const { to } of choices) {
+        if (to === ENDING || to === id) continue;
+        assert.notEqual(spread.get(id), spread.get(to), `名前: ${owner}、${id} → ${to}`);
+      }
+    }
+  }
 });

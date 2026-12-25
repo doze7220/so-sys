@@ -3,6 +3,7 @@
  */
 
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { bindBook, pageOfNumber } from '../../js/data/bookPages.js';
 import { parseBook } from '../../js/data/bookFormat.js';
@@ -113,4 +114,18 @@ test('整数でない番号と、項目が0個の本は null になる', () => {
 test('項目を持たない本では、番号は渡したまま返る', () => {
   const { book } = parseBook({ id: 'test', pages: [] });
   for (const number of [0, 1, 99, 1.5]) assert.equal(pageOfNumber(book, number), number);
+});
+
+test('『消えない火の洞窟』は44ページで、1ページ目が扉、2ページ目と最後の2ページが白になる', () => {
+  const url = new URL('../../books/kienai-hi/book.json', import.meta.url);
+  const { book, problem } = parseBook(JSON.parse(readFileSync(url, 'utf8')));
+  assert.equal(problem, null);
+  for (const owner of ['', 'あかり', '山田太郎', 'Alice', '\u{20BB7}野家']) {
+    const pages = types(bindBook(book, owner));
+    assert.equal(pages.length, 44, `名前: ${owner}`);
+    assert.equal(pages[0], 'title');
+    assert.equal(pages[1], 'blank');
+    assert.deepEqual(pages.slice(-2), ['blank', 'blank']);
+    assert.deepEqual(pages.slice(2, -2), Array(40).fill('item'));
+  }
 });
