@@ -1,9 +1,10 @@
 /**
- * @file 画面全体（机、本の下の影、本の厚み、各ページ、ページの角、指しおりの指、浮いている紙、
- * 説明のメモ、折り目の一覧）を1枚のキャンバスに組み立てて描く。
+ * @file 画面全体（机、本の下の影、本の厚み、各ページ、ページの角、選択肢の薄い線、指しおりの指、
+ * 浮いている紙、説明のメモ、折り目の一覧）を1枚のキャンバスに組み立てて描く。
  */
 
 import { bookPose } from './bookPose.js';
+import { drawChoiceMark } from './choiceMarkView.js';
 import { cornerAnchor, cornerSize } from './cornerPlace.js';
 import { drawCorner } from './cornerView.js';
 import { createDeskView } from './deskView.js';
@@ -13,6 +14,7 @@ import { drawFoldNote } from './foldNoteView.js';
 import { createImagePicker } from './imagePicker.js';
 import { drawLeaf } from './leafView.js';
 import { drawStack } from './stackView.js';
+import { textFrame } from './textPlace.js';
 
 /** 本の下の影の色 */
 const SHADOW_COLOR = 'rgba(20,8,2,.65)';
@@ -87,6 +89,7 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
  * @property {ReadonlyArray<number>} fingers 指を挟んだページの番号（本がなければ空の並び）
  * @property {import('../book/bookFolds.js').BookFolds | null} folds 折り目とシワの状態（読むだけ。本がなければ null）
  * @property {Readonly<import('./cornerMotion.js').ActiveCorner> | null} corner 動いている途中の角（なければ null）
+ * @property {Readonly<import('./choiceMark.js').ActiveMark> | null} mark 薄い線を出している選択肢（なければ null）
  * @property {Readonly<import('./foldList.js').ActiveList> | null} list 折り目の一覧（なければ null）
  * @property {Readonly<import('./foldNote.js').ActiveNote> | null} note 説明のメモ（なければ null）
  * @property {{ chars: number, lines: number }} grid 字数・行数
@@ -149,11 +152,31 @@ export function createScreenView(canvas) {
     }
   }
 
+  /**
+   * 選択肢の薄い線を描く。紙が浮いている間と、線のページが下に寝ている面にないとき
+   * （読み終えた側の面を含む）は描かない。
+   * @param {Scene} scene 描くもの。book は null でないこと
+   * @param {import('./bookPose.js').BookPose} pose 本の各部のいまの位置
+   * @returns {void}
+   */
+  function drawMark({ book, mark, grid }, { layout, places, leaves, readSide }) {
+    if (!mark || leaves.length > 0) return;
+    const place = places.find(({ slot, page }) => slot !== readSide && page === mark.page);
+    if (!place) return;
+    drawChoiceMark(ctx, {
+      frame: textFrame(place.slot, layout.scale, grid),
+      page: book.pageAt(mark.page),
+      index: mark.index,
+      dpr: layout.dpr,
+    });
+  }
+
   return {
     /**
      * 画面全体を描き直す。キャンバスの大きさも配置に合わせる。
      * ページは、画像を画素の整数の位置へ、ページの画素数の幅と高さで置く（細かい絵は等倍になり、小さい絵は広がる）。
-     * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、それらの角、寝ている紙に挟んだ指、
+     * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、それらの角、選択肢の薄い線、
+     * 寝ている紙に挟んだ指、
      * 浮いている紙（BookPose の leaves の順に、紙ごとの影、紙、その紙の表に乗っている指）、説明のメモ、
      * 折り目の一覧。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
@@ -199,6 +222,7 @@ export function createScreenView(canvas) {
         );
       });
       drawPlaceCorners(places, pose.layout);
+      drawMark(scene, pose);
       drawFingers(pose.fingers, null, dpr);
       const spine = Math.round(spineX * dpr);
       leaves.forEach((leaf, i) => {

@@ -22,6 +22,7 @@ import { createNameInput } from './input/nameInput.js';
 import { attachTurnInput } from './input/turnInput.js';
 import { loadBookFont } from './view/bookFont.js';
 import { createBookShift } from './view/bookShift.js';
+import { createChoiceMark } from './view/choiceMark.js';
 import { createCornerMotion } from './view/cornerMotion.js';
 import { createFingerPeek } from './view/fingerPeek.js';
 import { createFingerSlide } from './view/fingerSlide.js';
@@ -92,6 +93,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
   const slide = createFingerSlide();
   const peek = createFingerPeek();
   const corner = createCornerMotion();
+  const mark = createChoiceMark();
   const list = createFoldList();
   const note = createFoldNote();
 
@@ -109,6 +111,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
     fingers: fingers?.pages ?? [],
     folds,
     corner: corner.active,
+    mark: mark.active,
     list: list.active,
     note: note.active,
     grid: PAGE_GRID,
