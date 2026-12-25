@@ -1,15 +1,17 @@
 /**
- * @file 画面の位置に、本のどこ（挟んだ指とページの角を含む）か、折り目の一覧か、説明のメモが描かれているか、指を挟み始められる所かを答える。
+ * @file 画面の位置に、本のどこ（挟んだ指とページの角を含む）か、折り目の一覧か、説明のメモが描かれているか、指を挟み始められる所か、扉の名前の欄かを答える。
  */
 
 import { paperOf, turnedSheets } from '../book/sheetOrder.js';
 import { feel } from '../core/feel.js';
+import { PAGE_KIND } from '../core/pageKind.js';
 import { bookPose } from './bookPose.js';
 import { cornerAnchor, cornerReach } from './cornerPlace.js';
 import { foldListPlace } from './foldListPlace.js';
 import { foldNotePlace } from './foldNotePlace.js';
 import { FOOT_ROOM, isOnPage } from './layout.js';
 import { sheetsAt } from './stackView.js';
+import { titlePagePlace } from './titlePagePlace.js';
 
 /**
  * 画面の位置にあるもの。
@@ -26,7 +28,19 @@ import { sheetsAt } from './stackView.js';
  * @property {number} [grabbed] ページの外の端から、つかんだ所までの枚数（kind が 'stack' のときだけ。紙がなければ 0）
  * @property {boolean} [atSpine] 片面で、ページの右の端から feel.spineTap 以内なら true（kind が 'page' のときだけ）
  * @property {number | null} [corner] 角の反応する範囲なら、そのページ番号。ほかは null（kind が 'page' のときだけ）
+ * @property {NameField | null} [nameField] 扉の名前の欄の押せる範囲なら、そのページと入力欄の置き方。
+ *   ほかは null（kind が 'page' のときだけ）
  * @property {number} spineX いまの綴じ目の横の位置（CSS ピクセル）
+ */
+
+/**
+ * 扉の名前の欄に当たったときの、入力欄の置き方。
+ * @typedef {object} NameField
+ * @property {number} page 扉のページ番号
+ * @property {number} x 入力欄の左端（CSS ピクセル）
+ * @property {number} y 入力欄の上端（CSS ピクセル）
+ * @property {number} width 入力欄の幅（CSS ピクセル）
+ * @property {number} em 入力欄の文字の大きさ（CSS ピクセル）
  */
 
 /**
@@ -87,6 +101,27 @@ function cornerAt({ shift, book }, { layout, places, readSide }, x, y) {
     const inside = (x - anchor.x) * anchor.inward;
     const below = y - anchor.y;
     if (inside >= 0 && inside <= reach && below >= 0 && below <= reach) return page;
+  }
+  return null;
+}
+
+/**
+ * 画面の位置が扉の名前の欄の押せる範囲なら、入力欄の置き方を返す。本をずらしている間と、
+ * 読み終えた側の面にはない。角の範囲が先なので、呼ぶ側は角でないときだけ尋ねる。
+ * @param {import('./screenView.js').Scene} scene 描いているもの
+ * @param {import('./bookPose.js').BookPose} pose 本の各部のいまの位置
+ * @param {number} x 横の位置（CSS ピクセル）
+ * @param {number} y 縦の位置（CSS ピクセル）
+ * @returns {NameField | null} 欄でなければ null
+ */
+function nameFieldAt({ shift, book }, { layout, places, readSide }, x, y) {
+  if (shift) return null;
+  for (const { slot, page } of places) {
+    if (slot === readSide) continue;
+    const content = book.pageAt(page);
+    if (content.type !== PAGE_KIND.TITLE) continue;
+    const { hit, input } = titlePagePlace(layout, slot, content);
+    if (isInRect(hit, x, y)) return { page, ...input };
   }
   return null;
 }
@@ -166,7 +201,9 @@ export function hitBook(scene, x, y) {
   const pageSlots = places.map(({ slot }) => slot).filter((slot) => slot !== readSide);
   if (isOnPage({ ...layout, slots: pageSlots }, x, y)) {
     const atSpine = mode === 'single' && x >= slots[0].x + slots[0].width - feel.spineTap;
-    return { kind: 'page', atSpine, entry, corner: cornerAt(scene, pose, x, y), ...base };
+    const corner = cornerAt(scene, pose, x, y);
+    const nameField = corner === null ? nameFieldAt(scene, pose, x, y) : null;
+    return { kind: 'page', atSpine, entry, corner, nameField, ...base };
   }
 
   const top = slots[0].y;

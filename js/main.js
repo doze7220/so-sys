@@ -27,6 +27,7 @@ import { createFoldList } from './view/foldList.js';
 import { createFoldNote } from './view/foldNote.js';
 import { computeLayout, readScreen, watchScreen } from './view/layout.js';
 import { loadNameFont } from './view/nameFont.js';
+import { createScreenHold } from './view/screenHold.js';
 import { createScreenView } from './view/screenView.js';
 
 /**
@@ -293,11 +294,16 @@ export function startBook({ canvas, bookDir, onDraw }) {
     loop.request();
   }
 
-  watchScreen(() => {
-    endTurn();
-    layout = computeLayout(readScreen());
-    loop.request();
+  const screenHold = createScreenHold({
+    getLayout: () => layout,
+    relayout: () => {
+      endTurn();
+      layout = computeLayout(readScreen());
+      loop.request();
+    },
+    wait: loop.wait,
   });
+  watchScreen(screenHold.changed);
   loop.request();
   openBook(bookDir);
   loadBookFont().then((loaded) => {
