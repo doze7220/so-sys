@@ -1,19 +1,22 @@
 /**
- * @file 画面の位置に、本のどこ（挟んだ指とページの角を含む）が描かれているか、指を挟み始められる所かを答える。
+ * @file 画面の位置に、本のどこ（挟んだ指とページの角を含む）か、折り目の一覧が描かれているか、指を挟み始められる所かを答える。
  */
 
 import { paperOf, turnedSheets } from '../book/sheetOrder.js';
 import { feel } from '../core/feel.js';
 import { bookPose } from './bookPose.js';
 import { cornerAnchor, cornerReach } from './cornerPlace.js';
+import { foldListPlace } from './foldListPlace.js';
 import { FOOT_ROOM, isOnPage } from './layout.js';
 import { sheetsAt } from './stackView.js';
 
 /**
  * 画面の位置にあるもの。
  * @typedef {object} BookHit
- * @property {'finger' | 'stack' | 'page' | 'cover' | 'desk'} kind 挟んだ指、本の厚み、ページ、
+ * @property {'list' | 'finger' | 'stack' | 'page' | 'cover' | 'desk'} kind 折り目の一覧、挟んだ指、本の厚み、ページ、
  *   閉じた本の表紙か裏表紙、机（本のないところ）のどれか
+ * @property {number | null} [item] 触れた行の折ったページ。行のない所と紙の外は null（kind が 'list' のときだけ）
+ * @property {boolean} [inside] 一覧の紙の上なら true（kind が 'list' のときだけ）
  * @property {number} [page] 指を挟んだページ（kind が 'finger' のときだけ）
  * @property {boolean} [here] いま開いている所に挟んだ指なら true（kind が 'finger' のときだけ）
  * @property {{ x: number } | null} [entry] 指を挟み始められる所なら、挟んだ指を見せる横の位置
@@ -88,9 +91,31 @@ function cornerAt({ shift, book }, { layout, places, readSide }, x, y) {
 }
 
 /**
+ * 開いている一覧の、どこに当たるかを返す。行は、紙の余白の内側（inner）の中だけで調べる
+ * （行の位置は inner の外に出ることがある）。
+ * @param {import('./screenView.js').Scene} scene 描いているもの。book と list は null でないこと
+ * @param {number} x 横の位置（CSS ピクセル）
+ * @param {number} y 縦の位置（CSS ピクセル）
+ * @returns {{ inside: boolean, item: number | null }} 紙の上かと、触れた行のページ番号
+ */
+function listAt({ layout, list, book }, x, y) {
+  const { paper, inner, rows } = foldListPlace(layout, list, book.pageCount);
+  /**
+   * 範囲の中かどうか。
+   * @param {import('./foldListPlace.js').ListRect} rect 範囲
+   * @returns {boolean} 中なら true
+   */
+  const within = (rect) => x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+  const row = within(inner) ? rows.find(({ left, width }) => x >= left && x < left + width) : undefined;
+  return { inside: within(paper), item: row?.page ?? null };
+}
+
+/**
  * 画面の位置に、本のどこが描かれているかを答える。状態は変えない。
  * 描く側と同じ bookPose の位置と枚数から答える。操作の受け取りは、配置から計算し直さず、ここに尋ねる。
- * 指（BookPose.fingers）はほかの何よりも先に調べ、本を左へずらしている間も 'finger' と答える。
+ * 折り目の一覧が開いている間（開く途中を含み、閉じる途中を除く）は、本が閉じていても、どの位置でも
+ * 'list' と答える（一覧は本の手前にある）。
+ * 指（BookPose.fingers）は一覧の次に先に調べ、本を左へずらしている間も 'finger' と答える。
  * 閉じた本では指を答えない。
  * 厚みは、縦はページの高さの範囲、横はページの外の端から外へ、厚みの幅か feel.edgeGrab の広いほうまで。
  * ページの上は、端の近くでもページとする。ページの角は 'page' のうちで、corner にページ番号を持つ
@@ -106,6 +131,9 @@ function cornerAt({ shift, book }, { layout, places, readSide }, x, y) {
  */
 export function hitBook(scene, x, y) {
   if (!scene.book) return { kind: 'desk', entry: null, spineX: scene.layout.spineX };
+  if (scene.list && !scene.list.closing) {
+    return { kind: 'list', ...listAt(scene, x, y), spineX: scene.layout.spineX };
+  }
 
   const pose = bookPose(scene);
   const { layout, places, left, right, readSide } = pose;
