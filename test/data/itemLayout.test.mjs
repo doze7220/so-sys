@@ -31,7 +31,7 @@ function layout(item, target = 14, numberLength = 2) {
    * @returns {number} 番号
    */
   const numberOf = (id) => (id === 'here' ? 3 : target);
-  return layoutItem(full, { numberOf, numberLength }).map((line) => line.join(''));
+  return layoutItem(full, { numberOf, numberLength }).lines.map((line) => line.join(''));
 }
 
 test('1行目は、2字下げた項目の番号になる', () => {
@@ -44,7 +44,7 @@ test('行は、文字を1字ずつ並べた配列で返る', () => {
    * @returns {number} 番号
    */
   const numberOf = () => 14;
-  const lines = layoutItem(
+  const { lines } = layoutItem(
     { id: 'here', text: 'ab', choices: [], marks: [] },
     { numberOf, numberLength: 2 },
   );
@@ -168,6 +168,79 @@ test('1ページの13行を超えても、切らずに全部返す', () => {
   const lines = layout({ choices });
   assert.equal(lines.length, 15);
   assert.equal(lines[14], `${blank(26)}十四へ進め`);
+});
+
+/**
+ * 作り物の項目の、選択肢の行き先と行の範囲を求める。どの項目の番号も 14。
+ * @param {object} item 差し替える項目（text と choices）
+ * @returns {{to: string, first: number, end: number}[]} 選択肢の行の範囲
+ */
+function choiceRows(item) {
+  const full = { id: 'here', text: '', choices: [], marks: [], ...item };
+  /**
+   * どの項目にも、番号 14 を返す。
+   * @returns {number} 番号
+   */
+  const numberOf = () => 14;
+  return layoutItem(full, { numberOf, numberLength: 2 }).choices;
+}
+
+test('1行の選択肢の範囲は、本文と空いた行のあとの1行になる', () => {
+  assert.deepEqual(
+    choiceRows({ text: 'あ'.repeat(32), choices: [{ to: 'there', text: 'い' }] }),
+    [{ to: 'there', first: 4, end: 5 }],
+  );
+});
+
+test('文が折り返した選択肢の範囲は、折り返した行をすべて含む', () => {
+  assert.deepEqual(
+    choiceRows({ choices: [{ to: 'there', text: 'い'.repeat(30) }] }),
+    [{ to: 'there', first: 2, end: 4 }],
+  );
+});
+
+test('番号が次の行に送られた選択肢の範囲は、番号の行を含む', () => {
+  assert.deepEqual(
+    choiceRows({ choices: [{ to: 'there', text: 'い'.repeat(26) }] }),
+    [{ to: 'there', first: 2, end: 4 }],
+  );
+});
+
+test('文を省いた選択肢の範囲は、行き先の番号の1行になる', () => {
+  assert.deepEqual(
+    choiceRows({ choices: [{ to: 'there', text: null }] }),
+    [{ to: 'there', first: 2, end: 3 }],
+  );
+});
+
+test('巻末への選択肢も、行き先と行の範囲を持つ', () => {
+  assert.deepEqual(
+    choiceRows({ choices: [{ to: '巻末', text: 'い'.repeat(30) }] }),
+    [{ to: '巻末', first: 2, end: 4 }],
+  );
+});
+
+test('選択肢の範囲は選択肢の順に並び、重ならず、間に空いた1行がある', () => {
+  const item = {
+    text: 'あ',
+    choices: [
+      { to: 'one', text: 'い'.repeat(30) },
+      { to: 'two', text: null },
+      { to: '巻末', text: 'う' },
+    ],
+  };
+  assert.deepEqual(choiceRows(item), [
+    { to: 'one', first: 3, end: 5 },
+    { to: 'two', first: 6, end: 7 },
+    { to: '巻末', first: 8, end: 9 },
+  ]);
+  const lines = layout(item);
+  assert.equal(lines.length, 9);
+  assert.deepEqual([lines[2], lines[5], lines[7]], ['', '', '']);
+});
+
+test('選択肢のない項目の範囲は、空の並びになる', () => {
+  assert.deepEqual(choiceRows({ text: 'あ' }), []);
 });
 
 test('番号の最も長い字数は、1からその数までの漢数字の字数の最大になる', () => {

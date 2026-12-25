@@ -233,8 +233,8 @@ test('items の本は、1項目が1ページになって通る', () => {
       title: null,
       cover: { leather: null },
       pages: [
-        { type: 'item', lines: [['　', '　', '一'], ['あ']] },
-        { type: 'item', lines: [['　', '　', '二'], ['い']] },
+        { type: 'item', id: 'a', lines: [['　', '　', '一'], ['あ']], choices: [] },
+        { type: 'item', id: 'b', lines: [['　', '　', '二'], ['い']], choices: [] },
       ],
       items: [
         { id: 'a', text: 'あ', choices: [], marks: [], page: 1 },

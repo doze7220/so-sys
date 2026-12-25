@@ -62,8 +62,16 @@ function layoutChoice(choice, numberOf, numberLength) {
 }
 
 /**
+ * 選択肢1つが、ページのどの行にあるか。行は 0 から数え、前の空いた行は含まない。
+ * @typedef {object} ChoiceRows
+ * @property {string} to 行き先の項目の ID、または ENDING
+ * @property {number} first 最初の行の番号
+ * @property {number} end 最後の行の次の番号
+ */
+
+/**
  * 項目1つを、1ページの行の並びにする。
- * 番号・本文・空いた行・選択肢・行き先の番号の置き場所は、ここだけで決める。
+ * 番号・本文・空いた行・選択肢・行き先の番号の置き場所と、どの行がどの選択肢かは、ここだけで決める。
  * 描く側と道具は、この結果を使い、行をほかで数え直さない。
  * 項目の番号はあとで本の持ち主によって変わるため、行の数と文の位置は番号で変えない。
  * そのため、行き先の番号が1行に入るかは、実際の番号ではなく numberLength で決める。
@@ -72,15 +80,20 @@ function layoutChoice(choice, numberOf, numberLength) {
  * @param {object} numbering 番号の付け方
  * @param {(id: string) => number} numbering.numberOf 項目の ID から番号（1〜9999）を返す関数
  * @param {number} numbering.numberLength 本の番号のうち最も長い漢数字の字数（longestNumberLength の値）。実際の番号の字数より小さい値を渡してはならない（例外になることがある）
- * @returns {string[][]} 上から並べた行。各行は文字の配列（空いた行は空の配列）
+ * @returns {{lines: string[][], choices: ChoiceRows[]}} lines は上から並べた行（各行は文字の配列。空いた行は空の配列）、
+ *   choices は item.choices の順の、選択肢ごとの行き先と行の範囲
  */
 export function layoutItem(item, { numberOf, numberLength }) {
   const heading = [...Array(INDENT).fill(BLANK), ...toKanjiNumber(numberOf(item.id))];
   const body = item.text === '' ? [] : breakLines(item.text, PAGE_GRID.chars);
-  const choices = item.choices.flatMap(
-    (choice) => [[], ...layoutChoice(choice, numberOf, numberLength)],
-  );
-  return [heading, ...body, ...choices];
+  const lines = [heading, ...body];
+  const choices = item.choices.map((choice) => {
+    lines.push([]);
+    const first = lines.length;
+    lines.push(...layoutChoice(choice, numberOf, numberLength));
+    return { to: choice.to, first, end: lines.length };
+  });
+  return { lines, choices };
 }
 
 /**

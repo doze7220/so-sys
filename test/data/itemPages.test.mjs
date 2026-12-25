@@ -69,6 +69,15 @@ test('行き先の番号が1行に入るかは、本の番号の最も長い字�
   );
 });
 
+test('ページは項目の ID と、選択肢の行き先と行の範囲を持つ', () => {
+  const pages = toItemPages([SECOND, FIRST]);
+  assert.deepEqual(pages.map((page) => page.id), ['b', 'a']);
+  assert.deepEqual(pages.map((page) => page.choices), [
+    [{ to: 'a', first: 2, end: 3 }],
+    [{ to: 'b', first: 3, end: 4 }],
+  ]);
+});
+
 test('空の並びは、ページがない', () => {
   assert.deepEqual(toItemPages([]), []);
 });

@@ -14,6 +14,8 @@ import { isPlainObject } from './plainObject.js';
  * @property {number} [number] 項目番号（NUMBER のページだけ。1以上の整数）
  * @property {string} [text] 本文（TEXT のページだけ。'\n' が段落の区切り）
  * @property {string[][]} [lines] 上から並べた行。各行は文字の配列（ITEM のページだけ。data/itemLayout.js が決める）
+ * @property {string} [id] 項目の ID（ITEM のページだけ）
+ * @property {import('./itemLayout.js').ChoiceRows[]} [choices] 選択肢の順の、行き先と lines の中の行の範囲（ITEM のページだけ）
  * @property {string|null} [title] 表紙と扉に書く題名（COVER と TITLE のページだけ。裏表紙と、題名がない本では null）
  * @property {string} [ownerLabel] 名前の欄に添える言葉（TITLE のページだけ）
  * @property {string} [owner] 持ち主の名前（TITLE のページだけ。名前がなければ空の文字列）

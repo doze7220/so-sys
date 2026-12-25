@@ -43,7 +43,7 @@ function findOverflows(items) {
   const numbering = { numberOf: numberOne, numberLength: longestNumberLength(items.length) };
   const problems = [];
   for (const item of items) {
-    const over = layoutItem(itemOf(item), numbering).length - PAGE_GRID.lines;
+    const over = layoutItem(itemOf(item), numbering).lines.length - PAGE_GRID.lines;
     if (over > 0) {
       problems.push(makeProblem(
         'error',
