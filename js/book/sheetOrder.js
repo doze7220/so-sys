@@ -105,6 +105,18 @@ export function backTurned(mode, pageCount) {
 }
 
 /**
+ * ページがある紙の番号。ここでの紙は、表（奇数ページ）と裏（偶数ページ）を持つ物としての紙1枚で、
+ * 紙の見せ方によらない（見開きの紙の番号と同じ値。片面の紙の番号とは違う）。
+ * @param {number} pageCount 本のページ数
+ * @param {number} page ページ番号
+ * @returns {number | null} 紙の番号（0から）。page が 1〜pageCount の整数でなければ null（表紙・裏表紙・見返し）
+ */
+export function paperOf(pageCount, page) {
+  if (!Number.isInteger(page) || page < 1 || page > pageCount) return null;
+  return Math.floor((page - 1) / 2);
+}
+
+/**
  * 紙か板を1つめくった先の、めくり終えた枚数。
  * ページが1枚もない本は、表紙と裏表紙の間を直接移る。
  * @param {SheetMode} mode 紙の見せ方
@@ -173,7 +185,7 @@ export function pageOfTurned(mode, turned) {
  * @param {number} sheet 紙の番号（板の番号を含む）
  * @returns {SheetFaces} 表と裏
  */
-function sheetFaces(mode, pageCount, sheet) {
+export function sheetFaces(mode, pageCount, sheet) {
   // 見開きの式は、板でもそのまま合う
   if (mode === 'spread') {
     return { front: 2 * sheet + 1, back: 2 * sheet + 2 };
