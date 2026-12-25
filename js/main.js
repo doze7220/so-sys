@@ -14,6 +14,7 @@ import { loadBook } from './data/bookLoader.js';
 import { createCornerInput } from './input/cornerInput.js';
 import { createFingerInput } from './input/fingerInput.js';
 import { createFoldListInput } from './input/foldListInput.js';
+import { createFoldNoteInput } from './input/foldNoteInput.js';
 import { attachTurnInput } from './input/turnInput.js';
 import { loadBookFont } from './view/bookFont.js';
 import { createBookShift } from './view/bookShift.js';
@@ -143,10 +144,17 @@ export function startBook({ canvas, bookDir, onDraw }) {
     wait: loop.wait,
   });
 
+  const foldNoteInput = createFoldNoteInput({
+    note,
+    requestDraw: loop.request,
+    wait: loop.wait,
+  });
+
   const cornerInput = createCornerInput({
     getFolds: () => folds,
     corner,
     list,
+    noteInput: foldNoteInput,
     requestDraw: loop.request,
     wait: loop.wait,
   });
@@ -168,6 +176,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
     fingerInput,
     cornerInput,
     foldListInput,
+    foldNoteInput,
   });
 
   /**
@@ -206,11 +215,13 @@ export function startBook({ canvas, bookDir, onDraw }) {
 
   /**
    * 読んだ本の状態を、端末の記録から作り、いまの本を置き換える。前の本のめくりは、呼ぶ前に終わらせる。
+   * 出ている説明のメモは、ここで消す。
    * 作る間は onChange が呼ばれないので、読み込みだけでは記録は変わらない。
    * @param {import('./data/bookFormat.js').Book} data 整えた本
    * @returns {void}
    */
   function setBook(data) {
+    foldNoteInput.reset();
     const record = createBookRecord(data.id, data.pages.length);
     /**
      * この回に作った本の状態を、記録に書く。

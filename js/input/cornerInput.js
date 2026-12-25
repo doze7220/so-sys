@@ -1,5 +1,5 @@
 /**
- * @file 角の操作（短く押して折る・戻す、押し続けて一覧を開く）を、折り目の状態と、角と一覧の見え方の状態の変更に訳す。
+ * @file 角の操作（短く押して折る・戻す、押し続けて一覧を開く）を、折り目の状態と、角と一覧の見え方の状態の変更に訳す。初めて折ったときは説明のメモを出させる。
  */
 
 import { paperOf } from '../book/sheetOrder.js';
@@ -9,6 +9,7 @@ import { feel } from '../core/feel.js';
 /** @typedef {import('../view/cornerMotion.js').CornerMotion} CornerMotion */
 /** @typedef {import('../view/foldList.js').FoldList} FoldList */
 /** @typedef {import('../view/screenView.js').Scene} Scene */
+/** @typedef {import('./foldNoteInput.js').FoldNoteInput} FoldNoteInput */
 
 /**
  * 角に触れている間の、1回の操作の口。release か leave を1回呼んだら、その後は使わない。
@@ -33,12 +34,13 @@ import { feel } from '../core/feel.js';
  * @param {() => BookFolds | null} options.getFolds いまの本の折り目とシワを返す（本がない間は null）
  * @param {CornerMotion} options.corner 角の動きの状態（ここから動かす）
  * @param {FoldList} options.list 折り目の一覧の状態（ここから開く）
+ * @param {FoldNoteInput} options.noteInput 説明のメモの操作（ここから出させる）
  * @param {() => void} options.requestDraw 描き直しを頼む
  * @param {(seconds: number, action: () => void) => () => void} options.wait 描かずに時間を待つ口
  *   （core/loop.js の wait。取り消す関数を返す）
  * @returns {CornerInput} 操作の口
  */
-export function createCornerInput({ getFolds, corner, list, requestDraw, wait }) {
+export function createCornerInput({ getFolds, corner, list, noteInput, requestDraw, wait }) {
   return {
     /**
      * ページの角に触れた。feel.foldTap 秒より短く押して、動かさずに離すと、そのページの紙を
@@ -99,6 +101,7 @@ export function createCornerInput({ getFolds, corner, list, requestDraw, wait })
         /**
          * 角に触れた操作を離した。一覧が開いたあとは何もしない。短いタップなら、折り目を切り替えて、
          * 角を動かし始める。折り目は離した瞬間に変わり、角の動きは残りを見せるだけにする。
+         * 折れたときに、説明をまだ出していなければ、説明のメモを出す。
          * @param {number} moved 触れた所から動いた距離（px）
          * @param {number} seconds 押していた秒数
          * @returns {void}
@@ -116,6 +119,7 @@ export function createCornerInput({ getFolds, corner, list, requestDraw, wait })
           stopWait?.();
           rest = null;
           corner.settle(result.page, result.folded ? 1 : 0);
+          if (result.folded && folds.explain()) noteInput.show();
           requestDraw();
         },
 

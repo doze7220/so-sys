@@ -1,5 +1,5 @@
 /**
- * @file 画面の位置に、本のどこ（挟んだ指とページの角を含む）か、折り目の一覧が描かれているか、指を挟み始められる所かを答える。
+ * @file 画面の位置に、本のどこ（挟んだ指とページの角を含む）か、折り目の一覧か、説明のメモが描かれているか、指を挟み始められる所かを答える。
  */
 
 import { paperOf, turnedSheets } from '../book/sheetOrder.js';
@@ -7,14 +7,15 @@ import { feel } from '../core/feel.js';
 import { bookPose } from './bookPose.js';
 import { cornerAnchor, cornerReach } from './cornerPlace.js';
 import { foldListPlace } from './foldListPlace.js';
+import { foldNotePlace } from './foldNotePlace.js';
 import { FOOT_ROOM, isOnPage } from './layout.js';
 import { sheetsAt } from './stackView.js';
 
 /**
  * 画面の位置にあるもの。
  * @typedef {object} BookHit
- * @property {'list' | 'finger' | 'stack' | 'page' | 'cover' | 'desk'} kind 折り目の一覧、挟んだ指、本の厚み、ページ、
- *   閉じた本の表紙か裏表紙、机（本のないところ）のどれか
+ * @property {'list' | 'note' | 'finger' | 'stack' | 'page' | 'cover' | 'desk'} kind 折り目の一覧、説明のメモ、
+ *   挟んだ指、本の厚み、ページ、閉じた本の表紙か裏表紙、机（本のないところ）のどれか
  * @property {number | null} [item] 触れた行の折ったページ。行のない所と紙の外は null（kind が 'list' のときだけ）
  * @property {boolean} [inside] 一覧の紙の上なら true（kind が 'list' のときだけ）
  * @property {number} [page] 指を挟んだページ（kind が 'finger' のときだけ）
@@ -91,6 +92,17 @@ function cornerAt({ shift, book }, { layout, places, readSide }, x, y) {
 }
 
 /**
+ * 画面の位置が範囲の中かどうか。右と下の端は含まない（大きさが 0 の範囲には当たらない）。
+ * @param {{ x: number, y: number, width: number, height: number }} rect 範囲
+ * @param {number} x 横の位置（CSS ピクセル）
+ * @param {number} y 縦の位置（CSS ピクセル）
+ * @returns {boolean} 中なら true
+ */
+function isInRect(rect, x, y) {
+  return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+}
+
+/**
  * 開いている一覧の、どこに当たるかを返す。行は、紙の余白の内側（inner）の中だけで調べる
  * （行の位置は inner の外に出ることがある）。
  * @param {import('./screenView.js').Scene} scene 描いているもの。book と list は null でないこと
@@ -100,22 +112,17 @@ function cornerAt({ shift, book }, { layout, places, readSide }, x, y) {
  */
 function listAt({ layout, list, book }, x, y) {
   const { paper, inner, rows } = foldListPlace(layout, list, book.pageCount);
-  /**
-   * 範囲の中かどうか。
-   * @param {import('./foldListPlace.js').ListRect} rect 範囲
-   * @returns {boolean} 中なら true
-   */
-  const within = (rect) => x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
-  const row = within(inner) ? rows.find(({ left, width }) => x >= left && x < left + width) : undefined;
-  return { inside: within(paper), item: row?.page ?? null };
+  const row = isInRect(inner, x, y) ? rows.find(({ left, width }) => x >= left && x < left + width) : undefined;
+  return { inside: isInRect(paper, x, y), item: row?.page ?? null };
 }
 
 /**
  * 画面の位置に、本のどこが描かれているかを答える。状態は変えない。
  * 描く側と同じ bookPose の位置と枚数から答える。操作の受け取りは、配置から計算し直さず、ここに尋ねる。
- * 折り目の一覧が開いている間（開く途中を含み、閉じる途中を除く）は、本が閉じていても、どの位置でも
- * 'list' と答える（一覧は本の手前にある）。
- * 指（BookPose.fingers）は一覧の次に先に調べ、本を左へずらしている間も 'finger' と答える。
+ * 一覧とメモは本の手前にあるので、本が閉じていても、一覧の紙、説明のメモ、一覧の紙の外の順に調べる。
+ * 折り目の一覧が開いている間（開く途中を含み、閉じる途中を除く）は、メモのほかのどの位置でも 'list' と
+ * 答える。閉じる途中の一覧は、ないものとする。説明のメモは、出る途中と戻る途中も 'note' と答える。
+ * 指（BookPose.fingers）は一覧とメモの次に先に調べ、本を左へずらしている間も 'finger' と答える。
  * 閉じた本では指を答えない。
  * 厚みは、縦はページの高さの範囲、横はページの外の端から外へ、厚みの幅か feel.edgeGrab の広いほうまで。
  * ページの上は、端の近くでもページとする。ページの角は 'page' のうちで、corner にページ番号を持つ
@@ -124,16 +131,20 @@ function listAt({ layout, list, book }, x, y) {
  * 机と答える。
  * 閉じている本は、表紙か裏表紙の上なら 'cover'、ほかは厚みの上も含めて机と答える。
  * @param {import('./screenView.js').Scene} scene 描いているもの。book が null のときは机と答える。
- *   grabbed は寝ている紙を数えるので、紙が動いていない状態で尋ねる
+ *   grabbed は寝ている紙を数えるので、紙が動いていない状態で尋ねる。紙や本が動いている間に尋ねてよいのは、
+ *   'note' かどうかだけ
  * @param {number} x 横の位置（CSS ピクセル）
  * @param {number} y 縦の位置（CSS ピクセル）
  * @returns {BookHit} その位置にあるもの
  */
 export function hitBook(scene, x, y) {
   if (!scene.book) return { kind: 'desk', entry: null, spineX: scene.layout.spineX };
-  if (scene.list && !scene.list.closing) {
-    return { kind: 'list', ...listAt(scene, x, y), spineX: scene.layout.spineX };
+  const listed = scene.list && !scene.list.closing ? listAt(scene, x, y) : null;
+  if (!listed?.inside && scene.note
+    && isInRect(foldNotePlace(scene.layout, scene.note.amount).paper, x, y)) {
+    return { kind: 'note', spineX: scene.layout.spineX };
   }
+  if (listed) return { kind: 'list', ...listed, spineX: scene.layout.spineX };
 
   const pose = bookPose(scene);
   const { layout, places, left, right, readSide } = pose;
