@@ -149,6 +149,8 @@ function peekedLeaf({ layout: { mode }, book, turn, peek }) {
  * 閉じた本と開け閉めの途中は、めくっていなければ book.closed、めくっていれば turn.board だけから決める。
  * 板をめくる間は、紙が右へ倒れた割合で、綴じ目の位置と、厚みの閉じ具合を混ぜる。進み具合が 0 と 1 のときは、
  * 開閉の前後で止まっているときの位置・厚み・影の範囲と同じになる。
+ * 続きを開くめくりは、表紙の板と一緒に間の紙が浮く。間の紙は、板に付いて動く帯（leaf.stack）として見せ、
+ * 右の厚みは倒れきるまで増やさない（帯が同じ幅で同じ位置に描かれるので、見た目は続く）。
  *
  * 指のページを覗いている間（scene.peek。めくっている間と閉じた本では無視する）は、下に見えるページと、
  * 浮いている紙（leaf）と、指の above だけを、覗いて持ち上げた紙から決める。左右の厚み・綴じ目・影・指の位置・
@@ -302,8 +304,7 @@ export function bookPose(scene) {
 
   // 動いている紙の厚みの枚数。板そのものは数えない
   let carried = floating;
-  if (board === 'front') carried = 0;
-  else if (board === 'back') carried = floating * (1 - fallen);
+  if (board === 'back') carried = floating * (1 - fallen);
   if (paperless) carried = board === 'both' ? 1 : 0;
   const leafStack = turn ? shape(carried, widen) : null;
 
@@ -316,12 +317,12 @@ export function bookPose(scene) {
 
   /**
    * 寝ている面のない側の、影の外の端。浮いている板の厚みを、傾きの分だけ縮める。
-   * @param {boolean} falls 板がこの側へ傾いていれば true（both は、傾いている側にだけ付ける）
+   * @param {boolean} falls 板がこの側へ傾いていれば true（back 以外の板は、傾いている側にだけ付ける）
    * @returns {ShadowOuter} 広がり（板がなければ広がりなし）
    */
   const floatingOuter = (falls) => {
     const line = leafStack?.lines.at(-1);
-    if (!line || board === null || (board === 'both' && !falls)) return NO_OUTER;
+    if (!line || board === null || (board !== 'back' && !falls)) return NO_OUTER;
     return { offset: line.offset * Math.abs(lean), inset: line.inset * Math.abs(lean) };
   };
 
@@ -329,7 +330,11 @@ export function bookPose(scene) {
   const spreadRight = mode === 'spread' ? rightFace : undefined;
   const reachesRight = board === 'both' || (mode === 'spread' && board !== null);
   let rightOuter = NO_OUTER;
-  if (!readSide) rightOuter = spreadRight ? outerOf(right) : floatingOuter(lean < 0);
+  if (!readSide) {
+    // 右の端まで影が伸びないとき（片面の表紙の板）は、帯の分の広がりも付けない
+    if (spreadRight) rightOuter = outerOf(right);
+    else if (reachesRight) rightOuter = floatingOuter(lean < 0);
+  }
 
   // 読み終えた側の面は本から離れることがあるので、その分の影は分ける
   const shadows = [{
