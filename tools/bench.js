@@ -14,6 +14,7 @@ import { createSlowestFrame } from './slowestFrame.js';
 
 /** 切り替えられる本（場所は bench.html から見た相対パス）。先頭の本を最初に開く */
 const BOOKS = [
+  { label: '物語の本（40項目）', dir: '../books/kienai-hi' },
   { label: '40ページの本', dir: '../books/sample-40' },
   { label: '400ページの本', dir: '../books/sample-400' },
   { label: 'ページのない本', dir: '../books/sample-empty' },
