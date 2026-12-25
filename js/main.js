@@ -3,6 +3,8 @@
  */
 
 import { createBookFingers } from './book/bookFingers.js';
+import { createBookFolds } from './book/bookFolds.js';
+import { createBookRecord } from './book/bookRecord.js';
 import { createBookState } from './book/bookState.js';
 import { createPageTurn } from './book/pageTurn.js';
 import { createLoop } from './core/loop.js';
@@ -165,6 +167,27 @@ export function startBook({ canvas, bookDir, onDraw }) {
   }
 
   /**
+   * 読んだ本の状態を、端末の記録から作り、いまの本を置き換える。前の本のめくりは、呼ぶ前に終わらせる。
+   * 作る間は onChange が呼ばれないので、読み込みだけでは記録は変わらない。
+   * @param {import('./data/bookFormat.js').Book} data 整えた本
+   * @returns {void}
+   */
+  function setBook(data) {
+    const record = createBookRecord(data.id, data.pages.length);
+    /**
+     * この回に作った本の状態を、記録に書く。
+     * main.js の変数を後から読むと、本を切り替えたときに別の本の状態を書くので、この回に作った組を渡す。
+     * @returns {void}
+     */
+    const save = () => record.save(nextBook, nextFolds);
+    const nextBook = createBookState(data, { resume: record.saved.page, onChange: save });
+    const nextFolds = createBookFolds(nextBook.pageCount, record.saved, save);
+    book = nextBook;
+    fingers = createBookFingers(book);
+    turn = createPageTurn(book, fingers, createFreshRng());
+  }
+
+  /**
    * 本を読んで、閉じた表紙から表示する。読み終えるまでは、いまの表示のままにする。
    * 続けて呼ばれたときは、最後に呼ばれた本だけを採用する。
    * @param {string} dir 本のフォルダの場所
@@ -176,9 +199,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
     const data = await loadBook(dir);
     if (serial !== openCount) return;
     endTurn();
-    book = createBookState(data);
-    fingers = createBookFingers(book);
-    turn = createPageTurn(book, fingers, createFreshRng());
+    setBook(data);
     loop.request();
   }
 
