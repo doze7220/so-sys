@@ -11,6 +11,7 @@ import { createLoop } from './core/loop.js';
 import { PAGE_GRID } from './core/pageSpec.js';
 import { createFreshRng } from './core/rng.js';
 import { loadBook } from './data/bookLoader.js';
+import { createCornerInput } from './input/cornerInput.js';
 import { createFingerInput } from './input/fingerInput.js';
 import { attachTurnInput } from './input/turnInput.js';
 import { loadBookFont } from './view/bookFont.js';
@@ -133,6 +134,12 @@ export function startBook({ canvas, bookDir, onDraw }) {
     wait: loop.wait,
   });
 
+  const cornerInput = createCornerInput({
+    getFolds: () => folds,
+    corner,
+    requestDraw: loop.request,
+  });
+
   const input = attachTurnInput({
     canvas,
     getScene: scene,
@@ -142,6 +149,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
     shift,
     finishMotion,
     fingerInput,
+    cornerInput,
   });
 
   /**

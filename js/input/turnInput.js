@@ -1,5 +1,5 @@
 /**
- * @file 指とマウスの操作を受け取り、紙をめくる操作と本をずらす操作に訳し、指しおりの操作は fingerInput.js に任せる。
+ * @file 指とマウスの操作を受け取り、紙をめくる操作と本をずらす操作に訳し、指しおりと角の操作は、それぞれの担当のファイルに任せる。
  */
 
 import { feel } from '../core/feel.js';
@@ -13,6 +13,8 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
 /** @typedef {import('../view/bookShift.js').BookShift} BookShift */
 /** @typedef {import('../view/layout.js').Layout} Layout */
 /** @typedef {import('../view/screenView.js').Scene} Scene */
+/** @typedef {import('./cornerInput.js').CornerGrip} CornerGrip */
+/** @typedef {import('./cornerInput.js').CornerInput} CornerInput */
 /** @typedef {import('./fingerInput.js').FingerGrip} FingerGrip */
 /** @typedef {import('./fingerInput.js').FingerInput} FingerInput */
 
@@ -40,6 +42,7 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * @property {Array<{ time: number, x: number }>} points 指が通った点（時刻はイベントの timeStamp）
  * @property {Pull | null} pull 引き始めるまでは null
  * @property {FingerGrip | null} grip 指しおりの操作を任せているときの口（ほかは null）
+ * @property {CornerGrip | null} corner 角の操作を任せているときの口（ほかは null）
  */
 
 /**
@@ -51,8 +54,11 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * - ずらしているとき：めくる紙のある厚みのほかをタップすると、元の位置へ戻す。
  * ずらしている間は、ページを引いてもめくれない（厚みは引ける）。
  * 閉じた本では、表紙と裏表紙を引いて開ける。厚みを引く操作と、タップは効かない。
+ * ページの角（BookHit.corner）に触れたときは、角の操作を cornerInput.js に任せ、タップにはしない。
+ * feel.dragStart を超えて動いたら角の操作をやめて、ほかの所と同じドラッグにする（やめられないと
+ * 返ったら、離すまで無視する）。
  * 指しおりの操作は fingerInput.js に任せ、離すまでその指では紙も本のずらしも動かさない。
- * 挟んである指に触れている間は、端末のメニュー（contextmenu）を出さない。
+ * 挟んである指かページの角に触れている間は、端末のメニュー（contextmenu）を出さない。
  * - 挟んである指に触れたとき（ほかの何よりも優先する）。ただし、本をずらしている間は任せない
  *   （タップは本を元の位置へ戻すだけで、ドラッグは無視する）。
  * - 指を挟み始められる所（BookHit.entry）から、上へ（縦が横より大きく）ドラッグしたとき。
@@ -62,20 +68,23 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * @param {() => Scene} options.getScene いま画面に描いているものを返す
  * @param {() => PageTurn | null} options.getTurn いまの本のめくりの状態を返す（本がない間は null）
  * @param {() => void} options.requestDraw 描き直しを頼む（紙かページか本のずらしが変わったときだけ呼ぶ。
- *   指しおりの指が変わるときは fingerInput.js が頼む）
+ *   指しおりの指が変わるときは fingerInput.js が、角が変わるときは cornerInput.js が頼む）
  * @param {() => void} options.requestPrepare 描かずに画像の準備を頼む（getPlan の値が変わったときに呼ぶ。
  *   指しおりの操作の紙が変わったときも呼ぶ。引き始めたときは、描き直しが続くので呼ばない）
  * @param {BookShift} options.shift 本のずらしの状態（ここから開き閉じする）
- * @param {() => boolean} options.finishMotion 指が触れたときに、紙と本と指の動きをその場で終わらせる
+ * @param {() => boolean} options.finishMotion 指が触れたときに、紙と本と指と角の動きをその場で終わらせる
  *   （何かを終わらせたら true）
  * @param {FingerInput} options.fingerInput 指しおりの操作
+ * @param {CornerInput} options.cornerInput 角の操作
  * @returns {{ cancel: () => void, getPlan: () => Readonly<TurnPlan> | null }} cancel は、いまの指を離すまで無視する。
  *   画面の大きさが変わるときと、この操作のほかでページが動くときは、呼ぶ側が先に cancel を呼び、
- *   続けて PageTurn の finish と、本のずらしを戻す BookShift の reset を呼ぶ（cancel は紙を動かさない）。
+ *   続けて PageTurn の finish と、見え方の状態（本のずらし、指の出し入れ、覗き、角の動き）の reset を
+ *   呼ぶ（cancel は紙を動かさない）。
  *   getPlan は、指が持っている、まだ引き始めていない紙（指しおりの指のページまでの紙を含む）を返す
  */
 export function attachTurnInput({
   canvas, getScene, getTurn, requestDraw, requestPrepare, shift, finishMotion, fingerInput,
+  cornerInput,
 }) {
   /** @type {Finger | null} */
   let finger = null;
@@ -113,6 +122,18 @@ export function attachTurnInput({
   }
 
   /**
+   * 角の操作を任せていれば、やめる。
+   * @param {Finger} active いまの指
+   * @returns {boolean} そのままほかの操作に進んでよければ true（角の操作がないときも true）
+   */
+  function leaveCorner(active) {
+    const { corner } = active;
+    if (!corner) return true;
+    active.corner = null;
+    return corner.leave();
+  }
+
+  /**
    * 指を、離すまで無視する。
    * @param {Finger} active いまの指
    * @returns {void}
@@ -121,6 +142,7 @@ export function attachTurnInput({
     active.ignored = true;
     if (active.grip) cancelGrip(active.grip);
     active.grip = null;
+    leaveCorner(active);
     discardPlan(active);
   }
 
@@ -215,13 +237,14 @@ export function attachTurnInput({
   }
 
   /**
-   * 指を使い終える。引いていれば手を離して、紙を倒し始める。指しおりの操作が残っていれば打ち切る。
+   * 指を使い終える。引いていれば手を離して、紙を倒し始める。指しおりか角の操作が残っていれば打ち切る。
    * @param {(pull: Pull) => boolean} decide 引いている紙を、めくり終わる側へ倒すなら true を返す
    * @returns {void}
    */
   function end(decide) {
     const { ignored, pull, grip } = finger;
     if (grip) cancelGrip(grip);
+    leaveCorner(finger);
     discardPlan(finger);
     finger = null;
     // 描き直しを頼まないと倒れる動きが進まず、紙が途中で止まる
@@ -261,6 +284,7 @@ export function attachTurnInput({
       ? turn.plan(layout.mode, hit.side === 'left' ? 1 : -1, hit.grabbed)
       : null;
     const shifted = scene.shift !== null;
+    const cornerPage = hit?.corner ?? null;
     finger = {
       id: event.pointerId,
       ignored: hit === null,
@@ -273,12 +297,13 @@ export function attachTurnInput({
       points: [{ time: event.timeStamp, x }],
       pull: null,
       grip: hit?.kind === 'finger' && !shifted ? fingerInput.hold(scene, hit) : null,
+      corner: cornerPage === null ? null : cornerInput.hold(scene, cornerPage),
     };
     if (plan || finger.grip?.plan) requestPrepare();
   }
 
   /**
-   * いまの指が動いた。ドラッグとみなしたら操作を決めて、紙か指しおりの指を動かす。
+   * いまの指が動いた。ドラッグとみなしたら（角の操作はやめて）操作を決めて、紙か指しおりの指を動かす。
    * @param {PointerEvent} event イベント
    * @returns {void}
    */
@@ -291,6 +316,10 @@ export function attachTurnInput({
     const dy = event.offsetY - finger.y0;
     if (!finger.pull && !finger.grip) {
       if (Math.hypot(dx, dy) <= feel.dragStart) return;
+      if (!leaveCorner(finger)) {
+        ignore(finger);
+        return;
+      }
       startDrag(finger, dx, dy);
     }
     if (finger.grip) {
@@ -307,7 +336,7 @@ export function attachTurnInput({
   }
 
   /**
-   * いまの指を離した。指しおりの操作かタップを行い、引いている紙を倒し始める。
+   * いまの指を離した。指しおりの操作か角の操作かタップを行い、引いている紙を倒し始める。
    * @param {PointerEvent} event イベント
    * @returns {void}
    */
@@ -316,12 +345,15 @@ export function attachTurnInput({
 
     const { points, x0, y0 } = finger;
     const moved = Math.hypot(event.offsetX - x0, event.offsetY - y0);
+    const seconds = (event.timeStamp - points[0].time) / 1000;
     if (finger.grip) {
       const { plan } = finger.grip;
-      const seconds = (event.timeStamp - points[0].time) / 1000;
       finger.grip.release(event.offsetX - x0, event.offsetY - y0, seconds);
       prepareIfChanged(finger.grip, plan);
       finger.grip = null;
+    } else if (finger.corner) {
+      finger.corner.release(moved, seconds);
+      finger.corner = null;
     } else if (!finger.ignored && !finger.pull && moved <= feel.dragStart) {
       tap(finger);
     }
@@ -348,12 +380,13 @@ export function attachTurnInput({
   }
 
   /**
-   * 挟んである指に触れている間は、長押しで端末のメニューを出さない。
+   * 挟んである指かページの角に触れている間は、長押しで端末のメニューを出さない。
    * @param {Event} event contextmenu のイベント
    * @returns {void}
    */
   function suppressMenu(event) {
-    if (finger?.hit?.kind === 'finger') event.preventDefault();
+    const hit = finger?.hit;
+    if (hit?.kind === 'finger' || (hit?.corner ?? null) !== null) event.preventDefault();
   }
 
   canvas.addEventListener('pointerdown', press);

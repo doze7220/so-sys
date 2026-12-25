@@ -1,10 +1,11 @@
 /**
- * @file 画面の位置に、本のどこ（挟んだ指を含む）が描かれているか、指を挟み始められる所かを答える。
+ * @file 画面の位置に、本のどこ（挟んだ指とページの角を含む）が描かれているか、指を挟み始められる所かを答える。
  */
 
-import { turnedSheets } from '../book/sheetOrder.js';
+import { paperOf, turnedSheets } from '../book/sheetOrder.js';
 import { feel } from '../core/feel.js';
 import { bookPose } from './bookPose.js';
+import { cornerAnchor, cornerReach } from './cornerPlace.js';
 import { FOOT_ROOM, isOnPage } from './layout.js';
 import { sheetsAt } from './stackView.js';
 
@@ -20,6 +21,7 @@ import { sheetsAt } from './stackView.js';
  * @property {'left' | 'right'} [side] どちら側の厚みか（kind が 'stack' のときだけ）
  * @property {number} [grabbed] ページの外の端から、つかんだ所までの枚数（kind が 'stack' のときだけ。紙がなければ 0）
  * @property {boolean} [atSpine] 片面で、ページの右の端から feel.spineTap 以内なら true（kind が 'page' のときだけ）
+ * @property {number | null} [corner] 角の反応する範囲なら、そのページ番号。ほかは null（kind が 'page' のときだけ）
  * @property {number} spineX いまの綴じ目の横の位置（CSS ピクセル）
  */
 
@@ -63,12 +65,36 @@ function entryAt({ shift }, { layout, entryX }, x, y) {
 }
 
 /**
+ * 画面の位置がページの角の反応する範囲なら、そのページ番号を返す。範囲は、角の位置（cornerAnchor）から
+ * 内側と下へ cornerReach の正方形。紙の面でないページ（見返し）、本をずらしている間、
+ * 読み終えた側の面にはない。
+ * @param {import('./screenView.js').Scene} scene 描いているもの
+ * @param {import('./bookPose.js').BookPose} pose 本の各部のいまの位置
+ * @param {number} x 横の位置（CSS ピクセル）
+ * @param {number} y 縦の位置（CSS ピクセル）
+ * @returns {number | null} 角の範囲でなければ null
+ */
+function cornerAt({ shift, book }, { layout, places, readSide }, x, y) {
+  if (shift) return null;
+  const reach = cornerReach(layout);
+  for (const { slot, page } of places) {
+    if (slot === readSide || paperOf(book.pageCount, page) === null) continue;
+    const anchor = cornerAnchor(slot);
+    const inside = (x - anchor.x) * anchor.inward;
+    const below = y - anchor.y;
+    if (inside >= 0 && inside <= reach && below >= 0 && below <= reach) return page;
+  }
+  return null;
+}
+
+/**
  * 画面の位置に、本のどこが描かれているかを答える。状態は変えない。
  * 描く側と同じ bookPose の位置と枚数から答える。操作の受け取りは、配置から計算し直さず、ここに尋ねる。
  * 指（BookPose.fingers）はほかの何よりも先に調べ、本を左へずらしている間も 'finger' と答える。
  * 閉じた本では指を答えない。
  * 厚みは、縦はページの高さの範囲、横はページの外の端から外へ、厚みの幅か feel.edgeGrab の広いほうまで。
- * ページの上は、端の近くでもページとする。
+ * ページの上は、端の近くでもページとする。ページの角は 'page' のうちで、corner にページ番号を持つ
+ * （角のすぐ外の厚みは 'stack'）。
  * 片面で本を左へずらしている間の厚みは、右（読み終えた側）だけで、左の厚みの所と、読み終えた側の無地の紙の上は
  * 机と答える。
  * 閉じている本は、表紙か裏表紙の上なら 'cover'、ほかは厚みの上も含めて机と答える。
@@ -101,7 +127,7 @@ export function hitBook(scene, x, y) {
   const pageSlots = places.map(({ slot }) => slot).filter((slot) => slot !== readSide);
   if (isOnPage({ ...layout, slots: pageSlots }, x, y)) {
     const atSpine = mode === 'single' && x >= slots[0].x + slots[0].width - feel.spineTap;
-    return { kind: 'page', atSpine, entry, ...base };
+    return { kind: 'page', atSpine, entry, corner: cornerAt(scene, pose, x, y), ...base };
   }
 
   const top = slots[0].y;
