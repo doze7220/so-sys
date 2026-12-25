@@ -5,7 +5,7 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { bindBook, pageOfNumber } from '../../js/data/bookPages.js';
+import { bindBook, pageOfNumber, pageOfTarget } from '../../js/data/bookPages.js';
 import { parseBook } from '../../js/data/bookFormat.js';
 import { spreadOf } from '../../js/data/pageOrder.js';
 import { toKanjiNumber } from '../../js/core/kanjiCount.js';
@@ -127,5 +127,74 @@ test('『消えない火の洞窟』は44ページで、1ページ目が扉、2�
     assert.equal(pages[1], 'blank');
     assert.deepEqual(pages.slice(-2), ['blank', 'blank']);
     assert.deepEqual(pages.slice(2, -2), Array(40).fill('item'));
+  }
+});
+
+test('選択肢の行き先の項目の ID は、どの名前の並びでも、その項目のページ番号になる', () => {
+  for (const overrides of [{}, OWNED]) {
+    const book = makeBook(12, overrides);
+    for (const owner of ['', 'あかり', '山田太郎', 'Alice']) {
+      const bound = bindBook(book, owner);
+      for (const { id } of book.items) {
+        assert.equal(bound.pages[pageOfTarget(bound, id) - 1].id, id, `名前: ${owner}`);
+      }
+    }
+  }
+});
+
+test('巻末への行き先は、扉のある本でもない本でも、最後のページになる', () => {
+  const owned = bindBook(makeBook(3, OWNED), 'あかり');
+  assert.equal(pageOfTarget(owned, '巻末'), owned.pages.length);
+  assert.equal(owned.pages.at(-1).type, 'blank');
+  for (const count of [2, 3]) {
+    const bound = bindBook(makeBook(count), '');
+    assert.equal(pageOfTarget(bound, '巻末'), bound.pages.length);
+  }
+});
+
+test('知らない ID と、項目が0個の本の項目の ID は null になる', () => {
+  for (const overrides of [{}, OWNED]) {
+    assert.equal(pageOfTarget(makeBook(3, overrides), 'unknown'), null);
+    assert.equal(pageOfTarget(makeBook(0, overrides), 'item0'), null);
+  }
+});
+
+test('項目が0個でも扉のある本では、巻末は最後のページになる', () => {
+  assert.equal(pageOfTarget(makeBook(0, OWNED), '巻末'), 4);
+});
+
+test('ページのない本は、項目の ID でも巻末でも null になる', () => {
+  const { book } = parseBook({ id: 'test', pages: [] });
+  for (const empty of [makeBook(0), book]) {
+    for (const to of ['item0', '巻末']) assert.equal(pageOfTarget(empty, to), null);
+  }
+});
+
+test('『消えない火の洞窟』は、選択肢だけをたどって、結末と巻末へ進め、死亡から戻れる', () => {
+  const url = new URL('../../books/kienai-hi/book.json', import.meta.url);
+  const { book, problem } = parseBook(JSON.parse(readFileSync(url, 'utf8')));
+  assert.equal(problem, null);
+  for (const owner of ['', 'あかり', '山田太郎', 'Alice', '\u{20BB7}野家']) {
+    const bound = bindBook(book, owner);
+    /**
+     * ページの選択肢を1回選んで着くページ番号を返す。
+     * @param {number} page ページ番号
+     * @returns {number[]} 行き先のページ番号の並び（選択肢のないページは空）
+     */
+    const nextPages = (page) =>
+      (bound.pages[page - 1].choices ?? []).map((choice) => pageOfTarget(bound, choice.to));
+    const reached = new Set([pageOfTarget(bound, 'start')]);
+    // Set は、たどっている間に足した値も順に回る。
+    for (const page of reached) {
+      for (const next of nextPages(page)) reached.add(next);
+    }
+    for (const id of ['endA', 'endB']) {
+      const page = pageOfTarget(bound, id);
+      assert.ok(reached.has(page), `${id} に着かない（名前: ${owner}）`);
+      assert.ok(nextPages(page).includes(bound.pages.length), `${id} から巻末へ行けない（名前: ${owner}）`);
+    }
+    const death = pageOfTarget(bound, 'death');
+    assert.ok(reached.has(death), `death に着かない（名前: ${owner}）`);
+    assert.ok(nextPages(death).includes(pageOfTarget(bound, 'start')), `death から戻れない（名前: ${owner}）`);
   }
 });

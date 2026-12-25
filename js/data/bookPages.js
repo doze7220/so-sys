@@ -1,4 +1,4 @@
-/** @file 扉・項目・巻末の紙を並べて本のページを作り、項目の番号と紙の順のページ番号の対応を決める。 */
+/** @file 扉・項目・巻末の紙を並べて本のページを作り、項目の番号や選択肢の行き先と、紙の順のページ番号の対応を決める。 */
 
 /*
  * 項目を持つ本（Book.items がある本）の紙の並びは、次のとおり。
@@ -11,6 +11,7 @@
 import { PAGE_KIND } from '../core/pageKind.js';
 import { orderItems } from './itemOrder.js';
 import { toItemPages } from './itemPages.js';
+import { ENDING } from './itemFormat.js';
 
 /**
  * 項目の前に入る、扉の紙を作る。項目の番号と紙の順のページ番号のずれは、この戻り値の長さだけで決まる。
@@ -65,4 +66,18 @@ export function pageOfNumber(book, number) {
   if (!Number.isInteger(number) || count === 0) return null;
   // 扉の紙の長さは名前で変わらないので、名前は空でよい。
   return titleSheet(book, '').length + Math.min(Math.max(number, 1), count);
+}
+
+/**
+ * 選択肢の行き先に当たる、紙の順のページ番号を返す。この対応はここだけで決め、ほかで数え直さない。
+ * @param {import('./bookFormat.js').Book} book bindBook が返した、名前の並びの本
+ * @param {string} to 行き先の項目の ID か、ENDING
+ * @returns {number|null} 項目の ID なら、その項目のページ番号。ENDING なら、本の最後のページ番号
+ *   （巻末の紙がある本では巻末の裏）。ID の項目がないとき、ページが1枚もないときは null
+ */
+export function pageOfTarget(book, to) {
+  if (to === ENDING) return book.pages.length || null;
+  const number = book.pages.filter((page) => page.type === PAGE_KIND.ITEM).findIndex((page) => page.id === to) + 1;
+  // 見つからない番号 0 は、pageOfNumber に渡すと1番に丸められる。
+  return number === 0 ? null : pageOfNumber(book, number);
 }
