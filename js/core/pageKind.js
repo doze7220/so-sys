@@ -4,14 +4,16 @@
 
 /*
  * 種類を1つ足すときは、下の一覧に加えて、次の所にも書き足す。
- * - data/bookFormat.js の検査（本のファイルに書ける種類のとき）
+ * - data/bookFormat.js の検査（本のファイルの pages に書ける種類のとき）
+ * - data/itemPages.js（pages には書かず、本のファイルの items から作る種類のとき）
  * - view/pageView.js の描き分け
  */
 
 /**
  * ページの種類の名前。
- * 本のファイルに書けるのは NUMBER と TEXT の2つ。BLANK と ENDPAPER と COVER はエンジンの中だけで使う
- * （本のファイルに "type": "cover" と書いても、知らない種類とする）。
+ * 本のファイルの pages に書けるのは NUMBER と TEXT の2つ。ITEM は pages には書けず、本のファイルの items から作る。
+ * BLANK と ENDPAPER と COVER はエンジンの中だけで使う
+ * （本のファイルの pages に "type": "item" や "type": "cover" と書いても、知らない種類とする）。
  * @readonly
  * @enum {string}
  */
@@ -20,6 +22,8 @@ export const PAGE_KIND = Object.freeze({
   NUMBER: 'number',
   /** 本文のページ */
   TEXT: 'text',
+  /** 項目のページ（番号・本文・選択肢。items から作る） */
+  ITEM: 'item',
   /** 白いページ */
   BLANK: 'blank',
   /** 見返し */

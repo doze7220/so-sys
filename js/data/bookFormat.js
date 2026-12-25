@@ -3,6 +3,8 @@
  */
 
 import { PAGE_KIND } from '../core/pageKind.js';
+import { parseItems } from './itemFormat.js';
+import { toItemPages } from './itemPages.js';
 import { isPlainObject } from './plainObject.js';
 
 /**
@@ -11,6 +13,7 @@ import { isPlainObject } from './plainObject.js';
  * @property {string} type ページの種類（PAGE_KIND の値）
  * @property {number} [number] 項目番号（NUMBER のページだけ。1以上の整数）
  * @property {string} [text] 本文（TEXT のページだけ。'\n' が段落の区切り）
+ * @property {string[][]} [lines] 上から並べた行。各行は文字の配列（ITEM のページだけ。data/itemLayout.js が決める）
  * @property {string|null} [title] 表紙に書く題名（COVER のページだけ。裏表紙と、題名がない本では null）
  * @property {string|null} [leather] 革の色 '#rrggbb'（COVER のページだけ。null は標準の色）
  */
@@ -40,6 +43,7 @@ export function emptyBook() {
 
 /**
  * 本のファイルの中身を検査し、本に整える。
+ * 本の中身は pages（ページの並び）か items（項目の並び）のどちらか1つで持つ。items は1項目を1ページにする。
  * ページ数が奇数のときは、末尾に白いページを1枚足す。raw は書き換えない。知らない項目は写さない。
  * @param {unknown} raw JSON として読んだ値
  * @returns {{book: Book|null, problem: string|null}} 成功すれば book、形が違えば problem に理由の文
@@ -48,7 +52,7 @@ export function parseBook(raw) {
   if (!isPlainObject(raw)) {
     return fail('本のデータがオブジェクトではない');
   }
-  const { id, title, cover, pages } = raw;
+  const { id, title, cover, pages, items } = raw;
   if (typeof id !== 'string' || id === '') {
     return fail('id が空でない文字列ではない');
   }
@@ -59,17 +63,16 @@ export function parseBook(raw) {
   if (parsedCover.problem !== null) {
     return fail(parsedCover.problem);
   }
-  if (!Array.isArray(pages)) {
-    return fail('pages が配列ではない');
+  if (pages !== undefined && items !== undefined) {
+    return fail('pages と items の両方がある');
+  }
+  if (pages === undefined && items === undefined) {
+    return fail('pages も items もない');
   }
 
-  const parsed = [];
-  for (let i = 0; i < pages.length; i += 1) {
-    const { page, problem } = parsePage(pages[i]);
-    if (problem !== null) {
-      return fail(`pages[${i}]（${i + 1}ページ目）: ${problem}`);
-    }
-    parsed.push(page);
+  const { pages: parsed, problem } = items === undefined ? parsePages(pages) : parseItemList(items);
+  if (problem !== null) {
+    return fail(problem);
   }
   if (parsed.length % 2 !== 0) {
     parsed.push({ type: PAGE_KIND.BLANK });
@@ -106,7 +109,40 @@ function parseCover(raw) {
 }
 
 /**
- * 1ページ分の値を検査して写す。本のファイルに書ける種類は、ここで扱うものだけ。
+ * pages の値を検査して写す。
+ * @param {unknown} raw pages の値
+ * @returns {{pages: Page[]|null, problem: string|null}} 成功すれば pages、形が違えば problem に理由の文
+ */
+function parsePages(raw) {
+  if (!Array.isArray(raw)) {
+    return { pages: null, problem: 'pages が配列ではない' };
+  }
+  const pages = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const { page, problem } = parsePage(raw[i]);
+    if (problem !== null) {
+      return { pages: null, problem: `pages[${i}]（${i + 1}ページ目）: ${problem}` };
+    }
+    pages.push(page);
+  }
+  return { pages, problem: null };
+}
+
+/**
+ * items の値を検査して、ページの並びにする。
+ * @param {unknown} raw items の値
+ * @returns {{pages: Page[]|null, problem: string|null}} 成功すれば pages、形が違えば problem に理由の文
+ */
+function parseItemList(raw) {
+  const { items, problem } = parseItems(raw);
+  if (problem !== null) {
+    return { pages: null, problem };
+  }
+  return { pages: toItemPages(items), problem: null };
+}
+
+/**
+ * 1ページ分の値を検査して写す。本のファイルの pages に書ける種類は、ここで扱うものだけ。
  * @param {unknown} raw ページの値
  * @returns {{page: Page|null, problem: string|null}} 成功すれば page、形が違えば problem に理由の文
  */

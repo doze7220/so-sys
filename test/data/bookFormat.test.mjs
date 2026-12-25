@@ -207,3 +207,70 @@ test('見本の本は検査を通り、ページ数は 40・400・0 になる', 
     assert.equal(book.pages.length, pageCount);
   }
 });
+
+/**
+ * items を持つ、作り物の本のデータを作る。
+ * @param {object[]} items 項目の並び
+ * @returns {object} 本のデータ
+ */
+function makeItemRaw(items) {
+  return { id: 'test', items };
+}
+
+/**
+ * 本文だけの、作り物の項目を並べる。
+ * @param {number} count 項目の数
+ * @returns {{id: string, text: string}[]} 項目の並び
+ */
+function textItems(count) {
+  return Array.from({ length: count }, (_, i) => ({ id: `item${i}`, text: 'あ' }));
+}
+
+test('items の本は、1項目が1ページになって通る', () => {
+  assert.deepEqual(parseBook(makeItemRaw([{ id: 'a', text: 'あ' }, { id: 'b', text: 'い' }])), {
+    book: {
+      id: 'test',
+      title: null,
+      cover: { leather: null },
+      pages: [
+        { type: 'item', lines: [['　', '　', '一'], ['あ']] },
+        { type: 'item', lines: [['　', '　', '二'], ['い']] },
+      ],
+    },
+    problem: null,
+  });
+});
+
+test('items が奇数のときは白いページが1枚足され、偶数のときは足されない', () => {
+  for (const [count, expected] of [[0, 0], [1, 2], [2, 2], [3, 4]]) {
+    const { book, problem } = parseBook(makeItemRaw(textItems(count)));
+    assert.equal(problem, null);
+    assert.equal(book.pages.length, expected);
+  }
+  const { book } = parseBook(makeItemRaw(textItems(1)));
+  assert.equal(book.pages[0].type, 'item');
+  assert.deepEqual(book.pages[1], { type: 'blank' });
+});
+
+test('pages と items の両方がある本は、失敗する', () => {
+  for (const [pages, items] of [[[], []], [numberPages(2), textItems(2)], [null, []], [[], null]]) {
+    assertRejected({ id: 'test', pages, items }, /pages と items の両方/);
+  }
+});
+
+test('pages も items もない本は、失敗する', () => {
+  assertRejected({ id: 'test' }, /pages も items もない/);
+});
+
+test('項目の並びの間違いは、理由の文になる', () => {
+  assertRejected(makeItemRaw(null), /^items が配列ではない$/);
+  assertRejected(makeItemRaw([{ id: 'a' }]), /^items\[0\]（a）: text が文字列ではない$/);
+  assertRejected(
+    makeItemRaw([{ id: 'a', text: '', choices: [{ to: 'x' }] }]),
+    /^items\[0\]（a）の choices\[0\]: 行き先の項目 "x" がない$/,
+  );
+});
+
+test('pages に item の種類を書くと、知らない種類になる', () => {
+  assertRejected(makeRaw({ pages: [{ type: 'item', lines: [] }] }), /^pages\[0\].*type が知らない値（"item"）/);
+});

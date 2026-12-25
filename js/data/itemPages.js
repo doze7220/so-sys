@@ -1,0 +1,21 @@
+/**
+ * @file 項目の並びを、番号を付けたページの並びにする。
+ */
+
+import { PAGE_KIND } from '../core/pageKind.js';
+import { layoutItem, longestNumberLength } from './itemLayout.js';
+
+/**
+ * 項目の並びを、渡された順に1項目1ページにする。番号は、並びの最初が 1。
+ * 行は data/itemLayout.js の layoutItem が決め、ここでは数え直さない。
+ * @param {import('./itemFormat.js').Item[]} items 整えた項目の並び（行き先はすべて並びの中か巻末。書き換えない）
+ * @returns {import('./bookFormat.js').Page[]} ITEM のページの並び（白いページは足さない）
+ */
+export function toItemPages(items) {
+  const numbers = new Map(items.map((item, i) => [item.id, i + 1]));
+  const numbering = {
+    numberOf: (id) => numbers.get(id),
+    numberLength: longestNumberLength(items.length),
+  };
+  return items.map((item) => ({ type: PAGE_KIND.ITEM, lines: layoutItem(item, numbering) }));
+}
