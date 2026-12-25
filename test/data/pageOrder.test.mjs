@@ -1,10 +1,10 @@
 /**
- * @file 見開きで向かい合うページの組の規則（js/book/pageOrder.js）を確かめる。
+ * @file 見開きで向かい合うページの組の規則（js/data/pageOrder.js）を確かめる。
  */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spreadOf } from '../../js/book/pageOrder.js';
+import { spreadOf } from '../../js/data/pageOrder.js';
 
 test('右が偶数のページ、左がその次の奇数のページになる', () => {
   for (let page = 0; page <= 41; page += 1) {

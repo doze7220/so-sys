@@ -4,7 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spreadOf } from '../../js/book/pageOrder.js';
+import { spreadOf } from '../../js/data/pageOrder.js';
 import {
   FRONT_COVER,
   FRONT_TURNED,

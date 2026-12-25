@@ -2,7 +2,7 @@
  * @file 紙の番号、表と裏のページ、左右に積まれた枚数を求める。
  */
 
-import { spreadOf } from './pageOrder.js';
+import { spreadOf } from '../data/pageOrder.js';
 
 /*
  * 紙は、本の始めから 0, 1, 2… と番号を振る。めくり終えた枚数を turned と呼び、
