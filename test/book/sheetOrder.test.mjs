@@ -12,9 +12,11 @@ import {
   backTurned,
   boardOf,
   bundleFaces,
+  floatSheets,
   maxTurned,
   openSheets,
   pageOfTurned,
+  pagesPerSheet,
   paperOf,
   sheetFaces,
   stepTurned,
@@ -237,4 +239,82 @@ test('片面では、読み終えた側の無地は null、何も寝ていない
   // 裏表紙が閉じている
   assert.deepStrictEqual(openSheets('single', 40, 40, 40).pages, { right: backCover(40) });
   assert.deepStrictEqual(openSheets('single', 0, 0, 0).pages, { right: backCover(0) });
+});
+
+/**
+ * 左右に積まれた枚数と、浮いている紙の枚数の合計。
+ * @param {ReturnType<typeof floatSheets>} float 数えた結果
+ * @returns {number} 合計の枚数
+ */
+function sheetSum(float) {
+  return float.spans.reduce((sum, { low, high }) => sum + high - low, float.stacks.left + float.stacks.right);
+}
+
+/**
+ * 紙の番号の範囲の両端と中ほどの、区切りの番号（小さい順）。
+ * @param {'spread' | 'single'} mode 紙の見せ方
+ * @param {number} pageCount 本のページ数
+ * @returns {number[]} 区切りの番号
+ */
+function marksOf(mode, pageCount) {
+  const last = backTurned(mode, pageCount);
+  return [...new Set([-1, 0, 1, 2, Math.floor(last / 2), last - 2, last - 1, last])]
+    .filter((mark) => mark >= FRONT_TURNED && mark <= last)
+    .sort((a, b) => a - b);
+}
+
+test('紙1枚に当たるページの数は、見開きが2、片面が1になる', () => {
+  assert.equal(pagesPerSheet('spread'), 2);
+  assert.equal(pagesPerSheet('single'), 1);
+});
+
+test('浮いている紙がないとき、範囲はめくり終えた枚数になり、合計は紙の総数になる', () => {
+  eachBook((mode, pageCount) => {
+    for (const turned of marksOf(mode, pageCount)) {
+      const float = floatSheets(mode, pageCount, turned, []);
+      assert.deepStrictEqual(float, { first: turned, end: turned, ...openSheets(mode, pageCount, turned, turned), spans: [] });
+      assert.equal(sheetSum(float), totalSheets(mode, pageCount), `${mode} ${pageCount} ${turned}`);
+    }
+  });
+});
+
+test('浮いている紙が1つのときは openSheets と同じ値になり、板は枚数に数えない', () => {
+  eachBook((mode, pageCount) => {
+    const total = totalSheets(mode, pageCount);
+    const marks = marksOf(mode, pageCount);
+    for (const first of marks) {
+      for (const end of marks) {
+        if (end <= first) continue;
+        const float = floatSheets(mode, pageCount, first, [{ first, end }]);
+        const { pages, stacks } = openSheets(mode, pageCount, first, end);
+        const label = `${mode} ${pageCount} ${first}-${end}`;
+        assert.deepStrictEqual([float.first, float.end, float.pages, float.stacks], [first, end, pages, stacks], label);
+        assert.deepStrictEqual(float.spans, [{ low: Math.max(first, 0), high: Math.min(end, total) }], label);
+        assert.equal(sheetSum(float), total, label);
+      }
+    }
+  });
+});
+
+test('浮いている紙が何枚あっても、左右の枚数と浮いている紙の合計は紙の総数になる', () => {
+  eachBook((mode, pageCount) => {
+    const total = totalSheets(mode, pageCount);
+    const marks = marksOf(mode, pageCount);
+    // 区切りを、続いた紙の並びにする（板を含むまとまりも混ざる）
+    for (let from = 0; from < marks.length; from += 1) {
+      for (let to = from + 2; to < marks.length; to += 1) {
+        const leaves = marks.slice(from, to).map((first, index) => ({ first, end: marks[from + index + 1] }));
+        const float = floatSheets(mode, pageCount, 0, leaves);
+        const label = `${mode} ${pageCount} ${marks[from]}-${marks[to]}`;
+        assert.equal(float.first, marks[from], label);
+        assert.equal(float.end, marks[to], label);
+        assert.equal(float.spans.length, leaves.length, label);
+        assert.equal(sheetSum(float), total, label);
+      }
+    }
+    // 1枚ずつの紙が、すべて浮いている
+    const all = Array.from({ length: total }, (_, sheet) => ({ first: sheet, end: sheet + 1 }));
+    const float = floatSheets(mode, pageCount, 0, all);
+    assert.equal(sheetSum(float), total, `${mode} ${pageCount}`);
+  });
 });

@@ -55,6 +55,30 @@ export const FRONT_TURNED = -1;
  */
 
 /**
+ * 浮いている紙1つ分の範囲。紙 first 以上 end 未満（板の番号を含む）がひとまとまりで浮いている。
+ * @typedef {object} LeafRange
+ * @property {number} first 浮いている最初の紙の番号
+ * @property {number} end 浮いている最後の紙の次の番号
+ */
+
+/**
+ * 浮いている紙1つ分の、板を除いた紙の番号の範囲。high - low が、その紙の枚数になる（板だけなら 0）。
+ * @typedef {object} SheetSpan
+ * @property {number} low 最初の紙の番号
+ * @property {number} high 最後の紙の次の番号
+ */
+
+/**
+ * 浮いている紙が何枚もあるときの、浮いている全体の範囲と、下に見えているページと、枚数。
+ * @typedef {object} FloatSheets
+ * @property {number} first 浮いている紙全体の最初の紙の番号（浮いていなければ、めくり終えた枚数）
+ * @property {number} end 浮いている紙全体の最後の紙の次の番号（浮いていなければ、めくり終えた枚数）
+ * @property {OpenSheets['pages']} pages 下に見えているページ（OpenSheets と同じ形）
+ * @property {OpenSheets['stacks']} stacks 左右に積まれた紙の枚数
+ * @property {SheetSpan[]} spans 浮いている紙ごとの範囲（渡した並びの順）
+ */
+
+/**
  * あるページを開いているときの、めくり終えた枚数。
  * @param {SheetMode} mode 紙の見せ方
  * @param {number} page ページ番号（0以上の整数）
@@ -62,6 +86,15 @@ export const FRONT_TURNED = -1;
  */
 export function turnedSheets(mode, page) {
   return mode === 'spread' ? spreadOf(page).right / 2 : Math.max(0, page - 1);
+}
+
+/**
+ * 紙1枚に当たるページの数。めくる枚数をページの数に直すときに使う。
+ * @param {SheetMode} mode 紙の見せ方
+ * @returns {number} ページの数
+ */
+export function pagesPerSheet(mode) {
+  return mode === 'spread' ? 2 : 1;
 }
 
 /**
@@ -215,6 +248,16 @@ export function bundleFaces(mode, pageCount, first, end) {
 }
 
 /**
+ * 紙の番号を、紙の範囲に丸める。板は紙の枚数に数えないので、枚数はこれを通してから数える。
+ * @param {number} sheet 紙の番号（板の番号を含む）
+ * @param {number} total 紙の総数
+ * @returns {number} 0 以上 total 以下に丸めた値
+ */
+function withinSheets(sheet, total) {
+  return Math.min(Math.max(sheet, 0), total);
+}
+
+/**
  * 紙 first 以上 end 未満が宙に浮いているときの、下に見えているページと、左右に積まれた枚数。
  * めくっていないときは、first と end の両方にめくり終えた枚数を渡す。
  * 片面でも、右には読み終えた枚数を返す。片面で右の厚みを見せるかは、描く側が決める。
@@ -226,13 +269,7 @@ export function bundleFaces(mode, pageCount, first, end) {
  */
 export function openSheets(mode, pageCount, first, end) {
   const total = totalSheets(mode, pageCount);
-  /**
-   * 紙の番号を、紙の範囲に丸める。板は紙の枚数に数えないので、枚数はこれを通してから数える。
-   * @param {number} sheet 紙の番号（板の番号を含む）
-   * @returns {number} 0 以上 total 以下に丸めた値
-   */
-  const within = (sheet) => Math.min(Math.max(sheet, 0), total);
-  const stacks = { left: total - within(end), right: within(first) };
+  const stacks = { left: total - withinSheets(end, total), right: withinSheets(first, total) };
   const back = backTurned(mode, pageCount);
   const pages = {};
   if (mode === 'spread') {
@@ -244,4 +281,26 @@ export function openSheets(mode, pageCount, first, end) {
     else if (first >= 0) pages.right = null;
   }
   return { pages, stacks };
+}
+
+/**
+ * 浮いている紙の並びから、浮いている全体の範囲と、下に見えているページと、枚数を求める。
+ * 浮いている紙の枚数の数え方はここだけで決め、描く側もこの関数を使って数え直さない。
+ * 浮いている紙どうしは、紙の番号が重ならず続いていること（このとき、
+ * stacks.left + stacks.right と、spans の high - low の合計が、紙の総数になる）。
+ * @param {SheetMode} mode 紙の見せ方
+ * @param {number} pageCount 本のページ数
+ * @param {number} turned めくり終えた枚数（浮いている紙がないときだけ使う）
+ * @param {ReadonlyArray<Readonly<LeafRange>>} leaves 浮いている紙の並び（なければ空）
+ * @returns {FloatSheets} 範囲と、見えているページと、枚数
+ */
+export function floatSheets(mode, pageCount, turned, leaves) {
+  const total = totalSheets(mode, pageCount);
+  const first = leaves.length === 0 ? turned : Math.min(...leaves.map((leaf) => leaf.first));
+  const end = leaves.length === 0 ? turned : Math.max(...leaves.map((leaf) => leaf.end));
+  const spans = leaves.map((leaf) => ({
+    low: withinSheets(leaf.first, total),
+    high: withinSheets(leaf.end, total),
+  }));
+  return { first, end, ...openSheets(mode, pageCount, first, end), spans };
 }
