@@ -1,11 +1,12 @@
 /**
- * @file 配置・本・めくり・ずらし・指・覗きから、本の各部（挟んだ指、紙の隙間、覗いて浮かせた紙を含む）をいま描く位置と、
+ * @file 配置・本・折り目・めくり・ずらし・指・覗きから、本の各部（挟んだ指、紙の隙間、覗いて浮かせた紙、折れた角を含む）をいま描く位置と、
  * 見せる厚みを求める（描画はしない）。影の範囲（机と、浮いている紙の影）、本をずらすときの動かす幅、
  * めくり終えるまでに綴じ目が動く幅も求める。
  */
 
-import { bundleFaces, openSheets, totalSheets, turnedSheets } from '../book/sheetOrder.js';
+import { bundleFaces, openSheets, sheetFaces, totalSheets, turnedSheets } from '../book/sheetOrder.js';
 import { feel } from '../core/feel.js';
+import { faceCorner } from './cornerPlace.js';
 import { openFingerX, placeFingers, placeGaps } from './fingerPlace.js';
 import { closedSpineX, FOOT_ROOM, peekOffset, shiftLayout } from './layout.js';
 import { closedStack, stackLines } from './stackView.js';
@@ -26,6 +27,7 @@ const NO_OUTER = Object.freeze({ offset: 0, inset: 0 });
  * @typedef {object} PosePlace
  * @property {import('./layout.js').Slot} slot 面を置く場所
  * @property {number | null} page ページ番号（無地なら null）
+ * @property {import('./cornerPlace.js').PoseCorner | null} corner 面の角の見え方（折れてもシワもなければ null）
  */
 
 /**
@@ -52,6 +54,10 @@ const NO_OUTER = Object.freeze({ offset: 0, inset: 0 });
  *   板だけが動くときは 1）
  * @property {boolean} rigid 硬い板（表紙か裏表紙を含む）なら true
  * @property {import('../book/sheetOrder.js').SheetFaces} faces 紙の表と裏のページ
+ * @property {{ front: import('./cornerPlace.js').PoseCorner | null,
+ *   back: import('./cornerPlace.js').PoseCorner | null }} corners 紙の表と裏の角の見え方
+ * @property {boolean} backed 浮いている紙が2枚以上か、硬い板を含むなら true
+ *   （角の欠けの向こうに、束の次の紙か板がある）
  * @property {import('./stackView.js').Stack} stack 動いている紙を重ねた厚みの形（覗いている紙は、
  *   左右の厚みが止まっているときのままなので、空の形）
  * @property {number} exit 紙が右へ倒れきるまでに、全体を右へずらして画面の外へ出す量（CSS ピクセル。ずらさないときは 0）。
@@ -155,6 +161,9 @@ function peekedLeaf({ layout: { mode }, book, turn, peek }) {
  * 指のページを覗いている間（scene.peek。めくっている間と閉じた本では無視する）は、下に見えるページと、
  * 浮いている紙（leaf）と、指の above だけを、覗いて持ち上げた紙から決める。左右の厚み・綴じ目・影・指の位置・
  * 紙の隙間は、止まっているときのまま。覗いた度合いが 0 のときは、止まっているときの絵と同じになる。
+ *
+ * 面の角の見え方は cornerPlace.js の faceCorner に尋ねる。片面の無地の裏は、その紙の表のページで尋ねる
+ * （倒れきった瞬間に、角の欠けが消えないようにする）。
  * @param {import('./screenView.js').Scene} scene 描くもの。book は null でないこと
  * @returns {BookPose} いまの位置と枚数
  */
@@ -171,6 +180,16 @@ export function bookPose(scene) {
   const peeked = peekedLeaf(scene);
   const shownPages = peeked ? openSheets(mode, pageCount, peeked.first, peeked.end).pages : pages;
   const total = totalSheets(mode, pageCount);
+
+  /**
+   * 面の角の見え方を求める。無地の面は、その紙の表のページで尋ねる。
+   * @param {number | null} page 面のページ番号（無地なら null）
+   * @param {number} sheet 無地のときの紙の番号（ページのある面では使わない）
+   * @returns {import('./cornerPlace.js').PoseCorner | null} 角の見え方
+   */
+  const cornerOf = (page, sheet) => (page === null
+    ? faceCorner(scene, sheetFaces(mode, pageCount, sheet).front, true)
+    : faceCorner(scene, page, false));
 
   // 浮いている紙の枚数。板は数えない
   const floating = total - stacks.left - stacks.right;
@@ -237,9 +256,14 @@ export function bookPose(scene) {
   };
 
   // 面があるかは openSheets の鍵で決まる。鍵のない場所は入れない
+  // 無地の面は、下に見えるページを決めた紙の範囲の、すぐ手前の紙の裏
+  const blankSheet = (peeked?.first ?? first) - 1;
   const places = (readSide ? [...slots, readSide] : slots)
     .filter((slot) => Object.hasOwn(shownPages, slot.role))
-    .map((slot) => ({ slot, page: shownPages[slot.role] }));
+    .map((slot) => {
+      const page = shownPages[slot.role];
+      return { slot, page, corner: cornerOf(page, blankSheet) };
+    });
   const over = places.length > 0 ? {
     left: Math.min(...places.map(({ slot }) => slot.x)),
     right: Math.max(...places.map(({ slot }) => slot.x + slot.width)),
@@ -395,6 +419,20 @@ export function bookPose(scene) {
    */
   const gapped = (pose, list) => ({ ...pose, stack: { ...pose.stack, gaps: list } });
 
+  /**
+   * 浮いている紙の束の、表と裏のページと、角の見え方を求める。
+   * @param {number} from 束の最初の紙の番号
+   * @param {number} to 束の最後の紙の次の番号
+   * @returns {Pick<PoseLeaf, 'faces' | 'corners'>} 表と裏
+   */
+  const bundle = (from, to) => {
+    const faces = bundleFaces(mode, pageCount, from, to);
+    return {
+      faces,
+      corners: { front: cornerOf(faces.front, from), back: cornerOf(faces.back, to - 1) },
+    };
+  };
+
   let leaf = null;
   if (turn) {
     leaf = {
@@ -402,7 +440,8 @@ export function bookPose(scene) {
       speed: turn.speed,
       sheets: Math.max(1, floating),
       rigid: board !== null,
-      faces: bundleFaces(mode, pageCount, first, end),
+      ...bundle(first, end),
+      backed: board !== null || floating >= 2,
       stack: { ...leafStack, gaps: gaps.band },
       exit,
       over,
@@ -414,7 +453,8 @@ export function bookPose(scene) {
       speed: 0,
       sheets: peeked.end - peeked.first,
       rigid: false,
-      faces: bundleFaces(mode, pageCount, peeked.first, peeked.end),
+      ...bundle(peeked.first, peeked.end),
+      backed: peeked.end - peeked.first >= 2,
       stack: shape(0, 1),
       exit,
       over,
