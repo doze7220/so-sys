@@ -43,7 +43,7 @@ export function createNameInput({
 }) {
   /** @type {HTMLInputElement | null} 出している入力欄。書いていなければ null */
   let field = null;
-  /** @type {Readonly<TurnPlan> | null} 待ったあとにめくる紙 */
+  /** @type {Readonly<TurnPlan> | null} 待ったあとに続けてめくる計画 */
   let plan = null;
   /** @type {(() => void) | null} めくれ始めるのを待っている間の、待つのをやめる関数 */
   let stopWait = null;
@@ -70,7 +70,7 @@ export function createNameInput({
   }
 
   /**
-   * 待っていれば、待つのをやめて、めくる紙を捨てる。
+   * 待っていれば、待つのをやめて、続けてめくる計画を捨てる。
    * @returns {void}
    */
   function stopWaiting() {
@@ -88,7 +88,7 @@ export function createNameInput({
     const text = field.value;
     removeField();
     screenHold.release();
-    // rename は本を置き換えるときに reset を呼ぶので、めくる紙は、そのあとで決める
+    // rename は本を置き換えるときに reset を呼ぶので、続けてめくる計画は、そのあとで決める
     const page = rename(text);
     requestDraw();
     if (page !== null) {
@@ -140,7 +140,7 @@ export function createNameInput({
     },
 
     /**
-     * これから自動でめくる紙。
+     * これから自動で続けてめくる計画。
      * @returns {Readonly<TurnPlan> | null} 待っていなければ null
      */
     get plan() {

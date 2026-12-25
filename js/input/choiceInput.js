@@ -89,13 +89,15 @@ export function createChoiceInput({
 
   /**
    * 覚えたマウスの位置に合わせて、線と計画を変える。押している間は変えない。
-   * 紙が動いている間と、本をずらしている間は、線を出さない（hitBook は止まっている間だけ尋ねる）。
+   * 紙が動いている間（覗きで持ち上げた紙が戻る途中を含む）と、本をずらしている間は、線を出さない
+   * （紙や本が動いている間に hitBook に尋ねてよいのは 'note' かどうかだけ）。
+   * 紙の動きを足すときは、ここの moving の条件も合わせる。
    * @returns {boolean} 線が変わったら true
    */
   function follow() {
     if (isPressing()) return false;
     const scene = getScene();
-    const moving = Boolean(getTurn()?.active) || scene.shift !== null;
+    const moving = Boolean(getTurn()?.active) || scene.shift !== null || scene.peek !== null;
     const hit = pointer && !moving ? hitBook(scene, pointer.x, pointer.y) : null;
     return hit?.choice ? point(scene.layout.mode, hit.choice) : clear();
   }
@@ -104,13 +106,17 @@ export function createChoiceInput({
    * 選択肢を選ぶ。行き先まで続けてめくる。行き先がいま開いている所にあれば、紙は動かさず、
    * 読んでいるページだけを移す。行き先がなければ何もしない。
    * @param {string} to 行き先の項目の ID か、ENDING
+   * @param {Readonly<TurnPlan> | null} next 触れたときに決めた、行き先までの計画
    * @returns {void}
    */
-  function choose(to) {
-    const page = pageOf(to);
-    if (page === null) return;
-    const next = planFor(getScene().layout.mode, page);
-    const changed = next ? getTurn().riffle(next) : Boolean(getBook()?.goTo(page));
+  function choose(to, next) {
+    let changed = false;
+    if (next) {
+      changed = getTurn().riffle(next);
+    } else {
+      const page = pageOf(to);
+      if (page !== null) changed = Boolean(getBook()?.goTo(page));
+    }
     if (changed) requestDraw();
   }
 
@@ -131,8 +137,13 @@ export function createChoiceInput({
      * @returns {ChoiceGrip} この操作の口
      */
     hold(scene, choice) {
-      if (point(scene.layout.mode, choice)) requestDraw();
-      else requestPrepare();
+      if (point(scene.layout.mode, choice)) {
+        requestDraw();
+      } else {
+        // マウスを載せて線が出ていた選択肢。計画は、触れた今のページと手触りの数字で作り直す
+        plan = planFor(scene.layout.mode, pageOf(choice.to));
+        requestPrepare();
+      }
 
       return {
         /**
@@ -141,8 +152,9 @@ export function createChoiceInput({
          * @returns {void}
          */
         release(moved) {
+          const next = plan;
           if (clear()) requestDraw();
-          if (moved <= feel.dragStart) choose(choice.to);
+          if (moved <= feel.dragStart) choose(choice.to, next);
         },
 
         /**

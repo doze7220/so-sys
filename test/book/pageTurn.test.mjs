@@ -454,8 +454,8 @@ test('続けてめくる動きは、どの瞬間も枚数と並びが合い、�
         assert.ok((fallen - last) * plan.direction >= -1e-9, label);
         last = fallen;
       }
-      // 最後の手前では、残りは1枚分より少ない
-      assert.ok(Math.abs(last - after) < 1, label);
+      // 最後の手前の枚数は、止まっているときの枚数とつながる（残りは 0.01 枚より少ない）
+      assert.ok(Math.abs(last - after) < 0.01, label);
       assert.equal(book.current, to, label);
       assert.deepStrictEqual(turn.leaves, [], label);
       assert.equal(turn.active, null, label);
