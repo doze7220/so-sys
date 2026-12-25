@@ -3,7 +3,7 @@
  * 1枚のキャンバスに組み立てて描く。
  */
 
-import { bundleFaces, openSheets, stepTurned } from '../book/sheetOrder.js';
+import { bundleFaces, openSheets } from '../book/sheetOrder.js';
 import { bookPose } from './bookPose.js';
 import { createDeskView } from './deskView.js';
 import { createFingerView } from './fingerView.js';
@@ -164,7 +164,7 @@ function neededImages({ mode }, book, plan) {
    * @returns {ImageSpec[]} 画像の指定（その向きに何もなければ空）
    */
   const beside = (direction) => {
-    const next = stepTurned(mode, pageCount, turned, direction);
+    const next = book.nextTurned(mode, direction);
     if (next === null) return [];
     const faces = bundleFaces(mode, pageCount, Math.min(turned, next), Math.max(turned, next));
     return [...at(next), ...faceImages(faces)];

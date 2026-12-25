@@ -1,10 +1,10 @@
 /**
- * @file 本を読んでいる状態（いま読んでいるページと、本の開閉）を持ち、移動の規則を守る。
+ * @file 本を読んでいる状態（いま読んでいるページ、本の開閉、次に表紙をめくると開くページ）を持ち、移動の規則を守る。
  */
 
 import { PAGE_KIND } from '../core/pageKind.js';
 import {
-  backCover, backTurned, FRONT_COVER, FRONT_TURNED, pageOfTurned, turnedSheets,
+  backCover, backTurned, FRONT_COVER, FRONT_TURNED, pageOfTurned, stepTurned, turnedSheets,
 } from './sheetOrder.js';
 
 /** @typedef {import('../data/bookFormat.js').Book} Book */
@@ -30,6 +30,10 @@ const ENDPAPER_PAGE = Object.freeze({ type: PAGE_KIND.ENDPAPER });
  * @property {number} current いま読んでいるページ（読み取り専用。ページが1枚もない本では 0）
  * @property {number} pageCount 本のページ数（読み取り専用。必ず偶数）
  * @property {ClosedSide} closed 閉じている側（読み取り専用。開いていれば null）
+ * @property {number} resume 次に表紙をめくると開くページ（読み取り専用。開いている間は current と同じ。
+ *   ページが1枚もない本では 0）
+ * @property {(mode: SheetMode, direction: 1 | -1) => number | null} nextTurned
+ *   紙か板を1つめくった先の、めくり終えた枚数を返す（その向きに何もなければ null）
  * @property {(mode: SheetMode) => number} turned いまのめくり終えた枚数を返す（閉じているときは板の外側の値）
  * @property {(n: number) => Readonly<Page>} pageAt n ページ目を返す（表紙と裏表紙の番号は表紙のページ、ほかの範囲の外は見返し）
  * @property {(page: number) => boolean} goTo 指定のページへ動く（閉じていれば開く）
@@ -37,15 +41,23 @@ const ENDPAPER_PAGE = Object.freeze({ type: PAGE_KIND.ENDPAPER });
  */
 
 /**
- * 表紙を閉じた状態を作る。開くと1ページ目から読む。
+ * 表紙を閉じた状態を作る。表紙をめくると resume のページから読む。
  * ページ番号は1から数える。0 は表紙の裏、pageCount + 1 は裏表紙の裏を表す。
  * 表紙と裏表紙の面の番号は、sheetOrder.js の FRONT_COVER と backCover。
  * @param {Book} book 整えた本（ページ数は偶数。書き換えない）
+ * @param {object} [options] 作るときに渡すもの
+ * @param {number} [options.resume] 最初に表紙をめくったときに開くページ（1〜pageCount の整数でなければ 1）
+ * @param {() => void} [options.onChange] goTo か turnTo で、読んでいるページか開閉が変わったあとに呼ぶ
  * @returns {BookState} 新しい状態
  */
-export function createBookState(book) {
+export function createBookState(book, { resume = 1, onChange = () => {} } = {}) {
   const pageCount = book.pages.length;
   let current = pageCount > 0 ? 1 : 0;
+  /**
+   * @type {number} 閉じている間の、次に表紙をめくると開くページ。current とは別に持つ
+   *   （閉じた表紙の current は 1 なので、current からは求められない）
+   */
+  let closedResume = Number.isInteger(resume) && resume >= 1 && resume <= pageCount ? resume : 1;
   /** @type {ClosedSide} 閉じている側 */
   let closed = 'front';
   /** @type {Readonly<Page> | null} 表紙のページ（最初に尋ねられたときに作る） */
@@ -75,6 +87,15 @@ export function createBookState(book) {
     if (closed === 'front') return FRONT_TURNED;
     if (closed === 'back') return backTurned(mode, pageCount);
     return turnedSheets(mode, current);
+  }
+
+  /**
+   * 次に表紙をめくると開くページ。
+   * @returns {number} ページ番号（ページが1枚もない本では 0）
+   */
+  function resumeNow() {
+    if (pageCount === 0) return 0;
+    return closed === null ? current : closedResume;
   }
 
   /**
@@ -112,11 +133,34 @@ export function createBookState(book) {
     },
 
     /**
+     * 次に表紙をめくると開くページ。
+     * @returns {number} ページ番号（開いている間は current と同じ。ページが1枚もない本では 0）
+     */
+    get resume() {
+      return resumeNow();
+    },
+
+    /**
      * いまのめくり終えた枚数。
      * @param {SheetMode} mode 紙の見せ方
      * @returns {number} めくり終えた枚数（閉じた表紙は FRONT_TURNED、閉じた裏表紙は backTurned）
      */
     turned: turnedNow,
+
+    /**
+     * いまの状態から、紙か板を1つめくった先の、めくり終えた枚数。状態は変えない。
+     * 閉じた表紙から進むときは、resume のページを開く所まで（表紙の板と、間の紙が一緒にめくれる）。
+     * めくる側と、先に画像を作る側が同じ先を見るように、いまの状態の「1つ先」はここで尋ねる。
+     * @param {SheetMode} mode 紙の見せ方
+     * @param {1 | -1} direction 進むとき +1、戻るとき -1
+     * @returns {number | null} めくった先の枚数（その向きに何もなければ null）
+     */
+    nextTurned(mode, direction) {
+      if (closed === 'front' && direction > 0 && pageCount > 0) {
+        return turnedSheets(mode, resumeNow());
+      }
+      return stepTurned(mode, pageCount, turnedNow(mode), direction);
+    },
 
     /**
      * n ページ目。表紙と裏表紙のページは、1度作ったものを返し続ける。
@@ -148,7 +192,9 @@ export function createBookState(book) {
       const opened = closed !== null;
       closed = null;
       const moved = setCurrent(Math.min(Math.max(page, 1), pageCount));
-      return opened || moved;
+      const changed = opened || moved;
+      if (changed) onChange();
+      return changed;
     },
 
     /**
@@ -176,8 +222,12 @@ export function createBookState(book) {
           ? page
           : pageOfTurned(mode, turned);
       }
+      // 閉じたら、次に表紙をめくると1ページ目から読む
+      if (closed !== null) closedResume = 1;
       const moved = setCurrent(next);
-      return closed !== before || moved;
+      const changed = closed !== before || moved;
+      if (changed) onChange();
+      return changed;
     },
   };
 }

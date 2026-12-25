@@ -5,7 +5,7 @@
 
 import { feel } from '../core/feel.js';
 import { aimSheets } from './grabAim.js';
-import { boardOf, stepTurned, turnableSheets, turnedSheets } from './sheetOrder.js';
+import { boardOf, turnableSheets, turnedSheets } from './sheetOrder.js';
 
 /** @typedef {import('./bookFingers.js').BookFingers} BookFingers */
 /** @typedef {import('./bookState.js').BookState} BookState */
@@ -177,6 +177,8 @@ export function createPageTurn(book, fingers, random) {
     /**
      * どの紙か板をめくるかを、いま読んでいるページと本の開閉から決める。状態は変えない。
      * 開いていて、その向きにめくれる紙があれば紙を、なければ1つ先の板を返す。
+     * 閉じた表紙から進むときは、表紙の板と、book.resume のページを開くまでの紙をまとめて返し、
+     * めくり終えたときに読むページを book.resume にする。
      * grabbed を渡したときは、板を返さない（厚みをつかむ操作では、本が閉じることも開くこともない）。
      * grabbed を渡すと狙いのずれが乗り、呼ぶたびに結果が変わるので、1回のめくりで呼ぶのは1回だけにする。
      * @param {SheetMode} mode 紙の見せ方
@@ -194,9 +196,12 @@ export function createPageTurn(book, fingers, random) {
         const sheets = grabbed === undefined ? 1 : aimSheets(grabbed, limit, random);
         next = turned + direction * sheets;
       } else if (grabbed === undefined) {
-        next = stepTurned(mode, pageCount, turned, direction);
+        next = book.nextTurned(mode, direction);
       }
-      return next === null ? null : planBetween(mode, turned, next, null);
+      if (next === null) return null;
+      // 向きを縦に変えても同じページが出るように、続きを開くめくりはページも決めておく
+      const resumes = book.closed === 'front' && direction > 0 && pageCount > 0;
+      return planBetween(mode, turned, next, resumes ? book.resume : null);
     },
 
     /**
