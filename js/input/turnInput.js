@@ -82,8 +82,8 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * 名前を書くのは nameInput.js に任せる。扉の名前の欄（BookHit.nameField）のタップで書き始める。ただし、
  * 紙か本が動いている間に触れた指では書き始めない。書いている間に触れた指は、書き終えるだけにして、
  * 離すまで無視する（紙や本の動きも終わらせない）。
- * 紙が続けてめくれている間に触れた指は、メモのほかは、finishMotion で行き先のページを開くだけにして、
- * 離すまで無視する。
+ * 紙が続けてめくれている間と、名前を書き終えてめくれ始めるのを待っている間（nameInput.plan がある）に
+ * 触れた指は、メモのほかは、finishMotion で行き先のページを開くだけにして、離すまで無視する。
  * @param {object} options 受け取る先と、参照の取り方
  * @param {HTMLCanvasElement} options.canvas 操作を受けるキャンバス
  * @param {() => Scene} options.getScene いま画面に描いているものを返す
@@ -350,8 +350,8 @@ export function attachTurnInput({
     // メモは本の操作と関わらないので、先に調べて、メモなら紙や本の動きを終わらせない
     const first = getTurn() ? hitBook(getScene(), x, y) : null;
     const onNote = first?.kind === 'note';
-    // 続けてめくれている途中の指は、行き先を開くだけにする
-    if (!onNote && getTurn()?.riffling) {
+    // 続けてめくれている途中と、名前のあとの待ちの指は、行き先を開くだけにする
+    if (!onNote && (getTurn()?.riffling || nameInput.plan)) {
       if (finishMotion()) requestDraw();
       holdIgnored(event);
       return;

@@ -14,7 +14,7 @@ import { feel } from '../core/feel.js';
  * 書いた名前は、rename に渡すほかは、どこにも出さない。
  * @typedef {object} NameInput
  * @property {boolean} writing 書いている間は true
- * @property {Readonly<TurnPlan> | null} plan 書き終えたあと、これから自動でめくる紙（なければ null）。
+ * @property {Readonly<TurnPlan> | null} plan 書き終えたあと、これから自動で続けてめくる計画（なければ null）。
  *   画像を先に作るために使う
  * @property {(scene: Scene, hit: BookHit) => void} start 扉の名前の欄に入力欄を出して、書き始める
  * @property {() => boolean} finish 書いていれば書き終える（書いていたら true）
@@ -80,7 +80,7 @@ export function createNameInput({
   }
 
   /**
-   * 書いていれば書き終える。名前が変わったら、feel.nameStay 秒待ってから、最初の項目までめくる。
+   * 書いていれば書き終える。名前が変わったら、feel.nameStay 秒待ってから、最初の項目まで続けてめくる。
    * @returns {boolean} 書いていたら true
    */
   function finish() {
@@ -92,7 +92,7 @@ export function createNameInput({
     const page = rename(text);
     requestDraw();
     if (page !== null) {
-      plan = getTurn().planTo(getLayout().mode, page);
+      plan = getTurn().planRiffle(getLayout().mode, page);
       if (plan) stopWait = wait(feel.nameStay, hurry);
     }
     return true;
@@ -106,11 +106,7 @@ export function createNameInput({
     if (stopWait === null) return;
     const next = plan;
     stopWaiting();
-    const turn = getTurn();
-    if (turn?.begin(next)) {
-      turn.release(true);
-      requestDraw();
-    }
+    if (getTurn()?.riffle(next)) requestDraw();
   }
 
   /**
