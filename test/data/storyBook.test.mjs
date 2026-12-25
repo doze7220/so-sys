@@ -69,3 +69,28 @@ test('本のファイルの値は、省いた文の text を書かず、空の c
     ],
   });
 });
+
+test('固定した番号は id の次の page に、持ち主の欄は title の次の ownerLabel になる', () => {
+  const story = {
+    title: { text: '試しの本', line: 1 },
+    id: { text: 'trial', line: 2 },
+    ownerLabel: { text: 'この本の持ち主', line: 3 },
+    items: [{ ...STORY_ITEM, page: { number: 1, line: 7 } }],
+  };
+  assert.equal(itemOf(story.items[0]).page, 1);
+  const data = bookDataOf(story);
+  assert.equal(data.ownerLabel, 'この本の持ち主');
+  assert.deepEqual(Object.keys(data), ['id', 'title', 'ownerLabel', 'items']);
+  assert.equal(data.items[0].page, 1);
+  assert.deepEqual(Object.keys(data.items[0]), ['id', 'page', 'text', 'choices', 'marks']);
+});
+
+test('番号を固定しない項目と、持ち主の欄のない文章は、欄そのものを持たない', () => {
+  const story = {
+    title: { text: '試しの本', line: 1 },
+    id: { text: 'trial', line: 2 },
+    items: [STORY_ITEM],
+  };
+  assert.equal('page' in itemOf(STORY_ITEM), false);
+  assert.equal('ownerLabel' in bookDataOf(story), false);
+});

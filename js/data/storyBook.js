@@ -4,15 +4,17 @@
 
 /**
  * 読み分けた項目を、項目の形にする。段落は '\n' でつなぎ、見出しと行の番号は写さない。
+ * 固定した番号を書かない項目は、page を持たない。
  * 本のデータに変えるときと、行を数えるとき（storyCheck.js）は、どちらもこの形を使う。
  * 間違いのある項目も渡せる（書かれていない id と行き先は null のまま）。
  * @param {import('./storyText.js').StoryItem} storyItem 読み分けた項目（書き換えない）
  * @returns {import('./itemFormat.js').Item} 項目
  */
 export function itemOf(storyItem) {
-  const { id, paragraphs, choices, marks } = storyItem;
+  const { id, page, paragraphs, choices, marks } = storyItem;
   return {
     id,
+    ...(page !== undefined && { page: page.number }),
     text: paragraphs.map(textOf).join('\n'),
     choices: choices.map(choiceOf),
     marks: [...marks],
@@ -21,13 +23,15 @@ export function itemOf(storyItem) {
 
 /**
  * 本のファイル（book.json）に書く値を作る。文を省いた選択肢には text を書かない。
+ * 持ち主の欄を書かない文章には ownerLabel を、固定しない項目には page を書かない。
  * @param {import('./storyText.js').Story} story 間違いのない文章（題名と ID がある。書き換えない）
- * @returns {{id: string, title: string, items: object[]}} 本のファイルに書く値
+ * @returns {{id: string, title: string, ownerLabel?: string, items: object[]}} 本のファイルに書く値
  */
 export function bookDataOf(story) {
   return {
     id: story.id.text,
     title: story.title.text,
+    ...(story.ownerLabel !== undefined && { ownerLabel: story.ownerLabel.text }),
     items: story.items.map(itemDataOf),
   };
 }

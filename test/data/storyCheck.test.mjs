@@ -63,13 +63,26 @@ function paragraphs(count) {
 }
 
 /**
+ * 項目に固定した番号があるかを返す。
+ * @param {object} item 読み分けた項目
+ * @returns {boolean} あれば true
+ */
+function hasPage(item) {
+  return item.page !== undefined;
+}
+
+/**
  * 項目の並びを持つ、題名と ID のある文章を検査する。
+ * どの項目にも固定した番号がなければ、先頭の項目を1に固定する（物語の始まり）。
  * @param {object[]} items 項目の並び
  * @param {(ch: string) => boolean} [hasGlyph] 書体に字があるかを返す関数
  * @returns {object[]} 知らせの並び
  */
 function check(items, hasGlyph = hasAll) {
-  const story = { title: { text: '題', line: 1 }, id: { text: 'trial', line: 2 }, items };
+  const fixed = items.some(hasPage)
+    ? items
+    : items.map((item, i) => (i === 0 ? { ...item, page: { number: 1, line: item.line } } : item));
+  const story = { title: { text: '題', line: 1 }, id: { text: 'trial', line: 2 }, items: fixed };
   return checkStory(story, hasGlyph);
 }
 
@@ -169,6 +182,7 @@ test('題名、段落、選択肢の文の、書体にない字を知らせる�
     id: { text: 'é', line: 2 },
     items: [makeItem('a', 3, {
       heading: 'é',
+      page: { number: 1, line: 3 },
       paragraphs: [{ text: '　éとé', line: 4 }, { text: 'é', line: 5 }],
       choices: [{ to: '巻末', text: '𠮷', line: 7 }, { to: '巻末', text: null, line: 8 }],
     })],
@@ -193,7 +207,7 @@ test('置き換えの字がある文字は、置き換えの字を添える', ()
   assert.equal(problems[2].message, '書体にない文字「\u2025」（U+2025）。「\u2026」（U+2026）を使う');
 });
 
-test('どこからも来られない項目は注意。最初の項目と、道なしの項目は除く', () => {
+test('どこからも来られない項目は注意。1に固定した項目と、道なしの項目は除く', () => {
   const problems = check([
     makeItem('first', 3, { marks: ['行き止まり'] }),
     makeItem('lost', 6, { marks: ['行き止まり'] }),
@@ -205,6 +219,14 @@ test('どこからも来られない項目は注意。最初の項目と、道�
     item: { id: 'lost', heading: '見出し6' },
     message: 'どこからも来られない',
   }]);
+  // 先頭でない項目を1に固定すると、先頭の項目が来られない項目になる。
+  const moved = check([
+    makeItem('lost', 3, { marks: ['行き止まり'] }),
+    makeItem('start', 6, { marks: ['行き止まり'], page: { number: 1, line: 7 } }),
+  ]);
+  assert.equal(moved.length, 1);
+  assert.equal(moved[0].line, 3);
+  assert.equal(moved[0].message, 'どこからも来られない');
 });
 
 test('ほかの項目の行き先なら来られる。自分だけを指す項目は来られない', () => {
@@ -229,4 +251,53 @@ test('選択肢のない項目は注意。行き止まりの項目は除く', ()
     item: { id: 'first', heading: '見出し3' },
     message: '選択肢がない',
   }]);
+});
+
+test('同じ番号に固定した項目は、2つ目からを、ページの欄の行で、1つ目の行を添えて知らせる', () => {
+  const problems = check([
+    makeItem('a', 3, { page: { number: 1, line: 4 } }),
+    makeItem('b', 6, { page: { number: 1, line: 7 } }),
+    makeItem('c', 9, { page: { number: 1, line: 10 } }),
+  ]);
+  const message = '同じページ 1 の項目がある（1つ目は 4行目）';
+  assert.deepEqual(problems, [
+    { level: 'error', line: 7, item: { id: 'b', heading: '見出し6' }, message },
+    { level: 'error', line: 10, item: { id: 'c', heading: '見出し9' }, message },
+  ]);
+});
+
+test('項目の数より大きい番号は、ページの欄の行で知らせる。項目の数と同じ番号はよい', () => {
+  const start = makeItem('a', 3, { page: { number: 1, line: 4 } });
+  assert.deepEqual(check([start, makeItem('b', 6, { page: { number: 2, line: 7 } })]), []);
+  assert.deepEqual(check([start, makeItem('b', 6, { page: { number: 3, line: 7 } })]), [{
+    level: 'error',
+    line: 7,
+    item: { id: 'b', heading: '見出し6' },
+    message: 'ページ 3 が、項目の数（2）より大きい',
+  }]);
+});
+
+test('1に固定した項目がないのは、行のない間違い', () => {
+  const problems = check([
+    makeItem('a', 3, { page: { number: 2, line: 4 } }),
+    makeItem('b', 6),
+  ]);
+  assert.deepEqual(problems, [{
+    level: 'error',
+    line: null,
+    item: null,
+    message: 'ページ 1 に固定した項目（物語の始まり）がない',
+  }]);
+});
+
+test('持ち主の欄の、書体にない字を、題名と同じように知らせる', () => {
+  const story = {
+    title: { text: '題', line: 1 },
+    id: { text: 'trial', line: 2 },
+    ownerLabel: { text: '持ち主é', line: 3 },
+    items: [makeItem('a', 5, { page: { number: 1, line: 6 } })],
+  };
+  assert.deepEqual(checkStory(story, lacking('é')), [
+    { level: 'error', line: 3, item: null, message: '書体にない文字「é」（U+00E9）' },
+  ]);
 });

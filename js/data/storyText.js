@@ -42,6 +42,7 @@ import { ENDING, MARK } from './itemFormat.js';
  * @property {string|null} id 項目の ID（書かれていないか、使えないときは null）
  * @property {string} heading 見出し（省いたときは空）
  * @property {number} line ■ の行
+ * @property {{number: number, line: number}} [page] 固定した番号と、ページの欄の行（欄を書かない項目は持たない）
  * @property {Written[]} paragraphs 字下げを済ませた段落の並び（空いた1行は text が空）
  * @property {StoryChoice[]} choices 選択肢の並び
  * @property {string[]} marks 印の並び（MARK の値。同じ印は1つ）
@@ -52,6 +53,7 @@ import { ENDING, MARK } from './itemFormat.js';
  * @typedef {object} Story
  * @property {Written|null} title 題名
  * @property {Written|null} id 本の ID
+ * @property {Written} [ownerLabel] 扉の名前の欄に添える言葉（欄を書かない本は持たない）
  * @property {StoryItem[]} items 書いた順の項目の並び
  */
 
@@ -67,11 +69,13 @@ import { ENDING, MARK } from './itemFormat.js';
 const BOOK_FIELDS = new Map([
   ['題名', setTitle],
   ['ID', setBookId],
+  ['持ち主の欄', setOwnerLabel],
 ]);
 
 /** 項目に書ける欄。欄を足すときは、このファイルの先頭のコメントの順に直す。 */
 const ITEM_FIELDS = new Map([
   ['印', addMarks],
+  ['ページ', setPage],
 ]);
 
 /** この字で始まる段落は、字下げしない（開く括弧と、書き手が入れた全角の空白）。 */
@@ -295,6 +299,35 @@ function setTitle(story, value) {
  */
 function setBookId(story, value) {
   story.id = value;
+  return [];
+}
+
+/**
+ * 持ち主の欄の値を入れる。
+ * @type {FieldSetter}
+ * @param {Story} story 値を入れる文章
+ * @param {Written} value 欄の値と行
+ * @returns {string[]} 空の並び
+ */
+function setOwnerLabel(story, value) {
+  story.ownerLabel = value;
+  return [];
+}
+
+/**
+ * ページの欄の値を、固定する番号として項目に入れる。全角の数字は NFKC で半角にそろえる。
+ * 番号が項目の数より大きいか、重なるかは調べない（storyCheck.js が調べる）。
+ * @type {FieldSetter}
+ * @param {StoryItem} item 番号を入れる項目
+ * @param {Written} value 欄の値と行
+ * @returns {string[]} 1以上の整数でないときの間違いの文の並び
+ */
+function setPage(item, value) {
+  const digits = value.text.normalize('NFKC');
+  if (!/^[1-9][0-9]*$/.test(digits)) {
+    return [`欄「ページ」の値「${value.text}」が、1以上の整数ではない`];
+  }
+  item.page = { number: Number(digits), line: value.line };
   return [];
 }
 

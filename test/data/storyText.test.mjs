@@ -390,3 +390,35 @@ test('間違いが2つ以上あるときは、全部を知らせる', () => {
     [null, '外'],
   ]);
 });
+
+test('持ち主の欄は本の全体の欄、ページは項目の欄で、全角の数字も読む', () => {
+  const { story, problems } = readStory(makeText(
+    '持ち主の欄：この本の持ち主',
+    '■ a',
+    'ページ：１４',
+    '■ b',
+    'ページ: 2',
+  ));
+  assert.deepEqual(problems, []);
+  assert.deepEqual(story.ownerLabel, { text: 'この本の持ち主', line: 3 });
+  assert.deepEqual(story.items[0].page, { number: 14, line: 5 });
+  assert.deepEqual(story.items[1].page, { number: 2, line: 7 });
+});
+
+test('書かない欄は、項目そのものを持たない', () => {
+  const { story } = readStory(makeText('■ a'));
+  assert.equal('ownerLabel' in story, false);
+  assert.equal('page' in story.items[0], false);
+});
+
+test('ページの値が、数でないか 0 のときは間違いで、番号は持たない', () => {
+  for (const value of ['十四', '0', '０', '-1', '1.5', '3ページ', '01']) {
+    const story = assertOneError(
+      makeText('■ a　甲', `ページ：${value}`),
+      4,
+      { id: 'a', heading: '甲' },
+      /欄「ページ」の値.*1以上の整数ではない/,
+    );
+    assert.equal('page' in story.items[0], false);
+  }
+});

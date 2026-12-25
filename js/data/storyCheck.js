@@ -26,6 +26,7 @@ export function checkStory(story, hasGlyph) {
     ...findOverflows(story.items),
     ...findMissingTargets(story.items),
     ...findDuplicateIds(story.items),
+    ...findBadPages(story.items),
     ...findMissingGlyphs(story, hasGlyph),
     ...findUnreachable(story.items),
     ...findNoChoices(story.items),
@@ -111,7 +112,47 @@ function findDuplicateIds(items) {
 }
 
 /**
- * 題名、段落、選択肢の文から、書体に字がない文字を見つける。見出しは本に載らないので調べない。
+ * 固定する番号の間違いを見つける。項目の数より大きい番号、前の項目と同じ番号、
+ * 1に固定した項目（物語の始まり）がないことの3つ。項目が1つもなければ、何も知らせない。
+ * @param {import('./storyText.js').StoryItem[]} items 項目の並び
+ * @returns {import('./storyText.js').Problem[]} 間違いの並び
+ */
+function findBadPages(items) {
+  const firstLines = new Map();
+  const problems = [];
+  for (const item of items) {
+    if (item.page === undefined) {
+      continue;
+    }
+    const { number, line } = item.page;
+    if (number > items.length) {
+      problems.push(makeProblem(
+        'error',
+        line,
+        item,
+        `ページ ${number} が、項目の数（${items.length}）より大きい`,
+      ));
+    }
+    if (firstLines.has(number)) {
+      problems.push(makeProblem(
+        'error',
+        line,
+        item,
+        `同じページ ${number} の項目がある（1つ目は ${firstLines.get(number)}行目）`,
+      ));
+    } else {
+      firstLines.set(number, line);
+    }
+  }
+  if (items.length > 0 && !firstLines.has(1)) {
+    problems.push(makeProblem('error', null, null, 'ページ 1 に固定した項目（物語の始まり）がない'));
+  }
+  return problems;
+}
+
+/**
+ * 題名、持ち主の欄、段落、選択肢の文から、書体に字がない文字を見つける。
+ * 見出しは本に載らないので調べない。
  * @param {import('./storyText.js').Story} story 読み分けた文章
  * @param {(ch: string) => boolean} hasGlyph 本の書体に字があるかを返す関数
  * @returns {import('./storyText.js').Problem[]} 間違いの並び
@@ -136,6 +177,9 @@ function findMissingGlyphs(story, hasGlyph) {
 
   if (story.title !== null) {
     check(story.title.text, story.title.line, null);
+  }
+  if (story.ownerLabel !== undefined) {
+    check(story.ownerLabel.text, story.ownerLabel.line, null);
   }
   for (const item of story.items) {
     for (const { text, line } of item.paragraphs) {
@@ -171,7 +215,7 @@ function codeOf(ch) {
 }
 
 /**
- * どこからも来られない項目を見つける。最初の項目と、道なしの項目は除く。
+ * どこからも来られない項目を見つける。1に固定した項目と、道なしの項目は除く。
  * 自分自身への選択肢は数えない。ID のない項目は、書き方の間違いで知らせ済みなので除く。
  * @param {import('./storyText.js').StoryItem[]} items 項目の並び
  * @returns {import('./storyText.js').Problem[]} 注意の並び
@@ -186,8 +230,13 @@ function findUnreachable(items) {
     }
   }
   const problems = [];
-  for (const item of items.slice(1)) {
-    if (item.id !== null && !targets.has(item.id) && !item.marks.includes(MARK.NO_ENTRY)) {
+  for (const item of items) {
+    if (
+      item.page?.number !== 1
+      && item.id !== null
+      && !targets.has(item.id)
+      && !item.marks.includes(MARK.NO_ENTRY)
+    ) {
       problems.push(makeProblem('warning', item.line, item, 'どこからも来られない'));
     }
   }
@@ -212,7 +261,7 @@ function findNoChoices(items) {
 /**
  * 知らせを作る。
  * @param {'error'|'warning'} level 間違いは error、注意は warning
- * @param {number} line 1から数えた行
+ * @param {number|null} line 1から数えた行（特定の行を指せないものは null）
  * @param {import('./storyText.js').StoryItem|null} item 知らせる項目
  * @param {string} message 何が悪いかの文
  * @returns {import('./storyText.js').Problem} 知らせ

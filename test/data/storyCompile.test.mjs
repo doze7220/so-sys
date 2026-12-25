@@ -22,6 +22,7 @@ const CLEAN = [
   '■ gate　門の前',
   '門がある。',
   '→ yard',
+  'ページ：1',
   '■ yard　庭',
   '印：行き止まり',
   '庭に出た。',
@@ -45,6 +46,7 @@ test('間違いがなければ、2字下げの JSON に改行を1つ付けた文
   "items": [
     {
       "id": "gate",
+      "page": 1,
       "text": "　門がある。",
       "choices": [
         {
@@ -78,7 +80,10 @@ test('作った文字列は、本のデータとして読める', () => {
 });
 
 test('注意だけなら、本のデータを作る', () => {
-  const { json, problems } = compileStory(`${CLEAN}\n■ lost\n迷子。`, hasAll);
+  const { json, problems } = compileStory(
+    `${CLEAN.replace('\n庭に出た。', '')}\n■ lost\n迷子。`,
+    hasAll,
+  );
   assert.deepEqual(problems.map(levelAndLine), [['warning', 9], ['warning', 9]]);
   assert.equal(JSON.parse(json).items.length, 3);
 });
@@ -99,6 +104,7 @@ test('知らせは行の順に並び、行のないものが先頭になる', ()
   const text = [
     'ID：trial',
     '■ gate',
+    'ページ：1',
     '→ nowhere',
     '■ lost',
     '知らない欄：x',
@@ -107,9 +113,9 @@ test('知らせは行の順に並び、行のないものが先頭になる', ()
   assert.equal(json, null);
   assert.deepEqual(problems.map(levelAndLine), [
     ['error', null],
-    ['error', 3],
-    ['warning', 4],
-    ['warning', 4],
-    ['error', 5],
+    ['error', 4],
+    ['warning', 5],
+    ['warning', 5],
+    ['error', 6],
   ]);
 });
