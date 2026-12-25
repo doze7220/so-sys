@@ -1,5 +1,5 @@
 /**
- * @file 指とマウスの操作を受け取り、紙をめくる操作と本をずらす操作に訳し、ほかの操作（指しおり、角、折り目の一覧、説明のメモ）は、それぞれの担当のファイルに任せる。
+ * @file 指とマウスの操作を受け取り、紙をめくる操作と本をずらす操作に訳し、ほかの操作（指しおり、角、折り目の一覧、説明のメモ、名前を書く）は、それぞれの担当のファイルに任せる。
  */
 
 import { feel } from '../core/feel.js';
@@ -19,6 +19,7 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
 /** @typedef {import('./fingerInput.js').FingerInput} FingerInput */
 /** @typedef {import('./foldListInput.js').FoldListInput} FoldListInput */
 /** @typedef {import('./foldNoteInput.js').FoldNoteInput} FoldNoteInput */
+/** @typedef {import('./nameInput.js').NameInput} NameInput */
 
 /**
  * 引いている紙と、引き具合を求めるための値。
@@ -37,6 +38,8 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * @property {Layout} layout 触れたときの配置
  * @property {BookHit | null} hit 触れた所にあるもの（本がなければ null）
  * @property {boolean} shifted 触れたときに本をずらしていたら true
+ * @property {boolean} moving 触れる前に紙がめくれていたか、本がずれていたら true（動きを終わらせる前の値。
+ *   true の指のタップでは、名前を書き始めない）
  * @property {Readonly<TurnPlan> | null} plan 厚みをつかんで決めた、まだ引き始めていない紙。
  *   触れたときに1回だけ決め、引き始めたとき、指を離したとき、指を無視させたときに null にする
  * @property {number} x0 触れた所の横の位置（px）
@@ -69,6 +72,9 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * 説明のメモに触れたとき（BookHit.kind が 'note'）は、foldNoteInput.js に任せ、同じく、離すまでその指では
  * 紙も本のずらしも動かさない。このときは finishMotion を呼ばず、動いている紙や本はそのまま動き続ける。
  * 挟んである指、ページの角、折り目の一覧、説明のメモに触れている間は、端末のメニュー（contextmenu）を出さない。
+ * 名前を書くのは nameInput.js に任せる。扉の名前の欄（BookHit.nameField）のタップで書き始める。ただし、
+ * 紙か本が動いている間に触れた指では書き始めない。書いている間に触れた指は、書き終えるだけにして、
+ * 離すまで無視する（紙や本の動きも終わらせない）。
  * @param {object} options 受け取る先と、参照の取り方
  * @param {HTMLCanvasElement} options.canvas 操作を受けるキャンバス
  * @param {() => Scene} options.getScene いま画面に描いているものを返す
@@ -86,6 +92,7 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * @param {CornerInput} options.cornerInput 角の操作
  * @param {FoldListInput} options.foldListInput 折り目の一覧の操作
  * @param {FoldNoteInput} options.foldNoteInput 説明のメモの操作
+ * @param {NameInput} options.nameInput 名前を書く操作
  * @returns {{ cancel: () => void, getPlan: () => Readonly<TurnPlan> | null }} cancel は、いまの指を離すまで無視する。
  *   画面の大きさが変わるときと、この操作のほかでページが動くときは、呼ぶ側が先に cancel を呼び、
  *   続けて PageTurn の finish と、見え方の状態（本のずらし、指の出し入れ、覗き、角の動き、折り目の一覧）の reset を
@@ -95,7 +102,7 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  */
 export function attachTurnInput({
   canvas, getScene, getTurn, requestDraw, requestPrepare, shift, finishMotion, fingerInput,
-  cornerInput, foldListInput, foldNoteInput,
+  cornerInput, foldListInput, foldNoteInput, nameInput,
 }) {
   /** @type {Finger | null} */
   let finger = null;
@@ -221,12 +228,16 @@ export function attachTurnInput({
   }
 
   /**
-   * タップを、本をずらす操作に訳す。何もしないタップもある。
+   * タップを、名前を書き始める操作か、本をずらす操作に訳す。何もしないタップもある。
    * @param {Finger} active タップした指（ignored でなく、引き始めていないもの）
    * @returns {void}
    */
   function tap(active) {
-    const { layout: { mode }, hit, shifted, plan } = active;
+    const { layout: { mode }, hit, shifted, moving, plan } = active;
+    if (hit.nameField && !moving) {
+      nameInput.start(getScene(), hit);
+      return;
+    }
     // plan があるのは、めくる紙のある厚みに触れた指
     if (shifted) {
       if (plan) return;
@@ -281,9 +292,31 @@ export function attachTurnInput({
     if (event.pointerType === 'mouse' && event.button !== 0) return;
 
     const { offsetX: x, offsetY: y } = event;
+    // 名前を書いている間の指は、書き終えるだけにする
+    if (nameInput.finish()) {
+      canvas.setPointerCapture(event.pointerId);
+      finger = {
+        id: event.pointerId,
+        ignored: true,
+        layout: getScene().layout,
+        hit: null,
+        shifted: false,
+        moving: false,
+        plan: null,
+        x0: x,
+        y0: y,
+        points: [{ time: event.timeStamp, x }],
+        pull: null,
+        grip: null,
+        corner: null,
+      };
+      return;
+    }
     // メモは本の操作と関わらないので、先に調べて、メモなら紙や本の動きを終わらせない
     const first = getTurn() ? hitBook(getScene(), x, y) : null;
     const onNote = first?.kind === 'note';
+    // 動きを終わらせたあとでは見分けられないので、先に覚える
+    const moving = Boolean(getTurn()?.active) || getScene().shift !== null;
     // ほかは、紙と本が止まってからの位置で、何の上かを調べ直す
     if (!onNote && finishMotion()) requestDraw();
     canvas.setPointerCapture(event.pointerId);
@@ -314,6 +347,7 @@ export function attachTurnInput({
       layout,
       hit,
       shifted,
+      moving,
       plan,
       x0: x,
       y0: y,

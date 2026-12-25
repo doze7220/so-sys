@@ -91,6 +91,7 @@ export const FEEL_ITEMS = Object.freeze([
   { key: 'listTouch', label: '一覧の1行の幅の下限', unit: 'px', initial: 44, min: 24, max: 80, step: 2 },
   { key: 'noteStay', label: '説明のメモが出ている時間', unit: '秒', initial: 6, min: 2, max: 15, step: 1 },
   { key: 'noteTime', label: '説明のメモが滑る秒数', unit: '秒', initial: 0.5, min: 0.1, max: 1.5, step: 0.05 },
+  { key: 'nameStay', label: '名前を書いてから、めくれ始めるまでの時間', unit: '秒', initial: 0.6, min: 0, max: 2, step: 0.1 },
 ].map((item) => Object.freeze(item)));
 
 /** いまの値の置き場。書き換えるのは setFeel と resetFeel だけ。 */

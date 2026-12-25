@@ -4,7 +4,7 @@
 
 import { createBookFingers } from './book/bookFingers.js';
 import { createBookFolds } from './book/bookFolds.js';
-import { createBookRecord } from './book/bookRecord.js';
+import { createBookRecord, renewedRecord } from './book/bookRecord.js';
 import { createBookState } from './book/bookState.js';
 import { createPageTurn } from './book/pageTurn.js';
 import { createLoop } from './core/loop.js';
@@ -13,10 +13,12 @@ import { PAGE_GRID } from './core/pageSpec.js';
 import { createFreshRng } from './core/rng.js';
 import { loadBook } from './data/bookLoader.js';
 import { bindBook, pageOfNumber } from './data/bookPages.js';
+import { cleanOwnerName } from './data/ownerName.js';
 import { createCornerInput } from './input/cornerInput.js';
 import { createFingerInput } from './input/fingerInput.js';
 import { createFoldListInput } from './input/foldListInput.js';
 import { createFoldNoteInput } from './input/foldNoteInput.js';
+import { createNameInput } from './input/nameInput.js';
 import { attachTurnInput } from './input/turnInput.js';
 import { loadBookFont } from './view/bookFont.js';
 import { createBookShift } from './view/bookShift.js';
@@ -112,8 +114,8 @@ export function startBook({ canvas, bookDir, onDraw }) {
     grid: PAGE_GRID,
     fontLoaded,
     nameFontLoaded,
-    writing: false,
-    plan: input.getPlan(),
+    writing: nameInput.writing,
+    plan: input.getPlan() ?? nameInput.plan,
   });
 
   /**
@@ -201,6 +203,26 @@ export function startBook({ canvas, bookDir, onDraw }) {
     requestDraw: loop.request,
   });
 
+  const screenHold = createScreenHold({
+    getLayout: () => layout,
+    relayout: () => {
+      endTurn();
+      layout = computeLayout(readScreen());
+      loop.request();
+    },
+    wait: loop.wait,
+  });
+
+  const nameInput = createNameInput({
+    canvas,
+    getTurn: () => turn,
+    getLayout: () => layout,
+    rename,
+    screenHold,
+    requestDraw: loop.request,
+    wait: loop.wait,
+  });
+
   const input = attachTurnInput({
     canvas,
     getScene: scene,
@@ -213,14 +235,16 @@ export function startBook({ canvas, bookDir, onDraw }) {
     cornerInput,
     foldListInput,
     foldNoteInput,
+    nameInput,
   });
 
   /**
    * 指が触れたときに、紙と本と指と角と一覧の動きをその場で終わらせる。めくり終わって読むページが変わったら本のずらしをなくし、
-   * 変わらなければ、ずれる途中の本を行き先にする。
+   * 変わらなければ、ずれる途中の本を行き先にする。名前を書いたあとのめくりを待っていれば、始めて終わらせる。
    * @returns {boolean} 紙か本か指か角か一覧の動きを終わらせたら（ずれていた本を戻したときを含む）true
    */
   function finishMotion() {
+    nameInput.hurry();
     const page = book?.current;
     const finished = turn?.finish() ?? false;
     const shifted = book?.current !== page ? shift.reset() : shift.finish();
@@ -234,11 +258,12 @@ export function startBook({ canvas, bookDir, onDraw }) {
   /**
    * 指の操作のほかでページや配置が変わる前に、いまの指を無視させ、めくりを終わらせて、
    * 本のずらし、指の出し入れ、覗き、角の動き、折り目の一覧をなくす。
-   * 引いている途中の紙は、めくる前に戻る。
+   * 引いている途中の紙は、めくる前に戻る。名前を書いたあとのめくりを待っていれば、始めて終わらせる。
    * @returns {boolean} 紙の動きを終わらせたか、ずれていた本を戻したか、出し入れや覗きの指、動いている角、一覧のどれかを
    *   なくしたら true
    */
   function endTurn() {
+    nameInput.hurry();
     input.cancel();
     const finished = turn?.finish() ?? false;
     const shifted = shift.reset();
@@ -251,7 +276,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
 
   /**
    * 読んだ本の状態を記録から作り、いまの本を置き換える。ページは、記録の持ち主の名前の並びに作り直す。
-   * 前の本のめくりは、呼ぶ前に終わらせる。出ている説明のメモは、ここで消す。
+   * 前の本のめくりは、呼ぶ前に終わらせる。出ている説明のメモと、書いている途中の名前は、ここで消す。
    * 作る間は onChange が呼ばれないので、読み込みだけでは記録は変わらない。
    * @param {import('./data/bookFormat.js').Book} data 読み込んだままの、整えた本
    * @param {Readonly<import('./book/bookRecord.js').SavedRecord>} [saved] 状態のもとにする記録。
@@ -259,6 +284,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
    * @returns {void}
    */
   function setBook(data, saved) {
+    nameInput.reset();
     foldNoteInput.reset();
     const record = createBookRecord(data.id, data.pages.length);
     const source = saved ?? record.saved;
@@ -279,6 +305,24 @@ export function startBook({ canvas, bookDir, onDraw }) {
   }
 
   /**
+   * 書かれた字を持ち主の名前にそろえ、違う名前なら、その名前の本に作り直して、読んでいたページ（扉）を開く。
+   * 折り目、シワ、指はなくなる。名前は、扉を開いたときの記録に残る。
+   * @param {string} text 入力欄に書かれた字
+   * @returns {number | null} 最初の項目のページ番号。そろえた名前が空か、いまと同じで、何も変えなければ null
+   */
+  function rename(text) {
+    if (!current) return null;
+    const owner = cleanOwnerName(text);
+    if (owner === '' || owner === current.owner) return null;
+    const { data } = current;
+    endTurn();
+    const reading = book.current;
+    setBook(data, renewedRecord(owner, folds.explained));
+    book.goTo(reading);
+    return pageOfNumber(data, 1);
+  }
+
+  /**
    * 本を読んで、閉じた表紙から表示する。読み終えるまでは、いまの表示のままにする。
    * 続けて呼ばれたときは、最後に呼ばれた本だけを採用する。
    * @param {string} dir 本のフォルダの場所
@@ -294,15 +338,6 @@ export function startBook({ canvas, bookDir, onDraw }) {
     loop.request();
   }
 
-  const screenHold = createScreenHold({
-    getLayout: () => layout,
-    relayout: () => {
-      endTurn();
-      layout = computeLayout(readScreen());
-      loop.request();
-    },
-    wait: loop.wait,
-  });
   watchScreen(screenHold.changed);
   loop.request();
   openBook(bookDir);
