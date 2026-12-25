@@ -17,12 +17,15 @@ const BLANK_PAGE = Object.freeze({ type: PAGE_KIND.BLANK });
 
 /**
  * 画像を作る条件（画面の組み立てに渡す scene をそのまま渡せる）。
- * どれかが変わると、持っている画像をすべて捨てる。
+ * layout、book、grid、fontLoaded のどれかが変わると、持っている画像をすべて捨てる。
+ * nameFontLoaded と writing は扉（TITLE）の画像だけの条件で、変わると扉の画像だけを捨てる。
  * @typedef {object} ImageSource
  * @property {import('./layout.js').Layout} layout 配置
  * @property {import('../book/bookState.js').BookState} book 本の状態（読むだけ。別の本かは参照で見分ける）
  * @property {{ chars: number, lines: number }} grid 字数・行数
  * @property {boolean} fontLoaded 本の書体を読み終えていれば true
+ * @property {boolean} nameFontLoaded 名前の書体を読み終えていれば true
+ * @property {boolean} writing 名前を書いている間は true
  */
 
 /**
@@ -42,6 +45,10 @@ export function createPageImages() {
   let builtBook = null;
   /** images を作ったときの、本のほかの条件 */
   let builtFor = '';
+  /** @type {Set<string>} 持っている画像のうち、扉の画像の鍵 */
+  const titleKeys = new Set();
+  /** 扉の画像を作ったときの、扉の画像だけの条件 */
+  let builtTitleFor = '';
 
   /**
    * 画像を1枚捨てて、記憶を返す。
@@ -51,6 +58,7 @@ export function createPageImages() {
   function discard(key) {
     images.get(key).width = 0;
     images.delete(key);
+    titleKeys.delete(key);
   }
 
   /**
@@ -59,13 +67,18 @@ export function createPageImages() {
    * @param {string} key 画像の鍵
    * @returns {HTMLCanvasElement | undefined} 持っている画像
    */
-  function use({ layout, book, grid, fontLoaded }, key) {
+  function use({ layout, book, grid, fontLoaded, nameFontLoaded, writing }, key) {
     const { pageWidth, pageHeight, dpr, mode } = layout;
     const condition = `${pageWidth}x${pageHeight}@${dpr}:${mode}:${grid.chars}x${grid.lines}:${fontLoaded}`;
     if (book !== builtBook || condition !== builtFor) {
       for (const old of [...images.keys()]) discard(old);
       builtBook = book;
       builtFor = condition;
+    }
+    const titleCondition = `${nameFontLoaded}:${writing}`;
+    if (titleCondition !== builtTitleFor) {
+      for (const old of [...titleKeys]) discard(old);
+      builtTitleFor = titleCondition;
     }
 
     const image = images.get(key);
@@ -97,16 +110,19 @@ export function createPageImages() {
       const found = use(source, key);
       if (found) return found;
 
-      const { layout, book, grid } = source;
+      const { layout, book, grid, writing } = source;
       const { pageWidth: width, pageHeight: height, dpr } = layout;
       const { canvas, ctx } = createSharpSheet(width, height, dpr);
+      const page = number === null ? BLANK_PAGE : book.pageAt(number);
       pages.draw(ctx, {
         slot: { role: 'single', x: 0, y: 0, width, height, spineSide },
         layout,
-        page: number === null ? BLANK_PAGE : book.pageAt(number),
+        page,
         grid,
+        writing,
       });
       images.set(key, canvas);
+      if (page.type === PAGE_KIND.TITLE) titleKeys.add(key);
       if (images.size > MAX_IMAGES) discard(images.keys().next().value);
       return canvas;
     },

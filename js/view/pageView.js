@@ -9,6 +9,7 @@ import { gridMetrics, NUMBER_EM, TEXT_AREA } from '../core/pageSpec.js';
 import { drawCover } from './coverView.js';
 import { INK } from './inkColor.js';
 import { createPaperView } from './paperView.js';
+import { drawTitlePage } from './titlePageView.js';
 import { drawGlyph, drawVerticalLines } from './verticalText.js';
 
 /**
@@ -60,7 +61,8 @@ function drawText(ctx, slot, scale, rows, grid) {
  *     slot: import('./layout.js').Slot,
  *     layout: import('./layout.js').Layout,
  *     page: Readonly<import('../book/bookState.js').Page>,
- *     grid: { chars: number, lines: number }
+ *     grid: { chars: number, lines: number },
+ *     writing: boolean
  *   }) => void
  * }} draw は1ページ分を slot の場所に描く
  */
@@ -77,9 +79,10 @@ export function createPageView() {
      * @param {import('./layout.js').Layout} target.layout 配置
      * @param {Readonly<import('../book/bookState.js').Page>} target.page 描くページ
      * @param {{ chars: number, lines: number }} target.grid 字数・行数
+     * @param {boolean} target.writing 名前を書いている間は true（扉の名前を描かない）
      * @returns {void}
      */
-    draw(ctx, { slot, layout, page, grid }) {
+    draw(ctx, { slot, layout, page, grid, writing }) {
       if (page.type === PAGE_KIND.COVER) {
         drawCover(ctx, { slot, layout, page });
         return;
@@ -98,6 +101,8 @@ export function createPageView() {
         drawText(ctx, slot, layout.scale, breakLines(page.text, grid.chars), grid);
       } else if (page.type === PAGE_KIND.ITEM) {
         drawText(ctx, slot, layout.scale, page.lines, grid);
+      } else if (page.type === PAGE_KIND.TITLE) {
+        drawTitlePage(ctx, { slot, layout, page, writing });
       }
       ctx.restore();
     },

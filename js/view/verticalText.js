@@ -12,13 +12,14 @@ import { BASELINE_SHIFT, glyphRuleOf } from './glyphRules.js';
  * @param {number} cx マスの中心の横の位置（CSS ピクセル）
  * @param {number} cy マスの中心の縦の位置（CSS ピクセル）
  * @param {number} em 文字の大きさ（CSS ピクセル）
+ * @param {(sizePx: number) => string} [fontOf] 書体の指定を作る関数（省くと本の書体）
  * @returns {void}
  */
-export function drawGlyph(ctx, ch, cx, cy, em) {
+export function drawGlyph(ctx, ch, cx, cy, em, fontOf = bookFontOf) {
   const rule = glyphRuleOf(ch);
 
   ctx.save();
-  ctx.font = bookFontOf(em);
+  ctx.font = fontOf(em);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   ctx.translate(cx + rule.dx * em, cy + rule.dy * em);

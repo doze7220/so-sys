@@ -99,6 +99,8 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
  * @property {Readonly<import('./foldNote.js').ActiveNote> | null} note 説明のメモ（なければ null）
  * @property {{ chars: number, lines: number }} grid 字数・行数
  * @property {boolean} fontLoaded 本の書体を読み終えていれば true
+ * @property {boolean} nameFontLoaded 名前の書体を読み終えていれば true
+ * @property {boolean} writing 名前を書いている間は true
  * @property {Readonly<import('../book/pageTurn.js').TurnPlan> | null} plan これから引き始めるかもしれない紙（なければ null）。
  *   画像を先に作るためだけに使う。いま読んでいるページと layout の mode で作ったものだけを渡す
  */

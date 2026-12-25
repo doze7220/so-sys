@@ -8,6 +8,7 @@ import { createBookRecord } from './book/bookRecord.js';
 import { createBookState } from './book/bookState.js';
 import { createPageTurn } from './book/pageTurn.js';
 import { createLoop } from './core/loop.js';
+import { PAGE_KIND } from './core/pageKind.js';
 import { PAGE_GRID } from './core/pageSpec.js';
 import { createFreshRng } from './core/rng.js';
 import { loadBook } from './data/bookLoader.js';
@@ -24,6 +25,7 @@ import { createFingerSlide } from './view/fingerSlide.js';
 import { createFoldList } from './view/foldList.js';
 import { createFoldNote } from './view/foldNote.js';
 import { computeLayout, readScreen, watchScreen } from './view/layout.js';
+import { loadNameFont } from './view/nameFont.js';
 import { createScreenView } from './view/screenView.js';
 
 /**
@@ -74,6 +76,10 @@ export function startBook({ canvas, bookDir, onDraw }) {
 
   /** 本の書体を読み終えたら true */
   let fontLoaded = false;
+  /** 名前の書体を読み終えたら true */
+  let nameFontLoaded = false;
+  /** 名前の書体の読み込みを始めたら true */
+  let nameFontRequested = false;
 
   const screen = createScreenView(canvas);
   const shift = createBookShift();
@@ -101,8 +107,26 @@ export function startBook({ canvas, bookDir, onDraw }) {
     note: note.active,
     grid: PAGE_GRID,
     fontLoaded,
+    nameFontLoaded,
+    writing: false,
     plan: input.getPlan(),
   });
+
+  /**
+   * 扉が開いていて、名前の書体をまだ読み込んでいなければ、読み込みを始める（始めるのは1回だけ）。
+   * 閉じた表紙の current も扉のページ番号になるので、開いていることも条件にする。
+   * @returns {void}
+   */
+  function requestNameFont() {
+    if (nameFontRequested || !book || book.closed !== null) return;
+    if (book.pageAt(book.current).type !== PAGE_KIND.TITLE) return;
+    nameFontRequested = true;
+    loadNameFont().then((loaded) => {
+      if (!loaded) return;
+      nameFontLoaded = true;
+      loop.request();
+    });
+  }
 
   /**
    * 紙と本と指と角と折り目の一覧と説明のメモの動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
@@ -116,6 +140,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
     const page = book?.current;
     const turning = turn?.advance(dt) ?? false;
     if (book?.current !== page) shift.reset();
+    requestNameFont();
     const shifting = shift.advance(dt);
     const sliding = slide.advance(dt);
     const peeking = peek.advance(dt);
