@@ -39,7 +39,7 @@ const BOARD_EDGE_RATIO = 0.012;
  */
 
 /**
- * 描く紙と、置く場所。長さと位置はすべて画素。
+ * 描く紙と、置く場所。長さと位置はすべて画面の画素（画像の画素ではない。画像は、ページの大きさとの比で切り出す）。
  * @typedef {object} Leaf
  * @property {number} progress 進み具合（0〜1）
  * @property {number} speed 紙の速さ（ページの幅/秒。progress が増える向きが正）
@@ -48,7 +48,9 @@ const BOARD_EDGE_RATIO = 0.012;
  * @property {import('./stackView.js').Stack} stack 動いている紙を重ねた厚みの形
  * @property {number} dpr CSS ピクセル1つあたりの画面の画素数
  * @property {HTMLCanvasElement} front 表のページの画像（綴じ目は右）
- * @property {HTMLCanvasElement} back 裏のページの画像（綴じ目は左。大きさは表と同じ）
+ * @property {HTMLCanvasElement} back 裏のページの画像（綴じ目は左。細かさは表と違ってよい）
+ * @property {number} width ページの幅
+ * @property {number} height ページの高さ
  * @property {{ front: import('./cornerPlace.js').PoseCorner | null,
  *   back: import('./cornerPlace.js').PoseCorner | null }} corners 紙の表と裏の角の見え方
  * @property {boolean} backed 角の欠けの向こうに、束の次の紙か板があれば true（輪郭を欠かさない）
@@ -120,7 +122,7 @@ function facing(points, front) {
  */
 function notchedStations(leaf, stations, { front, from, to }, amount) {
   const { cornerSize: size } = leaf;
-  const { width, height } = leaf.front;
+  const { width, height } = leaf;
   const [, [a], [tau]] = cutShape(size, amount);
   const added = [width - a, width - tau]
     .filter((u) => u > stations[from].u && u < stations[to].u)
@@ -169,18 +171,20 @@ function traceSegment(ctx, face, front, spine, center) {
  */
 function drawBand(ctx, leaf, front, inner, outer, spine, center) {
   const image = front ? leaf.front : leaf.back;
-  // 画像の1画素が、画面で横に何画素になるか（左向きが正）
+  // ページの1画素が、画面で横に何画素になるか（左向きが正）
   const stretch = (outer.x - inner.x) / (outer.u - inner.u);
   // 重ねる分は、切り出す範囲も同じ割合で広げる（置く側だけを広げると、文字が横に伸びる）
-  const end = Math.min(image.width, outer.u + OVERLAP_PIXELS / Math.abs(stretch));
+  const end = Math.min(leaf.width, outer.u + OVERLAP_PIXELS / Math.abs(stretch));
   const endX = outer.x + stretch * (end - outer.u);
   const height = Math.max(inner.height, outer.height);
+  // ページの1画素が、画像で何画素になるか（細かい絵は 1）
+  const detail = image.width / leaf.width;
 
   ctx.drawImage(
     image,
-    front ? image.width - end : inner.u,
+    (front ? leaf.width - end : inner.u) * detail,
     0,
-    end - inner.u,
+    (end - inner.u) * detail,
     image.height,
     spine - (front ? endX : inner.x),
     center - height / 2,
@@ -254,7 +258,7 @@ function shadeSegment(ctx, points, front, spine, center) {
  * @returns {import('./cornerView.js').CornerToScreen} 画面の位置に直す関数
  */
 function leafToScreen(leaf, stations, front, spine, center) {
-  const { width, height } = leaf.front;
+  const { width, height } = leaf;
   return (d, v) => {
     const point = leafPoint(stations, width - d);
     return [
@@ -279,7 +283,7 @@ function drawCutBelow(ctx, leaf, spine, lifted) {
   const corner = front ? corners.front : corners.back;
   if (backed || !over || !corner || corner.amount <= 0 || lifted >= 1) return;
 
-  const { width, height } = leaf.front;
+  const { width, height } = leaf;
   // 紙の外の端から内側へ向かう向き
   const inward = front ? 1 : -1;
   const edge = spine - inward * width;
@@ -325,7 +329,7 @@ function drawSegment(ctx, leaf, stations, segment, spine, center) {
     drawBand(ctx, leaf, front, points[i], points[i + 1], spine, center);
   }
   // 角のある所を含まない区間には描かない（別の区間の上に重なるため）
-  if (corner && stations[segment.to].u > leaf.front.width - leaf.cornerSize) {
+  if (corner && stations[segment.to].u > leaf.width - leaf.cornerSize) {
     drawCorner(ctx, corner, leafToScreen(leaf, stations, front, spine, center), leaf.cornerSize);
   }
   shadeSegment(ctx, points, front, spine, center);
@@ -348,9 +352,9 @@ function drawSegment(ctx, leaf, stations, segment, spine, center) {
  * @returns {void}
  */
 export function drawLeaf(ctx, leaf) {
-  const { progress, speed, sheets, rigid, stack, dpr, front, top, exit } = leaf;
-  const { width, height } = front;
-  const count = Math.min(MAX_BANDS, Math.ceil(width / BAND_PIXELS));
+  const { progress, speed, sheets, rigid, stack, dpr, front, back, width, height, top, exit } = leaf;
+  // 帯の数は、粗いほうの絵に合わせる
+  const count = Math.min(MAX_BANDS, Math.ceil(Math.min(front.width, back.width) / BAND_PIXELS));
   // 端の帯の幅（drawStack が、いちばん外の線を置く位置）
   const thickness = Math.round((stack.lines.at(-1)?.offset ?? 0) * dpr);
   const stations = leafShape({

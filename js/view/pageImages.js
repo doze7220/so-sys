@@ -1,13 +1,39 @@
 /**
- * @file ページ1枚分の画像（紙と中身）を作り、枚数を限って使い回す。
+ * @file ページ1枚分の画像（紙と中身。細かい絵と小さい絵）を作り、枚数を限って使い回す。
  */
 
 import { PAGE_KIND } from '../core/pageKind.js';
 import { createPageView } from './pageView.js';
 import { createSharpSheet } from './texture.js';
 
-/** 持っておく画像の枚数の上限。見開きの今・次・前の6枚と、無地の2枚 */
-const MAX_IMAGES = 8;
+/** 小さい絵の幅（画素）。細かい絵の幅がこれ以下の画面では、小さい絵も細かい絵と同じ画素数になる */
+const SMALL_WIDTH = 360;
+
+/*
+ * 持っておく画像の枚数の上限。記憶の量は1画素4バイトで、ページの幅 368px・画素密度 3 の画面の値。
+ * - 細かい絵（片面）：1枚 約6.9MB。8枚で約55MB
+ * - 細かい絵（見開き。横持ち）：1枚 約3.5MB。11枚で約38MB
+ * - 小さい絵：360 × 508 画素で1枚 約0.73MB。96枚で約70MB（44ページの本の全部では約32MB）
+ */
+
+/**
+ * 細かい絵の上限。片面は今・次・前の3枚と、行き先と最後に倒れる紙の2枚、見開きは今・次・前の6枚と行き先の2枚と
+ * 最後に倒れる紙の1枚に、それぞれ無地の2枚を足した数が入る。
+ */
+const MAX_FINE = Object.freeze({ single: 8, spread: 11 });
+
+/** 小さい絵の上限。続けてめくる1回の動きの最大（45回分の紙の、表と裏）が入る数 */
+const MAX_SMALL = 96;
+
+/**
+ * 持っておける画像の枚数の上限。作る画像の一覧は、この枚数で切る。
+ * @param {import('./layout.js').Layout['mode']} mode 見開きか片面か
+ * @param {boolean} small 小さい絵なら true
+ * @returns {number} 枚数
+ */
+export function imageLimit(mode, small) {
+  return small ? MAX_SMALL : MAX_FINE[mode];
+}
 
 /**
  * 紙の無地の面に描くページ。
@@ -29,58 +55,79 @@ const BLANK_PAGE = Object.freeze({ type: PAGE_KIND.BLANK });
  */
 
 /**
- * ページの画像の置き場を作る。画像の画素数は、ページの大きさに dpr を掛けた数。
- * 画像は、画素の整数の位置へ等倍で置いて使う。
- * 受け取った画像は、あとの呼び出しで捨てられる（幅が 0 になる）ことがあるので、持ち続けずにすぐ描く。
+ * ページの画像の置き場を作る。細かい絵の画素数は、ページの大きさに dpr を掛けた数で、
+ * 小さい絵は幅を SMALL_WIDTH に抑えた数。2つは別々に数えて持つ。
+ * 画像は、画素の整数の位置へ、細かい絵の画素数の幅と高さを指定して置いて使う（細かい絵は等倍になる）。
+ * 受け取った画像は、あとの呼び出しで画像を作ると捨てられる（幅が 0 になる）ことがあるので、持ち続けずにすぐ描く。
  * @returns {{
- *   get: (source: ImageSource, number: number | null, spineSide: 'left' | 'right') => HTMLCanvasElement,
- *   keep: (source: ImageSource, number: number | null, spineSide: 'left' | 'right') => boolean
+ *   get: (source: ImageSource, number: number | null, spineSide: 'left' | 'right',
+ *     small?: boolean) => HTMLCanvasElement,
+ *   keep: (source: ImageSource, number: number | null, spineSide: 'left' | 'right',
+ *     small?: boolean) => boolean
  * }} get は画像を返す（なければ作る）。keep は画像があるかを答える（作らない）
  */
 export function createPageImages() {
   const pages = createPageView();
-  /** @type {Map<string, HTMLCanvasElement>} 持っている画像。最後に使った順（古いものが先頭） */
-  const images = new Map();
-  /** @type {import('../book/bookState.js').BookState | null} images を作ったときの本 */
+
+  /**
+   * 1つの細かさの画像の置き場。
+   * @typedef {object} Store
+   * @property {Map<string, HTMLCanvasElement>} images 持っている画像。最後に使った順（古いものが先頭）
+   * @property {Set<string>} titleKeys 持っている画像のうち、扉の画像の鍵
+   */
+
+  /**
+   * 空の置き場を作る。
+   * @returns {Store} 置き場
+   */
+  const createStore = () => ({ images: new Map(), titleKeys: new Set() });
+  const fine = createStore();
+  const smalls = createStore();
+  /** @type {import('../book/bookState.js').BookState | null} 持っている画像を作ったときの本 */
   let builtBook = null;
-  /** images を作ったときの、本のほかの条件 */
+  /** 持っている画像を作ったときの、本のほかの条件 */
   let builtFor = '';
-  /** @type {Set<string>} 持っている画像のうち、扉の画像の鍵 */
-  const titleKeys = new Set();
   /** 扉の画像を作ったときの、扉の画像だけの条件 */
   let builtTitleFor = '';
 
   /**
    * 画像を1枚捨てて、記憶を返す。
+   * @param {Store} store 置き場
    * @param {string} key 画像の鍵
    * @returns {void}
    */
-  function discard(key) {
+  function discard({ images, titleKeys }, key) {
     images.get(key).width = 0;
     images.delete(key);
     titleKeys.delete(key);
   }
 
   /**
-   * 条件が変わっていたら、すべて捨てる。あれば、いちばん最近使ったことにして返す。
+   * 条件が変わっていたら、2つの細かさの画像をすべて捨てる。あれば、いちばん最近使ったことにして返す。
    * @param {ImageSource} source 画像を作る条件
+   * @param {Store} store 置き場
    * @param {string} key 画像の鍵
    * @returns {HTMLCanvasElement | undefined} 持っている画像
    */
-  function use({ layout, book, grid, fontLoaded, nameFontLoaded, writing }, key) {
+  function use({ layout, book, grid, fontLoaded, nameFontLoaded, writing }, store, key) {
     const { pageWidth, pageHeight, dpr, mode } = layout;
     const condition = `${pageWidth}x${pageHeight}@${dpr}:${mode}:${grid.chars}x${grid.lines}:${fontLoaded}`;
     if (book !== builtBook || condition !== builtFor) {
-      for (const old of [...images.keys()]) discard(old);
+      for (const each of [fine, smalls]) {
+        for (const old of [...each.images.keys()]) discard(each, old);
+      }
       builtBook = book;
       builtFor = condition;
     }
     const titleCondition = `${nameFontLoaded}:${writing}`;
     if (titleCondition !== builtTitleFor) {
-      for (const old of [...titleKeys]) discard(old);
+      for (const each of [fine, smalls]) {
+        for (const old of [...each.titleKeys]) discard(each, old);
+      }
       builtTitleFor = titleCondition;
     }
 
+    const { images } = store;
     const image = images.get(key);
     if (image) {
       images.delete(key);
@@ -99,20 +146,24 @@ export function createPageImages() {
 
   return {
     /**
-     * ページの画像を返す。なければ作り、上限を超えた分は、使っていないものから捨てる。
+     * ページの画像を返す。なければ作り、同じ細かさの上限を超えた分は、使っていないものから捨てる。
      * @param {ImageSource} source 画像を作る条件
      * @param {number | null} number ページ番号（無地は null）
      * @param {'left' | 'right'} spineSide ページのどちら側が綴じ目か
+     * @param {boolean} [small] 小さい絵なら true
      * @returns {HTMLCanvasElement} 画像
      */
-    get(source, number, spineSide) {
+    get(source, number, spineSide, small = false) {
+      const store = small ? smalls : fine;
       const key = keyOf(number, spineSide);
-      const found = use(source, key);
+      const found = use(source, store, key);
       if (found) return found;
 
       const { layout, book, grid, writing } = source;
-      const { pageWidth: width, pageHeight: height, dpr } = layout;
-      const { canvas, ctx } = createSharpSheet(width, height, dpr);
+      const { pageWidth: width, pageHeight: height, dpr, mode } = layout;
+      const { canvas, ctx } = createSharpSheet(
+        width, height, small ? Math.min(dpr, SMALL_WIDTH / width) : dpr,
+      );
       const page = number === null ? BLANK_PAGE : book.pageAt(number);
       pages.draw(ctx, {
         slot: { role: 'single', x: 0, y: 0, width, height, spineSide },
@@ -121,9 +172,11 @@ export function createPageImages() {
         grid,
         writing,
       });
-      images.set(key, canvas);
-      if (page.type === PAGE_KIND.TITLE) titleKeys.add(key);
-      if (images.size > MAX_IMAGES) discard(images.keys().next().value);
+      store.images.set(key, canvas);
+      if (page.type === PAGE_KIND.TITLE) store.titleKeys.add(key);
+      if (store.images.size > imageLimit(mode, small)) {
+        discard(store, store.images.keys().next().value);
+      }
       return canvas;
     },
 
@@ -132,10 +185,11 @@ export function createPageImages() {
      * @param {ImageSource} source 画像を作る条件
      * @param {number | null} number ページ番号（無地は null）
      * @param {'left' | 'right'} spineSide ページのどちら側が綴じ目か
+     * @param {boolean} [small] 小さい絵なら true
      * @returns {boolean} 画像があれば true
      */
-    keep(source, number, spineSide) {
-      return use(source, keyOf(number, spineSide)) !== undefined;
+    keep(source, number, spineSide, small = false) {
+      return use(source, small ? smalls : fine, keyOf(number, spineSide)) !== undefined;
     },
   };
 }
