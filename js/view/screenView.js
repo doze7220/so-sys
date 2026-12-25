@@ -89,6 +89,8 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
  * @property {Readonly<import('./fingerSlide.js').ActiveSlide> | null} slide 出し入れしている指（していなければ null）
  * @property {Readonly<import('./fingerPeek.js').ActivePeek> | null} peek 覗いている指（覗いていなければ null）
  * @property {ReadonlyArray<number>} fingers 指を挟んだページの番号（本がなければ空の並び）
+ * @property {import('../book/bookFolds.js').BookFolds | null} folds 折り目とシワの状態（読むだけ。本がなければ null）
+ * @property {Readonly<import('./cornerMotion.js').ActiveCorner> | null} corner 動いている途中の角（なければ null）
  * @property {{ chars: number, lines: number }} grid 字数・行数
  * @property {boolean} fontLoaded 本の書体を読み終えていれば true
  * @property {Readonly<import('../book/pageTurn.js').TurnPlan> | null} plan これから引き始めるかもしれない紙（なければ null）。
