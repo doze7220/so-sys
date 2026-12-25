@@ -1,6 +1,6 @@
 /**
  * @file 画面全体（机、本の下の影、本の厚み、各ページ、ページの角、指しおりの指、浮いている紙、
- * 折り目の一覧）を1枚のキャンバスに組み立てて描く。
+ * 説明のメモ、折り目の一覧）を1枚のキャンバスに組み立てて描く。
  */
 
 import { bundleFaces, openSheets } from '../book/sheetOrder.js';
@@ -10,6 +10,7 @@ import { drawCorner } from './cornerView.js';
 import { createDeskView } from './deskView.js';
 import { createFingerView } from './fingerView.js';
 import { drawFoldList } from './foldListView.js';
+import { drawFoldNote } from './foldNoteView.js';
 import { drawLeaf } from './leafView.js';
 import { createPageImages } from './pageImages.js';
 import { drawStack } from './stackView.js';
@@ -95,6 +96,7 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
  * @property {import('../book/bookFolds.js').BookFolds | null} folds 折り目とシワの状態（読むだけ。本がなければ null）
  * @property {Readonly<import('./cornerMotion.js').ActiveCorner> | null} corner 動いている途中の角（なければ null）
  * @property {Readonly<import('./foldList.js').ActiveList> | null} list 折り目の一覧（なければ null）
+ * @property {Readonly<import('./foldNote.js').ActiveNote> | null} note 説明のメモ（なければ null）
  * @property {{ chars: number, lines: number }} grid 字数・行数
  * @property {boolean} fontLoaded 本の書体を読み終えていれば true
  * @property {Readonly<import('../book/pageTurn.js').TurnPlan> | null} plan これから引き始めるかもしれない紙（なければ null）。
@@ -285,7 +287,7 @@ export function createScreenView(canvas) {
      * 画面全体を描き直す。キャンバスの大きさも配置に合わせる。
      * ページは、画像を画素の整数の位置へ等倍で置く。
      * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、それらの角、寝ている紙に挟んだ指、
-     * 浮いている紙の影、浮いている紙、その紙の表に乗っている指、折り目の一覧。
+     * 浮いている紙の影、浮いている紙、その紙の表に乗っている指、説明のメモ、折り目の一覧。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
      * @returns {boolean} 作りきれない画像を無地で代えたら true（次のコマで描き直す）
      */
@@ -350,7 +352,8 @@ export function createScreenView(canvas) {
       }
       drawFingers(pose.fingers, true, dpr);
       ctx.restore();
-      // 一覧は本の上に開くので、最後に描く。本のずらしに合わせないため、ずらす前の配置を渡す
+      // メモと一覧は本の上に出るので、最後に、一覧を手前にして描く。本のずらしに合わせないため、ずらす前の配置を渡す
+      if (scene.note) drawFoldNote(ctx, { layout, note: scene.note });
       if (scene.list) drawFoldList(ctx, { layout, list: scene.list, pageCount: book.pageCount });
       return lacking;
     },

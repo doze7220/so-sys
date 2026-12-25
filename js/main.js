@@ -21,6 +21,7 @@ import { createCornerMotion } from './view/cornerMotion.js';
 import { createFingerPeek } from './view/fingerPeek.js';
 import { createFingerSlide } from './view/fingerSlide.js';
 import { createFoldList } from './view/foldList.js';
+import { createFoldNote } from './view/foldNote.js';
 import { computeLayout, readScreen, watchScreen } from './view/layout.js';
 import { createScreenView } from './view/screenView.js';
 
@@ -72,6 +73,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
   const peek = createFingerPeek();
   const corner = createCornerMotion();
   const list = createFoldList();
+  const note = createFoldNote();
 
   /**
    * いま画面に描くもの。
@@ -88,16 +90,17 @@ export function startBook({ canvas, bookDir, onDraw }) {
     folds,
     corner: corner.active,
     list: list.active,
+    note: note.active,
     grid: PAGE_GRID,
     fontLoaded,
     plan: input.getPlan(),
   });
 
   /**
-   * 紙と本と指と角と折り目の一覧の動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
+   * 紙と本と指と角と折り目の一覧と説明のメモの動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
    * （めくり終えた紙の位置は、ずらしていないときの位置と同じなので、絵は飛ばない）。
    * @param {number} dt 進める秒数
-   * @returns {boolean} 紙か本か指か角か一覧のどれかが、まだ動くなら true
+   * @returns {boolean} 紙か本か指か角か一覧かメモのどれかが、まだ動くなら true
    */
   function step(dt) {
     // 紙が増えるのは操作の受け取りの中だけなので、進める前を見れば、このコマのめくりが分かる
@@ -110,7 +113,8 @@ export function startBook({ canvas, bookDir, onDraw }) {
     const peeking = peek.advance(dt);
     const cornering = corner.advance(dt);
     const listing = list.advance(dt);
-    return turning || shifting || sliding || peeking || cornering || listing;
+    const noting = note.advance(dt);
+    return turning || shifting || sliding || peeking || cornering || listing || noting;
   }
 
   /**
