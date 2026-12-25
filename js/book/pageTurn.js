@@ -4,8 +4,8 @@
  */
 
 import { feel } from '../core/feel.js';
-import { aimSheets } from './grabAim.js';
-import { boardOf, turnableSheets, turnedSheets } from './sheetOrder.js';
+import { aimOffset, aimSheets } from './grabAim.js';
+import { boardOf, maxTurned, turnableSheets, turnedSheets } from './sheetOrder.js';
 
 /** @typedef {import('./bookFingers.js').BookFingers} BookFingers */
 /** @typedef {import('./bookState.js').BookState} BookState */
@@ -60,6 +60,7 @@ const STILL_SPEED = 0.02;
  * @property {Readonly<ActiveTurn> | null} active めくっている紙の、いまの写し（読み取り専用。めくっていなければ null）
  * @property {(mode: SheetMode, direction: 1 | -1, grabbed?: number) => Readonly<TurnPlan> | null} plan めくる紙を決める（めくれる紙がなければ null）
  * @property {(mode: SheetMode, page: number) => Readonly<TurnPlan> | null} planTo 指定のページまでの紙を、ずらさずに決める
+ * @property {(mode: SheetMode, page: number) => Readonly<TurnPlan> | null} planNear 指定のページの近くまでの紙を、ずらして決める
  * @property {(plan: Readonly<TurnPlan>) => boolean} begin 決めた紙を引き始める（動いている紙があれば false）
  * @property {(progress: number) => boolean} pull 引いている紙の進み具合を置き換える（変わったら true）
  * @property {(turns: boolean) => boolean} release 手を離して、倒れる動きを始める（引いていなければ false）
@@ -165,6 +166,15 @@ export function createPageTurn(book, fingers, random) {
     return Object.freeze({ mode, direction, first, end, turned: next, board, page });
   }
 
+  /**
+   * いま開いている所から移る先に選べるページかどうか。
+   * @param {number} page 移る先のページ番号
+   * @returns {boolean} 本が開いていて、page が 1〜pageCount の整数なら true
+   */
+  function isReachable(page) {
+    return !book.closed && Number.isInteger(page) && page >= 1 && page <= book.pageCount;
+  }
+
   return {
     /**
      * めくっている紙の、いまの写し。
@@ -213,7 +223,7 @@ export function createPageTurn(book, fingers, random) {
      *   指定のページがいま開いている所にあるときは null）
      */
     planTo(mode, page) {
-      if (book.closed || !Number.isInteger(page) || page < 1 || page > book.pageCount) {
+      if (!isReachable(page)) {
         return null;
       }
       const turned = book.turned(mode);
@@ -222,9 +232,28 @@ export function createPageTurn(book, fingers, random) {
     },
 
     /**
-     * plan か planTo で決めた紙を引き始める。動いている紙は終わらせないので、呼ぶ側が先に finish を呼ぶ。
+     * いま開いている所から、指定のページの近くまでの紙を決める。状態は変えない。
+     * 指定のページを開く枚数に狙いのずれ（grabAim.js の aimOffset）を足し、0〜maxTurned に丸める。
+     * 乱数を引くので、呼ぶたびに結果が変わる。1回の操作で呼ぶのは1回だけにする。
+     * @param {SheetMode} mode 紙の見せ方
+     * @param {number} page 目当てのページ番号
+     * @returns {Readonly<TurnPlan> | null} めくる紙（TurnPlan.page は null）。本が閉じているとき、
+     *   ページが 1〜pageCount の整数でないとき、ずらした先がいま開いている所のときは null
+     */
+    planNear(mode, page) {
+      if (!isReachable(page)) {
+        return null;
+      }
+      const turned = book.turned(mode);
+      const aimed = turnedSheets(mode, page) + aimOffset(random);
+      const next = Math.min(maxTurned(mode, book.pageCount), Math.max(0, aimed));
+      return next === turned ? null : planBetween(mode, turned, next, null);
+    },
+
+    /**
+     * plan、planTo、planNear のどれかで決めた紙を引き始める。動いている紙は終わらせないので、呼ぶ側が先に finish を呼ぶ。
      * 渡す値は、作ったときから読んでいるページと本の開閉が変わらない間だけ使える。
-     * @param {Readonly<TurnPlan>} plan この状態の plan か planTo が返した値
+     * @param {Readonly<TurnPlan>} plan この状態の plan、planTo、planNear のどれかが返した値
      * @returns {boolean} 引き始めたら true（動いている紙があるときは false）
      */
     begin(plan) {
