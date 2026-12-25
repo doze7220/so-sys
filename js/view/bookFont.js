@@ -8,8 +8,11 @@ const FAMILY = 'SO Book Mincho';
 /** 書体を読み込めないときと、書体にない字に使う代わりの書体 */
 const FALLBACK = '"Hiragino Mincho ProN", "Yu Mincho", "YuMincho", "Noto Serif CJK JP", "Noto Serif JP", serif';
 
-/** 書体のファイルの場所 */
-const FONT_URL = new URL('../../assets/fonts/zen-old-mincho-japanese-400-normal.woff2', import.meta.url);
+/**
+ * 書体のファイルの場所。道具（tools/makeBook.mjs）も、同じファイルの字の一覧を読むために使う
+ * （書体のファイル名は、ここにだけ書く）。
+ */
+export const FONT_URL = new URL('../../assets/fonts/zen-old-mincho-japanese-400-normal.woff2', import.meta.url);
 
 /**
  * 本の書体を読み込み、document.fonts に足す。例外は出さない。
