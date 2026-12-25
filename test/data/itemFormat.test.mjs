@@ -168,3 +168,30 @@ test('知らない項目は写さない', () => {
   ]);
   assert.deepEqual(items, [{ id: 'a', text: '本文', choices: [{ to: 'a', text: 'b' }], marks: [] }]);
 });
+
+test('page は、1〜項目の数の整数なら、そのまま持つ', () => {
+  const { items, problem } = parseItems([makeItem('a', { page: 3 }), makeItem('b'), makeItem('c', { page: 1 })]);
+  assert.equal(problem, null);
+  assert.equal(items[0].page, 3);
+  assert.equal(items[2].page, 1);
+});
+
+test('page を省いた項目は、page そのものを持たない', () => {
+  const { items } = parseItems([makeItem('a'), makeItem('b', { page: undefined })]);
+  assert.equal(Object.hasOwn(items[0], 'page'), false);
+  assert.equal(Object.hasOwn(items[1], 'page'), false);
+});
+
+test('page は、書くなら 1〜項目の数の整数でなければならない', () => {
+  for (const page of [null, 0, -1, 3, 1.5, NaN, Infinity, '1', [1]]) {
+    assertRejected([makeItem('a', { page }), makeItem('b')], /^items\[0\]（a）: page/);
+    assertRejected([makeItem('a'), makeItem('b', { page })], /^items\[1\]（b）: page/);
+  }
+});
+
+test('page が重なる項目は、後ろの項目の場所を入れて失敗する', () => {
+  assertRejected(
+    [makeItem('a', { page: 2 }), makeItem('b'), makeItem('c', { page: 2 })],
+    /^items\[2\]（c）: page が重なっている/,
+  );
+});

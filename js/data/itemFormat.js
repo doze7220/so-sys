@@ -18,6 +18,7 @@ import { isPlainObject } from './plainObject.js';
  * @property {string} text 本文（'\n' が段落の区切り）
  * @property {Choice[]} choices 選択肢の並び（ないときは空）
  * @property {string[]} marks 印の並び（MARK の値。ないときは空）
+ * @property {number} [page] 固定した番号（1〜項目の数の整数で、本の中で重ならない。固定しない項目は持たない）
  */
 
 /** 選択肢の行き先に書く、巻末を指す言葉。 */
@@ -37,7 +38,7 @@ export const MARK = Object.freeze({
 
 /**
  * 項目の並びを検査し、整える。raw は書き換えない。知らない項目は写さない。
- * 省いた choices と marks は空の並びに、省いた選択肢の text は null にする。
+ * 省いた choices と marks は空の並びに、省いた選択肢の text は null にする。省いた page は持たせない。
  * @param {unknown} raw JSON として読んだ items の値
  * @returns {{items: Item[]|null, problem: string|null}} 成功すれば items、形が違えば problem に理由の文
  */
@@ -66,9 +67,19 @@ export function parseItems(raw) {
   }
 
   const items = [];
+  const pages = new Set();
   for (let i = 0; i < raw.length; i += 1) {
-    const { id, text, choices, marks } = raw[i];
+    const { id, page, text, choices, marks } = raw[i];
     const place = `items[${i}]（${id}）`;
+    if (page !== undefined) {
+      if (!Number.isInteger(page) || page < 1 || page > raw.length) {
+        return fail(`${place}: page が 1〜${raw.length} の整数ではない`);
+      }
+      if (pages.has(page)) {
+        return fail(`${place}: page が重なっている`);
+      }
+      pages.add(page);
+    }
     if (typeof text !== 'string') {
       return fail(`${place}: text が文字列ではない`);
     }
@@ -87,7 +98,9 @@ export function parseItems(raw) {
     if (problem !== null) {
       return fail(`${place}: ${problem}`);
     }
-    items.push({ id, text, choices: parsedChoices, marks: parsedMarks });
+    const item = { id, text, choices: parsedChoices, marks: parsedMarks };
+    if (page !== undefined) item.page = page;
+    items.push(item);
   }
 
   return { items, problem: null };
