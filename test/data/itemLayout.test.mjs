@@ -1,0 +1,180 @@
+/**
+ * @file 項目のページの行の置き方（js/data/itemLayout.js）の規則を確かめる。
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { layoutItem, longestNumberLength } from '../../js/data/itemLayout.js';
+
+/**
+ * 全角の空白を、指定の数だけ並べる。
+ * @param {number} count 空白の数
+ * @returns {string} 空白の並び
+ */
+function blank(count) {
+  return '　'.repeat(count);
+}
+
+/**
+ * 作り物の項目を1つ、決まった番号で行にして、行ごとの文字列にする。
+ * 項目の番号は 3、行き先の番号は target。
+ * @param {object} item 差し替える項目（text と choices）
+ * @param {number} [target] 行き先の番号
+ * @param {number} [numberLength] 本の番号の最も長い字数
+ * @returns {string[]} 行の並び
+ */
+function layout(item, target = 14, numberLength = 2) {
+  const full = { id: 'here', text: '', choices: [], marks: [], ...item };
+  /**
+   * 項目の ID から、番号を返す。
+   * @param {string} id 項目の ID
+   * @returns {number} 番号
+   */
+  const numberOf = (id) => (id === 'here' ? 3 : target);
+  return layoutItem(full, { numberOf, numberLength }).map((line) => line.join(''));
+}
+
+test('1行目は、2字下げた項目の番号になる', () => {
+  assert.deepEqual(layout({}), ['　　三']);
+});
+
+test('行は、文字を1字ずつ並べた配列で返る', () => {
+  /**
+   * どの項目にも、番号 14 を返す。
+   * @returns {number} 番号
+   */
+  const numberOf = () => 14;
+  const lines = layoutItem(
+    { id: 'here', text: 'ab', choices: [], marks: [] },
+    { numberOf, numberLength: 2 },
+  );
+  assert.deepEqual(lines, [['　', '　', '十', '四'], ['a', 'b']]);
+});
+
+test('本文は2行目から31字で折り返し、本文のあとと選択肢の間に空いた1行がある', () => {
+  const lines = layout({
+    text: 'あ'.repeat(32),
+    choices: [{ to: 'there', text: 'い' }, { to: 'there', text: 'う' }],
+  });
+  assert.deepEqual(lines, [
+    '　　三',
+    'あ'.repeat(31),
+    'あ',
+    '',
+    `　　い${blank(25)}十四へ`,
+    '',
+    `　　う${blank(25)}十四へ`,
+  ]);
+});
+
+test('本文が空なら、本文の行はない', () => {
+  assert.deepEqual(layout({ choices: [{ to: 'there', text: null }] }), [
+    '　　三',
+    '',
+    `${blank(26)}十四へ進め`,
+  ]);
+});
+
+test('文を省いた選択肢は、下の端に「へ進め」で書く', () => {
+  assert.deepEqual(layout({ choices: [{ to: 'there', text: null }] }, 1).at(-1), `${blank(27)}一へ進め`);
+});
+
+test('選択肢の折り返した行も2字下がり、番号は最後の行の31マス目で終わる', () => {
+  const lines = layout({ choices: [{ to: 'there', text: 'い'.repeat(30) }] });
+  assert.deepEqual(lines, [
+    '　　三',
+    '',
+    `　　${'い'.repeat(29)}`,
+    `　　い${blank(25)}十四へ`,
+  ]);
+});
+
+test('巻末への選択肢には、番号が付かない', () => {
+  const lines = layout({ choices: [{ to: '巻末', text: 'い'.repeat(29) }] });
+  assert.deepEqual(lines, ['　　三', '', `　　${'い'.repeat(29)}`]);
+});
+
+test('番号の最も長い字数が2のとき、文が25字なら同じ行、26字なら次の行に番号を置く', () => {
+  assert.deepEqual(layout({ choices: [{ to: 'there', text: 'い'.repeat(25) }] }), [
+    '　　三',
+    '',
+    `　　${'い'.repeat(25)}　十四へ`,
+  ]);
+  assert.deepEqual(layout({ choices: [{ to: 'there', text: 'い'.repeat(26) }] }), [
+    '　　三',
+    '',
+    `　　${'い'.repeat(26)}`,
+    `${blank(28)}十四へ`,
+  ]);
+});
+
+test('番号の最も長い字数が1のとき、文が26字なら同じ行、27字なら次の行に番号を置く', () => {
+  assert.deepEqual(layout({ choices: [{ to: 'there', text: 'い'.repeat(26) }] }, 9, 1), [
+    '　　三',
+    '',
+    `　　${'い'.repeat(26)}　九へ`,
+  ]);
+  assert.deepEqual(layout({ choices: [{ to: 'there', text: 'い'.repeat(27) }] }, 9, 1), [
+    '　　三',
+    '',
+    `　　${'い'.repeat(27)}`,
+    `${blank(29)}九へ`,
+  ]);
+});
+
+test('番号を次の行に送るかは、実際の番号の字数ではなく、最も長い字数で決める', () => {
+  assert.deepEqual(layout({ choices: [{ to: 'there', text: 'い'.repeat(25) }] }, 1, 3), [
+    '　　三',
+    '',
+    `　　${'い'.repeat(25)}`,
+    `${blank(29)}一へ`,
+  ]);
+});
+
+test('最も長い字数が同じなら、番号が変わっても、行の数と文の位置は変わらない', () => {
+  const item = {
+    choices: [{ to: 'there', text: 'い'.repeat(24) }, { to: 'there', text: 'う'.repeat(25) }],
+  };
+  assert.deepEqual(layout(item, 1, 3), [
+    '　　三',
+    '',
+    `　　${'い'.repeat(24)}${blank(3)}一へ`,
+    '',
+    `　　${'う'.repeat(25)}`,
+    `${blank(29)}一へ`,
+  ]);
+  assert.deepEqual(layout(item, 99, 3), [
+    '　　三',
+    '',
+    `　　${'い'.repeat(24)}　九十九へ`,
+    '',
+    `　　${'う'.repeat(25)}`,
+    `${blank(27)}九十九へ`,
+  ]);
+});
+
+test('句読点をぶら下げた行には番号を置かず、次の行に置く', () => {
+  const text = `${'い'.repeat(29)}。`;
+  assert.deepEqual(layout({ choices: [{ to: 'there', text }] }), [
+    '　　三',
+    '',
+    `　　${text}`,
+    `${blank(28)}十四へ`,
+  ]);
+});
+
+test('1ページの13行を超えても、切らずに全部返す', () => {
+  const choices = Array.from({ length: 7 }, () => ({ to: 'there', text: null }));
+  const lines = layout({ choices });
+  assert.equal(lines.length, 15);
+  assert.equal(lines[14], `${blank(26)}十四へ進め`);
+});
+
+test('番号の最も長い字数は、1からその数までの漢数字の字数の最大になる', () => {
+  const cases = [
+    [0, 0], [1, 1], [9, 1], [10, 1], [11, 2], [20, 2], [21, 3], [40, 3], [100, 3], [400, 5],
+  ];
+  for (const [count, expected] of cases) {
+    assert.equal(longestNumberLength(count), expected, `count = ${count}`);
+  }
+});

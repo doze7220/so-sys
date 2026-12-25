@@ -1,0 +1,98 @@
+/**
+ * @file 項目の番号・本文・選択肢・行き先の番号を、1ページの行のどこに置くかを決める。
+ */
+
+import { toKanjiNumber } from '../core/kanjiCount.js';
+import { breakLines } from '../core/lineBreak.js';
+import { PAGE_GRID } from '../core/pageSpec.js';
+import { ENDING } from './itemFormat.js';
+
+/** 空いたマスを埋める文字 */
+const BLANK = '　';
+
+/** 項目の番号の行と、選択肢の行の、字下げの字数 */
+const INDENT = 2;
+
+/** 選択肢の文と、行き先の番号の間に、最低限空ける字数 */
+const GAP = 1;
+
+/** 行き先の番号のあとに付ける言葉 */
+const TO = 'へ';
+
+/** 文を省いた選択肢の、行き先の番号のあとに付ける言葉 */
+const GO_TO = 'へ進め';
+
+/**
+ * 行の後ろを空白で埋め、下の端（1行の最後のマス）で終わるように言葉を置く。
+ * @param {string[]} line 行の上の側の文字（書き換えない）
+ * @param {string} label 下の端に置く言葉
+ * @returns {string[]} 1行の字数の行
+ */
+function placeAtBottom(line, label) {
+  const chars = Array.from(label);
+  const space = PAGE_GRID.chars - line.length - chars.length;
+  return [...line, ...Array(space).fill(BLANK), ...chars];
+}
+
+/**
+ * 選択肢1つ分の行を作る。
+ * 行き先の番号が文の最後の行に入るかは、numberLength だけで決め、実際の番号の字数を使わない。
+ * @param {import('./itemFormat.js').Choice} choice 選択肢
+ * @param {(id: string) => number} numberOf 項目の ID から番号を返す関数
+ * @param {number} numberLength 本の番号のうち最も長い漢数字の字数
+ * @returns {string[][]} 選択肢の行の並び（前の空いた行は含まない）
+ */
+function layoutChoice(choice, numberOf, numberLength) {
+  if (choice.text === null) {
+    return [placeAtBottom([], toKanjiNumber(numberOf(choice.to)) + GO_TO)];
+  }
+
+  const lines = breakLines(choice.text, PAGE_GRID.chars - INDENT)
+    .map((line) => [...Array(INDENT).fill(BLANK), ...line]);
+  if (choice.to === ENDING) return lines;
+
+  const label = toKanjiNumber(numberOf(choice.to)) + TO;
+  const last = lines[lines.length - 1];
+  if (last.length + GAP + numberLength + TO.length <= PAGE_GRID.chars) {
+    lines[lines.length - 1] = placeAtBottom(last, label);
+  } else {
+    lines.push(placeAtBottom([], label));
+  }
+  return lines;
+}
+
+/**
+ * 項目1つを、1ページの行の並びにする。
+ * 番号・本文・空いた行・選択肢・行き先の番号の置き場所は、ここだけで決める。
+ * 描く側と道具は、この結果を使い、行をほかで数え直さない。
+ * 項目の番号はあとで本の持ち主によって変わるため、行の数と文の位置は番号で変えない。
+ * そのため、行き先の番号が1行に入るかは、実際の番号ではなく numberLength で決める。
+ * 1ページの行数を超えても切らずに返す（はみ出した行を数えられるようにする）。
+ * @param {import('./itemFormat.js').Item} item 項目（書き換えない）
+ * @param {object} numbering 番号の付け方
+ * @param {(id: string) => number} numbering.numberOf 項目の ID から番号（1〜9999）を返す関数
+ * @param {number} numbering.numberLength 本の番号のうち最も長い漢数字の字数（longestNumberLength の値）。実際の番号の字数より小さい値を渡してはならない（例外になることがある）
+ * @returns {string[][]} 上から並べた行。各行は文字の配列（空いた行は空の配列）
+ */
+export function layoutItem(item, { numberOf, numberLength }) {
+  const heading = [...Array(INDENT).fill(BLANK), ...toKanjiNumber(numberOf(item.id))];
+  const body = item.text === '' ? [] : breakLines(item.text, PAGE_GRID.chars);
+  const choices = item.choices.flatMap(
+    (choice) => [[], ...layoutChoice(choice, numberOf, numberLength)],
+  );
+  return [heading, ...body, ...choices];
+}
+
+/**
+ * 1〜count の番号を漢数字にしたときの、最も長い字数を求める。
+ * 漢数字の字数は数の大きさの順にならないので、すべての番号を調べる。1冊につき1回呼び、値を渡して使う。
+ * @param {number} count 本の項目の数（0〜9999 の整数）
+ * @returns {number} 最も長い字数（count が 0 なら 0）
+ */
+export function longestNumberLength(count) {
+  let longest = 0;
+  for (let n = 1; n <= count; n += 1) {
+    longest = Math.max(longest, toKanjiNumber(n).length);
+  }
+  return longest;
+}
