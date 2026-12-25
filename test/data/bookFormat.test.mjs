@@ -1,0 +1,209 @@
+/**
+ * @file 本のデータの検査と整え方（js/data/bookFormat.js）の規則を確かめる。
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { emptyBook, parseBook } from '../../js/data/bookFormat.js';
+import sample40 from '../../books/sample-40/book.json' with { type: 'json' };
+import sample400 from '../../books/sample-400/book.json' with { type: 'json' };
+import sampleEmpty from '../../books/sample-empty/book.json' with { type: 'json' };
+
+/**
+ * 検査を通る、作り物の本のデータを作る。
+ * @param {object} [overrides] 差し替える項目
+ * @returns {object} 本のデータ
+ */
+function makeRaw(overrides = {}) {
+  return { id: 'test', pages: [], ...overrides };
+}
+
+/**
+ * 番号だけのページを並べた、作り物のページの並びを作る。
+ * @param {number} count ページ数
+ * @returns {{type: string, number: number}[]} ページの並び
+ */
+function numberPages(count) {
+  return Array.from({ length: count }, (_, i) => ({ type: 'number', number: i + 1 }));
+}
+
+/**
+ * 値と、その中の値をすべて凍結する。
+ * @param {unknown} value 凍結する値
+ * @returns {unknown} 渡した値
+ */
+function deepFreeze(value) {
+  if (typeof value === 'object' && value !== null) {
+    Object.values(value).forEach(deepFreeze);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+/**
+ * 検査が失敗し、理由の文が指定の形であることを確かめる。
+ * @param {unknown} raw 本のデータ
+ * @param {RegExp} pattern 理由の文に含まれるはずの形
+ * @returns {void}
+ */
+function assertRejected(raw, pattern) {
+  const { book, problem } = parseBook(raw);
+  assert.equal(book, null);
+  assert.equal(typeof problem, 'string');
+  assert.match(problem, pattern);
+}
+
+test('オブジェクトでない値は、本にならない', () => {
+  for (const raw of [undefined, null, 0, 1, '', '本', true, [], [makeRaw()]]) {
+    assertRejected(raw, /オブジェクト/);
+  }
+});
+
+test('id は空でない文字列でなければならない', () => {
+  for (const id of [undefined, null, '', 1, ['a']]) {
+    assertRejected(makeRaw({ id }), /id/);
+  }
+  assert.equal(parseBook(makeRaw({ id: 'a' })).book.id, 'a');
+});
+
+test('title は省くと null になり、書くなら文字列でなければならない', () => {
+  assert.equal(parseBook(makeRaw()).book.title, null);
+  assert.equal(parseBook(makeRaw({ title: '' })).book.title, '');
+  assert.equal(parseBook(makeRaw({ title: '作り物' })).book.title, '作り物');
+  for (const title of [null, 0, 1, ['a'], {}]) {
+    assertRejected(makeRaw({ title }), /title/);
+  }
+});
+
+test('cover は省けて、書くならオブジェクトでなければならない', () => {
+  assert.deepEqual(parseBook(makeRaw()).book.cover, { leather: null });
+  assert.deepEqual(parseBook(makeRaw({ cover: {} })).book.cover, { leather: null });
+  for (const cover of [null, 0, '#123456', []]) {
+    assertRejected(makeRaw({ cover }), /cover/);
+  }
+});
+
+test('革の色は # と16進数6桁の文字列だけを受け付ける', () => {
+  for (const leather of ['#000000', '#09afAF', '#FFFFFF']) {
+    assert.deepEqual(parseBook(makeRaw({ cover: { leather } })).book.cover, { leather });
+  }
+  const invalid = [null, 0x123456, '', '123456', '#12345', '#1234567', '#12345g', ' #123456', '#123456 ', 'red'];
+  for (const leather of invalid) {
+    assertRejected(makeRaw({ cover: { leather } }), /leather/);
+  }
+});
+
+test('pages は配列でなければならない', () => {
+  for (const pages of [undefined, null, 0, 'abc', {}]) {
+    assertRejected(makeRaw({ pages }), /pages/);
+  }
+});
+
+test('ページがオブジェクトでないと、何ページ目かを理由の文に入れて失敗する', () => {
+  for (const page of [null, 0, 'number', []]) {
+    assertRejected(makeRaw({ pages: [...numberPages(1), page] }), /^pages\[1\]（2ページ目）.*オブジェクト/);
+  }
+  assertRejected(makeRaw({ pages: [null] }), /^pages\[0\]（1ページ目）/);
+});
+
+test('number のページの番号は、1以上の整数でなければならない', () => {
+  for (const number of [1, 2, 1000]) {
+    const { book } = parseBook(makeRaw({ pages: [{ type: 'number', number }] }));
+    assert.deepEqual(book.pages[0], { type: 'number', number });
+  }
+  for (const number of [undefined, null, 0, -1, 1.5, '1', Number.NaN, Number.POSITIVE_INFINITY]) {
+    assertRejected(makeRaw({ pages: [{ type: 'number', number }] }), /^pages\[0\].*number/);
+  }
+});
+
+test('text のページの本文は、文字列でなければならない', () => {
+  for (const text of ['', '一行目\n二行目']) {
+    const { book } = parseBook(makeRaw({ pages: [{ type: 'text', text }] }));
+    assert.deepEqual(book.pages[0], { type: 'text', text });
+  }
+  for (const text of [undefined, null, 0, ['a']]) {
+    assertRejected(makeRaw({ pages: [{ type: 'text', text }] }), /^pages\[0\].*text/);
+  }
+});
+
+test('本のファイルに書けない種類と、知らない種類のページは、失敗する', () => {
+  for (const type of [undefined, '', 'Number', 'picture', 'blank', 'endpaper', 'cover']) {
+    assertRejected(makeRaw({ pages: [{ type, number: 1, text: 'a' }] }), /^pages\[0\].*type/);
+  }
+});
+
+test('ページ数が奇数のときは、末尾に白いページが1枚足される', () => {
+  for (const [count, expected] of [[1, 2], [3, 4], [5, 6]]) {
+    const { book, problem } = parseBook(makeRaw({ pages: numberPages(count) }));
+    assert.equal(problem, null);
+    assert.equal(book.pages.length, expected);
+    assert.deepEqual(book.pages[count - 1], { type: 'number', number: count });
+    assert.deepEqual(book.pages[count], { type: 'blank' });
+  }
+});
+
+test('ページ数が偶数のときは、ページは足されない', () => {
+  for (const count of [2, 4, 6]) {
+    const { book, problem } = parseBook(makeRaw({ pages: numberPages(count) }));
+    assert.equal(problem, null);
+    assert.deepEqual(book.pages, numberPages(count));
+  }
+});
+
+test('ページのない本は通る', () => {
+  assert.deepEqual(parseBook(makeRaw()), {
+    book: { id: 'test', title: null, cover: { leather: null }, pages: [] },
+    problem: null,
+  });
+});
+
+test('渡したデータは書き換えない', () => {
+  const raw = makeRaw({
+    title: '作り物',
+    cover: { leather: '#123456', extra: 1 },
+    pages: [{ type: 'text', text: 'a', extra: 1 }],
+    extra: 1,
+  });
+  const before = structuredClone(raw);
+  const { problem } = parseBook(deepFreeze(raw));
+  assert.equal(problem, null);
+  assert.deepEqual(raw, before);
+});
+
+test('知らない項目は写さない', () => {
+  const { book } = parseBook(makeRaw({
+    title: '作り物',
+    author: '誰か',
+    cover: { leather: '#123456', pattern: 'x' },
+    pages: [
+      { type: 'number', number: 3, text: 'a', note: 'x' },
+      { type: 'text', text: 'b', number: 9, note: 'x' },
+    ],
+  }));
+  assert.deepEqual(book, {
+    id: 'test',
+    title: '作り物',
+    cover: { leather: '#123456' },
+    pages: [
+      { type: 'number', number: 3 },
+      { type: 'text', text: 'b' },
+    ],
+  });
+});
+
+test('emptyBook は、識別子が空で、題名も革の色もページもない本を、呼ぶたびに新しく作る', () => {
+  const expected = { id: '', title: null, cover: { leather: null }, pages: [] };
+  const first = emptyBook();
+  assert.deepEqual(first, expected);
+  first.pages.push({ type: 'blank' });
+  first.cover.leather = '#123456';
+  assert.deepEqual(emptyBook(), expected);
+});
+
+test('見本の本は検査を通り、ページ数は 40・400・0 になる', () => {
+  for (const [raw, pageCount] of [[sample40, 40], [sample400, 400], [sampleEmpty, 0]]) {
+    const { book, problem } = parseBook(raw);
+    assert.equal(problem, null);
+    assert.equal(book.pages.length, pageCount);
+  }
+});
