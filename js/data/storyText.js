@@ -1,0 +1,346 @@
+/**
+ * @file 文章のファイルの書き方を決め、文章を項目に読み分ける。エンジンは使わない。
+ *
+ * 欄を1つ足すときに直す所（この順に直す）
+ * 1. このファイルの表（本の全体の欄は BOOK_FIELDS、項目の欄は ITEM_FIELDS）に1行足す。
+ * 2. 型（項目の欄は StoryItem、本の全体の欄は Story）に足す。
+ * 3. storyBook.js の変換に足す。
+ * 4. itemFormat.js（本の全体の欄は bookFormat.js）の検査に足す。
+ * 5. 規則があれば storyCheck.js に、ページに出すなら itemLayout.js に足す。
+ * 6. それぞれのテストを足す。
+ */
+
+import { ENDING, MARK } from './itemFormat.js';
+
+/**
+ * 文章の間違いか注意の、1件の知らせ。
+ * @typedef {object} Problem
+ * @property {'error'|'warning'} level 間違いは error、注意は warning
+ * @property {number|null} line 1から数えた行（特定の行を指せないものは null）
+ * @property {{id: string|null, heading: string}|null} item 知らせる項目（項目の外のものは null）
+ * @property {string} message 何が悪いかの文
+ */
+
+/**
+ * 書かれた文字列と、その行。
+ * @typedef {object} Written
+ * @property {string} text 書かれた文字列
+ * @property {number} line 1から数えた行
+ */
+
+/**
+ * 読み分けた選択肢。
+ * @typedef {object} StoryChoice
+ * @property {string|null} to 行き先の項目の ID か、ENDING（書かれていないときは null）
+ * @property {string|null} text 選択肢の文（省いた選択肢は null）
+ * @property {number} line 1から数えた行
+ */
+
+/**
+ * 読み分けた項目。
+ * @typedef {object} StoryItem
+ * @property {string|null} id 項目の ID（書かれていないか、使えないときは null）
+ * @property {string} heading 見出し（省いたときは空）
+ * @property {number} line ■ の行
+ * @property {Written[]} paragraphs 字下げを済ませた段落の並び（空いた1行は text が空）
+ * @property {StoryChoice[]} choices 選択肢の並び
+ * @property {string[]} marks 印の並び（MARK の値。同じ印は1つ）
+ */
+
+/**
+ * 読み分けた文章。
+ * @typedef {object} Story
+ * @property {Written|null} title 題名
+ * @property {Written|null} id 本の ID
+ * @property {StoryItem[]} items 書いた順の項目の並び
+ */
+
+/**
+ * 欄の値を入れる関数。値は空でないものが渡る。
+ * @callback FieldSetter
+ * @param {Story|StoryItem} target 値を入れる先（BOOK_FIELDS は Story、ITEM_FIELDS は StoryItem）
+ * @param {Written} value 欄の値と行
+ * @returns {string[]} 値の間違いの文の並び（なければ空）
+ */
+
+/** 本の全体に書ける欄。欄を足すときは、このファイルの先頭のコメントの順に直す。 */
+const BOOK_FIELDS = new Map([
+  ['題名', setTitle],
+  ['ID', setBookId],
+]);
+
+/** 項目に書ける欄。欄を足すときは、このファイルの先頭のコメントの順に直す。 */
+const ITEM_FIELDS = new Map([
+  ['印', addMarks],
+]);
+
+/** この字で始まる段落は、字下げしない（開く括弧と、書き手が入れた全角の空白）。 */
+const NO_INDENT_HEADS = '「『（〈《【〔［｛“‘　';
+
+/** 欄の形。全角の空白で始まる行は、欄にしない。 */
+const FIELD_LINE = /^[ \t]*(\p{L}{1,8})[ \t　]*[：:]/u;
+
+/**
+ * 読んでいる途中の状態。
+ * @typedef {object} Reading
+ * @property {Story} story ここまでに読めた文章
+ * @property {Problem[]} problems ここまでに見つけた間違い
+ * @property {StoryItem|null} item 読んでいる項目（項目が始まる前は null）
+ * @property {Set<string>} fields いまの場所（本の全体か、項目）に書かれた欄の名前
+ * @property {Written[]} blanks 次の段落があれば、その前に入れる空いた行
+ */
+
+/**
+ * 文章を読み分ける。書き方の間違いがあっても最後まで読み、読めた分と、間違いの全部を返す。
+ * 行き先があるか、項目が1ページに収まるかなどは調べない（storyCheck.js が調べる）。
+ * @param {string} text 文章のファイルの中身
+ * @returns {{story: Story, problems: Problem[]}} 読み分けた文章と、書き方の間違い
+ */
+export function readStory(text) {
+  /** @type {Reading} */
+  const reading = {
+    story: { title: null, id: null, items: [] },
+    problems: [],
+    item: null,
+    fields: new Set(),
+    blanks: [],
+  };
+
+  const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
+  for (let i = 0; i < lines.length; i += 1) {
+    readLine(reading, lines[i].trimEnd(), i + 1);
+  }
+
+  const { story, problems } = reading;
+  if (story.title === null) {
+    problems.push(makeError(null, null, '題名がない'));
+  }
+  if (story.id === null) {
+    problems.push(makeError(null, null, 'ID がない'));
+  }
+  if (story.items.length === 0) {
+    problems.push(makeError(null, null, '項目が1つもない'));
+  }
+  return { story, problems };
+}
+
+/**
+ * 1行の種類を決めて読む。
+ * @param {Reading} reading 読んでいる途中の状態
+ * @param {string} source 行末の空白を外した行
+ * @param {number} line 1から数えた行
+ * @returns {void}
+ */
+function readLine(reading, source, line) {
+  const marked = source.replace(/^[ \t　]+/, '');
+  if (marked.startsWith('//')) {
+    return;
+  }
+  if (marked.startsWith('■')) {
+    readHeading(reading, marked.slice(1), line);
+    return;
+  }
+  if (marked.startsWith('→')) {
+    readChoice(reading, marked.slice(1), line);
+    return;
+  }
+  const field = FIELD_LINE.exec(source);
+  if (field !== null) {
+    readField(reading, field[1], source.slice(field[0].length), line);
+    return;
+  }
+  if (source === '') {
+    // 最初の段落の前の空行は捨てる。最後の段落の後の空行は、入れないまま残る。
+    if (reading.item !== null && reading.item.paragraphs.length > 0) {
+      reading.blanks.push({ text: '', line });
+    }
+    return;
+  }
+  readParagraph(reading, source, line);
+}
+
+/**
+ * ■ の行を読み、項目を始める。
+ * @param {Reading} reading 読んでいる途中の状態
+ * @param {string} rest ■ より後ろ
+ * @param {number} line 1から数えた行
+ * @returns {void}
+ */
+function readHeading(reading, rest, line) {
+  const [id, heading] = splitHead(rest);
+  const item = {
+    id: id === '' || id === ENDING ? null : id,
+    heading,
+    line,
+    paragraphs: [],
+    choices: [],
+    marks: [],
+  };
+  reading.story.items.push(item);
+  reading.item = item;
+  reading.fields = new Set();
+  reading.blanks = [];
+  if (id === '') {
+    report(reading, line, '■ のあとに項目の ID がない');
+  } else if (id === ENDING) {
+    report(reading, line, `項目の ID に「${ENDING}」は使えない`);
+  }
+}
+
+/**
+ * → の行を読み、選択肢を足す。
+ * @param {Reading} reading 読んでいる途中の状態
+ * @param {string} rest → より後ろ
+ * @param {number} line 1から数えた行
+ * @returns {void}
+ */
+function readChoice(reading, rest, line) {
+  if (reading.item === null) {
+    report(reading, line, '項目が始まる前に選択肢がある');
+    return;
+  }
+  const [to, text] = splitHead(rest);
+  reading.item.choices.push({ to: to === '' ? null : to, text: text === '' ? null : text, line });
+  if (to === '') {
+    report(reading, line, '→ のあとに行き先がない');
+  } else if (to === ENDING && text === '') {
+    report(reading, line, `行き先が「${ENDING}」の選択肢は、文を省けない`);
+  }
+}
+
+/**
+ * 欄の行を読み、いまの場所の表にある欄なら値を入れる。
+ * @param {Reading} reading 読んでいる途中の状態
+ * @param {string} name 欄の名前
+ * @param {string} rest ： より後ろ
+ * @param {number} line 1から数えた行
+ * @returns {void}
+ */
+function readField(reading, name, rest, line) {
+  const table = reading.item === null ? BOOK_FIELDS : ITEM_FIELDS;
+  const setValue = table.get(name);
+  if (setValue === undefined) {
+    const known = [...table.keys()].join('、');
+    report(
+      reading,
+      line,
+      `欄「${name}」は、ここには書けない（書ける欄：${known}）。本文なら、行の先頭に全角の空白を入れる`,
+    );
+    return;
+  }
+  if (reading.fields.has(name)) {
+    report(reading, line, `欄「${name}」が2つある`);
+    return;
+  }
+  reading.fields.add(name);
+  const value = rest.replace(/^[ \t　]+/, '');
+  if (value === '') {
+    report(reading, line, `欄「${name}」に値がない`);
+    return;
+  }
+  for (const message of setValue(reading.item ?? reading.story, { text: value, line })) {
+    report(reading, line, message);
+  }
+}
+
+/**
+ * 本文の行を読み、字下げして段落を足す。
+ * @param {Reading} reading 読んでいる途中の状態
+ * @param {string} source 行末の空白を外した行（空でない）
+ * @param {number} line 1から数えた行
+ * @returns {void}
+ */
+function readParagraph(reading, source, line) {
+  const { item } = reading;
+  if (item === null) {
+    report(reading, line, '項目が始まる前に本文がある');
+    return;
+  }
+  if (item.choices.length > 0) {
+    report(reading, line, '選択肢のあとに本文がある');
+  }
+  const text = NO_INDENT_HEADS.includes(source[0]) ? source : `　${source}`;
+  item.paragraphs.push(...reading.blanks, { text, line });
+  reading.blanks = [];
+}
+
+/**
+ * 記号より後ろを、最初の空白までと、残りに分ける。
+ * @param {string} rest ■ か → より後ろ
+ * @returns {[string, string]} 最初の語と、残り（ないものは空）
+ */
+function splitHead(rest) {
+  const [, head, tail] = /^[ \t　]*([^ \t　]*)[ \t　]*(.*)$/u.exec(rest);
+  return [head, tail];
+}
+
+/**
+ * 題名の欄の値を入れる。
+ * @type {FieldSetter}
+ * @param {Story} story 値を入れる文章
+ * @param {Written} value 欄の値と行
+ * @returns {string[]} 空の並び
+ */
+function setTitle(story, value) {
+  story.title = value;
+  return [];
+}
+
+/**
+ * ID の欄の値を入れる。
+ * @type {FieldSetter}
+ * @param {Story} story 値を入れる文章
+ * @param {Written} value 欄の値と行
+ * @returns {string[]} 空の並び
+ */
+function setBookId(story, value) {
+  story.id = value;
+  return [];
+}
+
+/**
+ * 印の欄の値を分けて、項目に足す。
+ * @type {FieldSetter}
+ * @param {StoryItem} item 印を足す項目
+ * @param {Written} value 欄の値と行
+ * @returns {string[]} 知らない印の間違いの文の並び
+ */
+function addMarks(item, value) {
+  const known = Object.values(MARK);
+  const messages = [];
+  for (const mark of value.text.split(/[、,，\s]+/u)) {
+    if (mark === '') {
+      continue;
+    }
+    if (!known.includes(mark)) {
+      messages.push(`知らない印「${mark}」（書ける印：${known.join('、')}）`);
+    } else if (!item.marks.includes(mark)) {
+      item.marks.push(mark);
+    }
+  }
+  return messages;
+}
+
+/**
+ * いまの場所の間違いを足す。
+ * @param {Reading} reading 読んでいる途中の状態
+ * @param {number} line 1から数えた行
+ * @param {string} message 何が悪いかの文
+ * @returns {void}
+ */
+function report(reading, line, message) {
+  const { item } = reading;
+  const place = item === null ? null : { id: item.id, heading: item.heading };
+  reading.problems.push(makeError(line, place, message));
+}
+
+/**
+ * 間違いの知らせを作る。
+ * @param {number|null} line 1から数えた行
+ * @param {{id: string|null, heading: string}|null} item 知らせる項目
+ * @param {string} message 何が悪いかの文
+ * @returns {Problem} 知らせ
+ */
+function makeError(line, item, message) {
+  return { level: 'error', line, item, message };
+}
