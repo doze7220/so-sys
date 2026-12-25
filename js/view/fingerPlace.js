@@ -5,7 +5,7 @@
 
 import { turnedSheets } from '../book/sheetOrder.js';
 import { feel } from '../core/feel.js';
-import { gapAt } from './stackView.js';
+import { gapAt, stackLines } from './stackView.js';
 
 /*
  * このファイルを呼ぶのは bookPose.js だけ。ほかは BookPose の fingers・entryX と、厚みの gaps を読む。
@@ -38,15 +38,26 @@ const SCREEN_MARGIN = 1;
  */
 
 /**
+ * 浮いている紙1つ分の、指と隙間の位置に使う値。
+ * @typedef {object} FingerLeaf
+ * @property {number} first 浮いている最初の紙の番号（板の番号を含む）
+ * @property {number} end 浮いている最後の紙の次の番号（板の番号を含む）
+ * @property {number} low first を紙の範囲に丸めた値
+ * @property {number} high end を紙の範囲に丸めた値
+ * @property {number} count 紙の枚数（high - low。板は数えない）
+ * @property {number} lean 紙の傾きの横の成分（左に寝て 1、右に寝て -1）
+ * @property {number} fallen 紙が右へ倒れた割合（0〜1）
+ */
+
+/**
  * 指と隙間の位置を求めるのに使う、本のいまの形。
  * @typedef {object} FingerScene
  * @property {import('./layout.js').Layout} layout 本を描く配置（動いたあと）
  * @property {number} moved 綴じ目が、ずらす前の配置から横へ動いた幅（右が正）
- * @property {number} first 浮いている最初の紙の番号（めくっていなければ、めくり終えた枚数）
- * @property {number} end 浮いている最後の紙の次の番号（めくっていなければ、めくり終えた枚数）
- * @property {boolean} turning めくっていれば true
- * @property {number} lean 紙の傾きの横の成分（左に寝て 1、右に寝て -1。めくっていなければ 0）
- * @property {number} fallen 紙が右へ倒れた割合（0〜1）
+ * @property {number} first 浮いている紙全体の最初の紙の番号（めくっていなければ、めくり終えた枚数）
+ * @property {number} end 浮いている紙全体の最後の紙の次の番号（めくっていなければ、めくり終えた枚数）
+ * @property {ReadonlyArray<Readonly<FingerLeaf>>} leaves 浮いている紙（紙の番号の小さい順で、番号は続いている。
+ *   めくっていなければ空）
  * @property {number} total 本の紙の総数
  * @property {{ left: number, right: number }} stacks 左右に寝ている紙の枚数（浮いている紙と板を除く）
  * @property {import('./bookPose.js').PoseSide} left 左の厚み
@@ -61,11 +72,10 @@ const SCREEN_MARGIN = 1;
 /**
  * 隙間の位置を求めるのに使う、本のいまの形。
  * @typedef {FingerScene & {
- *   rest: { left: import('./stackView.js').Stack, right: import('./stackView.js').Stack } | null,
- *   band: import('./stackView.js').Stack | null,
+ *   restWiden: { left: number, right: number },
+ *   bands: ReadonlyArray<import('./stackView.js').Stack>,
  * }} GapScene
- * rest は、左の厚みが first で、右の厚みが end で止まっているときの形。band はめくっている束の帯。
- * どちらも、めくっていなければ null
+ * restWiden は、止まっているときの左右の厚みを横へ広げる倍率。bands は leaves の順の、めくっている束の帯
  */
 
 /**
@@ -112,23 +122,30 @@ function insetAt({ lines }, distance) {
 
 /**
  * ページの外の端から、指までの紙の枚数を求める。指の位置も隙間の位置も、この式だけを使う。
- * 浮いている紙が1つのときの式で、浮いている紙（板は数えない）は、傾いている側の厚みの上にある分だけ数える。
+ * 浮いている全体より外の端の側に寝ている紙と、浮いている紙（板は数えない）のうち、傾いている側の厚みの上に
+ * ある分を数える。
  * @param {FingerScene} scene 本のいまの形
  * @param {number} t 指のページを開いたときの、めくり終えた枚数
  * @param {'left' | 'right'} side 指のある側の厚み
  * @returns {number} 枚数（0 以上。小数のこともある）
  */
-function outerSheets({ total, stacks, lean }, t, side) {
-  const floating = total - stacks.left - stacks.right;
-  const sheets = side === 'left'
-    ? t - (total - stacks.left) + floating * Math.max(0, lean)
-    : stacks.right - t + floating * Math.max(0, -lean);
-  return Math.max(0, sheets);
+function outerSheets({ total, stacks, leaves }, t, side) {
+  if (side === 'left') {
+    return leaves.reduce((sum, { low, high, count, lean }) => (t <= low
+      ? sum
+      : sum + Math.max(0, Math.min(t, high) - high + count * Math.max(0, lean))
+    ), Math.max(0, t - (total - stacks.left)));
+  }
+  return leaves.reduce((sum, { low, high, count, lean }) => (t >= high
+    ? sum
+    : sum + Math.max(0, low - Math.max(t, low) + count * Math.max(0, -lean))
+  ), Math.max(0, stacks.right - t));
 }
 
 /**
  * 挟んだページごとの、紙の上の場所を求める関数を作る。
- * r = 0（めくり終えた枚数が first）と r = 1（end）で止まっているときの場所を、紙が倒れた割合で混ぜる。
+ * 紙が倒れた割合を番号の順に f0 ≥ f1 ≥ …、めくり終えた枚数の止まる所を T0 = first、T(i+1) = 紙 i の end として、
+ * Tj で止まっているときの場所を、重み 1 - f0、f(j-1) - fj、…、最後の f で混ぜる（重みの合計は 1）。
  * 表紙の板をめくるとき、浮くのは板だけとは限らない（続きを開くめくりは、間の紙も一緒に浮き、end は
  * 続きのページを開く枚数になる）。閉じた本に指はないので、このめくりで位置を求める指はない。
  * @param {FingerScene} scene 本のいまの形
@@ -136,7 +153,7 @@ function outerSheets({ total, stacks, lean }, t, side) {
  * @returns {(t: number) => FingerSpot} 指のページを開いたときの、めくり終えた枚数 t から場所を返す
  */
 function spotFinder(scene, tip) {
-  const { layout, first, end, fallen, left, right, readShown } = scene;
+  const { layout, first, leaves, left, right, readShown } = scene;
   const { mode, spineX, pageWidth, pageHeight, slots } = layout;
   const bottom = slots[0].y + pageHeight;
 
@@ -183,7 +200,15 @@ function spotFinder(scene, tip) {
     return { x: openFingerX(layout), coverY: tip };
   };
 
-  return (t) => mixSpot(restingAt(t, first), restingAt(t, end), fallen);
+  // 止まる所（めくり終えた枚数）と、そこの場所を混ぜる重み
+  const stops = [first, ...leaves.map((leaf) => leaf.end)];
+  const shares = [1, ...leaves.map((leaf) => leaf.fallen), 0];
+
+  return (t) => stops.reduce((spot, turned, i) => {
+    const { x, coverY } = restingAt(t, turned);
+    const weight = shares[i] - shares[i + 1];
+    return { x: spot.x + x * weight, coverY: spot.coverY + coverY * weight };
+  }, { x: 0, coverY: 0 });
 }
 
 /**
@@ -240,7 +265,7 @@ function outOf({ slide, share }, page) {
  * @returns {import('./bookPose.js').PoseFinger[]} 指（ページの大きい順。左から右の並び）
  */
 export function placeFingers(scene) {
-  const { layout, moved, first, turning, travel, slide } = scene;
+  const { layout, moved, leaves, travel, slide } = scene;
   const { mode, scale, width: screenWidth, pageHeight, slots } = layout;
   const shown = shownPages(scene);
   if (shown.length === 0) return [];
@@ -256,7 +281,7 @@ export function placeFingers(scene) {
       ...spotOf(t),
       out: outOf(scene, page),
       dx: slide?.page === page ? slide.dx : 0,
-      above: turning && t === first,
+      on: leaves.some((leaf) => leaf.first === t) ? t : null,
     };
   });
 
@@ -269,7 +294,7 @@ export function placeFingers(scene) {
   const high = screenWidth - width / 2 - SCREEN_MARGIN + Math.max(0, moved);
   const xs = spread(fingers.map((finger) => finger.x), spaces, low, high);
 
-  return fingers.map(({ page, coverY, out, dx, above }, i) => ({
+  return fingers.map(({ page, coverY, out, dx, on }, i) => ({
     page,
     x: xs[i] + dx,
     width,
@@ -277,7 +302,7 @@ export function placeFingers(scene) {
     tipY: tip + out * travel,
     coverY,
     alpha: Math.min(1, 2 * (1 - out)),
-    above,
+    on,
   }));
 }
 
@@ -286,20 +311,32 @@ export function placeFingers(scene) {
  * 幅と中心は stackView.js の gapAt で求め、幅に開き具合を掛ける。
  * めくっている間も同じ側に残る指の開き具合は 1、左から離れる・左へ着く指は紙が左へ傾いている分、
  * 右は右へ傾いている分。どれも、指が抜けている分だけ閉じる。
- * 束の帯の隙間は、紙が左へ傾いていれば first で止まっているときの左の隙間、右へ傾いていれば
- * end で止まっているときの右の隙間を写す（引き始めと倒れきりで、帯に重なる厚みの隙間と一致させる）。
+ * 束の帯の隙間は紙ごとに求める。紙が左へ傾いていればその紙の first で止まっているときの左の隙間、右へ傾いて
+ * いれば end で止まっているときの右の隙間を写す（引き始めと倒れきりで、帯に重なる厚みの隙間と一致させる）。
+ * 写す元の厚みと位置には、左はその紙より番号の小さい紙、右は番号の大きい紙の、傾いている分の枚数を足す
+ * （紙が加わる瞬間に、帯と厚みの隙間を合わせる）。
  * @param {GapScene} scene 本のいまの形
  * @returns {{ left: import('./stackView.js').StackGap[], right: import('./stackView.js').StackGap[],
- *   band: import('./stackView.js').StackGap[] }} 左の厚み・右の厚み・束の帯の隙間（開いていないものは入れない）。
- *   束の帯の center は、表が見えているときの、ページの外の端からの距離
+ *   bands: import('./stackView.js').StackGap[][] }} 左の厚み・右の厚み・束の帯（leaves の順）の隙間
+ *   （開いていないものは入れない）。束の帯の center は、表が見えているときの、ページの外の端からの距離
  */
 export function placeGaps(scene) {
-  const { layout, first, end, lean, total, stacks, left, right, rest, band } = scene;
+  const { layout, first, end, leaves, total, left, right, restWiden, bands } = scene;
   const { scale } = layout;
-  // 紙の枚数に丸めた first と end
-  const lowest = stacks.right;
-  const highest = total - stacks.left;
-  const gaps = { left: [], right: [], band: [] };
+  const gaps = { left: [], right: [], bands: leaves.map(() => []) };
+  const pages = shownPages(scene);
+
+  // 紙ごとの、束の帯へ写す元の厚み（指が1本もないときは求めない）
+  const rests = pages.length === 0 ? [] : leaves.map((leaf, i) => {
+    const onLeft = leaf.lean >= 0;
+    const others = onLeft ? leaves.slice(0, i) : leaves.slice(i + 1);
+    const carried = others.reduce((sum, other) => (
+      sum + other.count * Math.max(0, onLeft ? other.lean : -other.lean)
+    ), 0);
+    const sheets = onLeft ? total - leaf.low + carried : leaf.high + carried;
+    const widen = onLeft ? restWiden.left : restWiden.right;
+    return { onLeft, carried, stack: stackLines(layout, sheets, total, widen) };
+  });
 
   /**
    * 開いている隙間を1つ足す。
@@ -316,26 +353,31 @@ export function placeGaps(scene) {
     list.push({ center: across === null ? center : across - center, width: width * openness });
   };
 
-  for (const page of shownPages(scene)) {
+  for (const page of pages) {
     const t = turnedSheets(layout.mode, page);
     const inside = 1 - outOf(scene, page);
 
     if (t > first) {
-      const openness = inside * (t > end ? 1 : Math.max(0, lean));
+      const passed = leaves.find((leaf) => leaf.first < t && t <= leaf.end);
+      const openness = inside * (t > end ? 1 : Math.max(0, passed?.lean ?? 0));
       add(gaps.left, left.stack, outerSheets(scene, t, 'left'), openness);
     }
     if (right && t < end) {
-      const openness = inside * (t < first ? 1 : Math.max(0, -lean));
+      const passed = leaves.find((leaf) => leaf.first <= t && t < leaf.end);
+      const openness = inside * (t < first ? 1 : Math.max(0, -(passed?.lean ?? 0)));
       add(gaps.right, right.stack, outerSheets(scene, t, 'right'), openness);
     }
 
-    if (!band) continue;
-    if (lean >= 0) {
-      if (t > first) add(gaps.band, rest.left, t - lowest, inside * lean);
-    } else if (t < end) {
-      // 帯の位置は、表が見えているときの外の端（左）から測るので、右の隙間は反対の端から測り直す
-      add(gaps.band, rest.right, highest - t, inside * -lean, band.lines.at(-1)?.offset ?? 0);
-    }
+    rests.forEach(({ onLeft, carried, stack }, i) => {
+      const leaf = leaves[i];
+      if (onLeft) {
+        if (t > leaf.first) add(gaps.bands[i], stack, t - leaf.low + carried, inside * leaf.lean);
+      } else if (t < leaf.end) {
+        // 帯の位置は、表が見えているときの外の端（左）から測るので、右の隙間は反対の端から測り直す
+        const across = bands[i].lines.at(-1)?.offset ?? 0;
+        add(gaps.bands[i], stack, leaf.high - t + carried, inside * -leaf.lean, across);
+      }
+    });
   }
   return gaps;
 }

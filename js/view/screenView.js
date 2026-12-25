@@ -87,7 +87,8 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
  * @typedef {object} Scene
  * @property {import('./layout.js').Layout} layout 配置
  * @property {import('../book/bookState.js').BookState | null} book 本の状態（読むだけ）。null は読み込み中
- * @property {Readonly<import('../book/pageTurn.js').ActiveTurn> | null} turn めくっている紙（めくっていなければ null）
+ * @property {ReadonlyArray<Readonly<import('../book/pageTurn.js').ActiveTurn>>} leaves 浮いている紙
+ *   （PageTurn の leaves。紙の番号の小さい順。めくっていなければ空。本がなければ空）
  * @property {Readonly<import('./bookShift.js').ActiveShift> | null} shift 本を横へずらしている状態
  *   （ずらしていなければ null。片面のときだけ持つ）
  * @property {Readonly<import('./fingerSlide.js').ActiveSlide> | null} slide 出し入れしている指（していなければ null）
@@ -208,15 +209,15 @@ export function createScreenView(canvas) {
   /**
    * 指を描く。指の位置は CSS ピクセルなので、その座標にして描き、ctx の状態は元に戻す。
    * @param {import('./bookPose.js').PoseFinger[]} fingers 指
-   * @param {boolean} above 浮いている紙より上に描く指なら true、下に描く指なら false
+   * @param {number | null} on 描く指が乗っている紙の first（どの紙にも乗っていない指を描くときは null）
    * @param {number} dpr CSS ピクセル1つあたりの画面の画素数
    * @returns {void}
    */
-  function drawFingers(fingers, above, dpr) {
+  function drawFingers(fingers, on, dpr) {
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     for (const finger of fingers) {
-      if (finger.above === above) fingerView.draw(ctx, finger, dpr);
+      if (finger.on === on) fingerView.draw(ctx, finger, dpr);
     }
     ctx.restore();
   }
@@ -248,7 +249,7 @@ export function createScreenView(canvas) {
    * ここだけで決める。
    * @param {Scene} scene 描くもの。book は null でないこと
    * @param {ImageSpec[]} places 置く画像の指定。足りないときは、先に並べたものから作る
-   * @param {boolean} floating 浮いている紙があれば true（BookPose の leaf の有無）
+   * @param {boolean} floating 浮いている紙があれば true（BookPose の leaves が空でない）
    * @returns {{ taken: HTMLCanvasElement[], lacking: boolean }} taken は places の順の画像。
    *   lacking は無地で代えたものがあれば true
    */
@@ -289,7 +290,8 @@ export function createScreenView(canvas) {
      * 画面全体を描き直す。キャンバスの大きさも配置に合わせる。
      * ページは、画像を画素の整数の位置へ等倍で置く。
      * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、それらの角、寝ている紙に挟んだ指、
-     * 浮いている紙の影、浮いている紙、その紙の表に乗っている指、説明のメモ、折り目の一覧。
+     * 浮いている紙（BookPose の leaves の順に、紙ごとの影、紙、その紙の表に乗っている指）、説明のメモ、
+     * 折り目の一覧。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
      * @returns {boolean} 作りきれない画像を無地で代えたら true（次のコマで描き直す）
      */
@@ -302,7 +304,7 @@ export function createScreenView(canvas) {
 
       // 本の位置と枚数は bookPose が求める。ここでは描くだけにする
       const pose = bookPose(scene);
-      const { places, left, right, shadows, leaf } = pose;
+      const { places, left, right, shadows, leaves } = pose;
       const { dpr, slots, pageHeight, spineX } = pose.layout;
 
       for (const shadow of shadows) drawBookShadow(ctx, pose.layout, shadow);
@@ -317,19 +319,19 @@ export function createScreenView(canvas) {
       if (right) {
         drawStack(ctx, right.stack, { ...side, edge: Math.round(right.edge * dpr), direction: 1 });
       }
-      // 下に寝ている面（places の順）、紙の表、紙の裏の順。画像が足りないときは、この順に作る
+      // 下に寝ている面（places の順）、紙ごとの表と裏（leaves の順）。画像が足りないときは、この順に作る
       const { taken, lacking } = takeImages(scene, [
         ...places.map(({ slot, page }) => pageImage(slot.role, page)),
-        ...(leaf ? faceImages(leaf.faces) : []),
-      ], leaf !== null);
+        ...leaves.flatMap((leaf) => faceImages(leaf.faces)),
+      ], leaves.length > 0);
       places.forEach(({ slot: { x, y } }, i) => {
         ctx.drawImage(taken[i], Math.round(x * dpr), Math.round(y * dpr));
       });
       drawPlaceCorners(places, pose.layout);
-      drawFingers(pose.fingers, false, dpr);
-      if (leaf) {
-        const spine = Math.round(spineX * dpr);
-        const [front, back] = taken.slice(places.length);
+      drawFingers(pose.fingers, null, dpr);
+      const spine = Math.round(spineX * dpr);
+      leaves.forEach((leaf, i) => {
+        const [front, back] = taken.slice(places.length + 2 * i);
         drawLeaf(ctx, {
           progress: leaf.progress,
           speed: leaf.speed,
@@ -351,8 +353,8 @@ export function createScreenView(canvas) {
           // 位置にしてから画素に丸める（画面の右の端まで出すときに、画素がずれないように）
           exit: Math.round((spineX + leaf.exit) * dpr) - spine,
         });
-      }
-      drawFingers(pose.fingers, true, dpr);
+        drawFingers(pose.fingers, leaf.first, dpr);
+      });
       ctx.restore();
       // メモと一覧は本の上に出るので、最後に、一覧を手前にして描く。本のずらしに合わせないため、ずらす前の配置を渡す
       if (scene.note) drawFoldNote(ctx, { layout, note: scene.note });
@@ -368,8 +370,8 @@ export function createScreenView(canvas) {
      * @returns {boolean} 1枚作ったら true、作るものがなければ false
      */
     prepare(scene) {
-      const { layout, book, turn, plan } = scene;
-      if (!book || turn) return false;
+      const { layout, book, leaves, plan } = scene;
+      if (!book || leaves.length > 0) return false;
 
       // 作る前に、ある画像すべてを「使った」ことにする（作るときに、必要な画像が捨てられないように）
       const missing = neededImages(layout, book, plan)

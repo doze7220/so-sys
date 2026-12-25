@@ -102,7 +102,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
   const scene = () => ({
     layout,
     book,
-    turn: turn?.active ?? null,
+    leaves: turn?.leaves ?? [],
     shift: shift.active,
     slide: slide.active,
     peek: peek.active,
