@@ -3,7 +3,7 @@
  */
 
 import { paperOf, totalSheets } from '../book/sheetOrder.js';
-import { toKanjiNumber } from './kanjiCount.js';
+import { toKanjiNumber } from '../core/kanjiCount.js';
 
 /** 本の中の場所の言い方（本の前のほうから順。紙をこの数で等分する） */
 const AREA_NAMES = ['最初の方', '前の方', '中ぐらい', '後ろの方', '最後の方'];

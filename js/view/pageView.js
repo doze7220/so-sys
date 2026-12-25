@@ -2,11 +2,11 @@
  * @file 1ページ分を、ページの種類ごとに描き分ける。
  */
 
+import { toKanjiDigits } from '../core/kanjiNumber.js';
+import { breakLines } from '../core/lineBreak.js';
 import { PAGE_KIND } from '../core/pageKind.js';
 import { gridMetrics, NUMBER_EM, TEXT_AREA } from '../core/pageSpec.js';
 import { drawCover } from './coverView.js';
-import { toKanjiDigits } from './kanjiNumber.js';
-import { breakLines } from './lineBreak.js';
 import { createPaperView } from './paperView.js';
 import { drawGlyph, drawVerticalLines } from './verticalText.js';
 
