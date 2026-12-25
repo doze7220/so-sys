@@ -79,6 +79,18 @@ export const FEEL_ITEMS = Object.freeze([
   { key: 'fingerTime', label: '指が入りきる・抜けきる秒数', unit: '秒', initial: 0.18, min: 0.06, max: 0.6, step: 0.02 },
   { key: 'fingerTouch', label: '指に触れられる幅の下限', unit: 'px', initial: 44, min: 24, max: 80, step: 2 },
   { key: 'fingerSpace', label: '近い指を離す間隔', unit: 'px', initial: 40, min: 20, max: 80, step: 2 },
+  { key: 'foldSize', label: '折れる角の1辺', unit: 'mm', initial: 6, min: 3, max: 12, step: 0.5 },
+  { key: 'foldReach', label: '角として反応する範囲の1辺', unit: 'mm', initial: 10, min: 5, max: 20, step: 1 },
+  { key: 'foldTouch', label: '角として反応する範囲の下限', unit: 'px', initial: 44, min: 24, max: 80, step: 2 },
+  { key: 'foldTap', label: '折る・戻すとみなす短い押しの時間', unit: '秒', initial: 0.4, min: 0.2, max: 1, step: 0.05 },
+  { key: 'foldHold', label: '一覧が開くまで押し続ける時間', unit: '秒', initial: 3, min: 1, max: 6, step: 0.5 },
+  // foldLift の max は 0.5 未満にする。0.5 は角が折り目の線まで来る所で、その先は折れて見える。
+  { key: 'foldLift', label: '押している間の、角の持ち上がり', unit: '', initial: 0.3, min: 0.1, max: 0.45, step: 0.05 },
+  { key: 'foldTime', label: '角が折れる・戻る秒数', unit: '秒', initial: 0.24, min: 0.06, max: 0.6, step: 0.02 },
+  { key: 'listTime', label: '一覧が開く・閉じる秒数', unit: '秒', initial: 0.2, min: 0.06, max: 0.6, step: 0.02 },
+  { key: 'listTouch', label: '一覧の1行の幅の下限', unit: 'px', initial: 44, min: 24, max: 80, step: 2 },
+  { key: 'noteStay', label: '説明のメモが出ている時間', unit: '秒', initial: 6, min: 2, max: 15, step: 1 },
+  { key: 'noteTime', label: '説明のメモが滑る秒数', unit: '秒', initial: 0.5, min: 0.1, max: 1.5, step: 0.05 },
 ].map((item) => Object.freeze(item)));
 
 /** いまの値の置き場。書き換えるのは setFeel と resetFeel だけ。 */
