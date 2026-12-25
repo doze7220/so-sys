@@ -32,6 +32,7 @@ import { createScreenView } from './view/screenView.js';
  * @property {(bookDir: string) => Promise<void>} openBook 別の本を、閉じた表紙から表示する
  * @property {(page: number) => void} goToPage 指定のページへ動く（閉じていれば開く）
  * @property {() => void} redraw 描き直しを頼む
+ * @property {() => void} clearRecord いまの本の端末の記録を消して、記録のないときの閉じた表紙に戻す
  */
 
 /**
@@ -60,6 +61,12 @@ export function startBook({ canvas, bookDir, onDraw }) {
   let fingers = null;
   /** いまの本の折り目とシワ。book と組で作り替える（本を読み込む前は null） */
   let folds = null;
+  /**
+   * いまの本のデータと、端末の記録の口。記録を消すときに使う（本を読み込む前は null）
+   * @type {{ data: import('./data/bookFormat.js').Book,
+   *   record: import('./book/bookRecord.js').BookRecord } | null}
+   */
+  let current = null;
   /** openBook を呼んだ通し番号。読み終えた順ではなく、呼んだ順で採用する本を決める */
   let openCount = 0;
   /** @type {number | null} いまのコマで動きを進める前の、めくりの通し番号 */
@@ -231,6 +238,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
     const save = () => record.save(nextBook, nextFolds);
     const nextBook = createBookState(data, { resume: record.saved.page, onChange: save });
     const nextFolds = createBookFolds(nextBook.pageCount, record.saved, save);
+    current = { data, record };
     book = nextBook;
     folds = nextFolds;
     fingers = createBookFingers(book);
@@ -287,6 +295,22 @@ export function startBook({ canvas, bookDir, onDraw }) {
      * @returns {void}
      */
     redraw() {
+      loop.request();
+    },
+
+    /**
+     * いまの本の端末の記録を消し、同じ本のデータから状態を作り直す。指はすべて抜け、折り目とシワが
+     * なくなり、閉じた表紙に戻る。本を読み込む前は何もしない。
+     * 順は、endTurn、記録を消す、setBook にする。先に消すと、途中のめくりを終わらせたときに書き戻される。
+     * 消したあとも前の状態が変われば書くので、setBook で必ず作り直す。
+     * @returns {void}
+     */
+    clearRecord() {
+      if (!current) return;
+      const { data, record } = current;
+      endTurn();
+      record.remove();
+      setBook(data);
       loop.request();
     },
   };

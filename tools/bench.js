@@ -101,6 +101,21 @@ const ITEMS = [
     },
   },
   {
+    label: '記録',
+    /**
+     * いまの本の端末の記録を消すボタンを作る。
+     * @param {import('../js/main.js').Engine} engine 操作の口
+     * @returns {HTMLElement} ボタン
+     */
+    build(engine) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = '記録を消す';
+      button.addEventListener('click', () => engine.clearRecord());
+      return button;
+    },
+  },
+  {
     label: '描いた回数',
     /**
      * 描いた回数の表示を返す。文字は onDraw で書き換わる。
