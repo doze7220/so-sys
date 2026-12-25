@@ -92,6 +92,15 @@ export const FEEL_ITEMS = Object.freeze([
   { key: 'noteStay', label: '説明のメモが出ている時間', unit: '秒', initial: 6, min: 2, max: 15, step: 1 },
   { key: 'noteTime', label: '説明のメモが滑る秒数', unit: '秒', initial: 0.5, min: 0.1, max: 1.5, step: 0.05 },
   { key: 'nameStay', label: '名前を書いてから、めくれ始めるまでの時間', unit: '秒', initial: 0.6, min: 0, max: 2, step: 0.1 },
+  { key: 'riffleNear', label: '選択肢で、隣へ1枚めくる秒数', unit: '秒', initial: 0.52, min: 0.2, max: 1.5, step: 0.02 },
+  { key: 'riffleFull', label: '選択肢で、いちばん遠くへめくる秒数', unit: '秒', initial: 1.3, min: 0.5, max: 3, step: 0.05 },
+  { key: 'riffleFar', label: 'いちばん長い秒数になる距離', unit: 'ページ', initial: 30, min: 5, max: 100, step: 5 },
+  { key: 'riffleGrow', label: '距離で秒数が延びる曲がり具合（小さいほど、近いうちに延びる）', unit: '', initial: 0.6, min: 0.2, max: 1.5, step: 0.1 },
+  { key: 'riffleEase', label: '紙が浮く間隔のかたより（大きいほど、出だしが速い）', unit: '', initial: 1.75, min: 1, max: 4, step: 0.05 },
+  { key: 'riffleFirst', label: '続けてめくれるときの、最初の紙が倒れる秒数', unit: '秒', initial: 0.26, min: 0.1, max: 1, step: 0.02 },
+  { key: 'riffleLast', label: '続けてめくれるときの、最後の紙が倒れる秒数', unit: '秒', initial: 0.46, min: 0.1, max: 1.5, step: 0.02 },
+  { key: 'riffleAir', label: '同時に浮く紙の上限', unit: '枚', initial: 24, min: 4, max: 40, step: 2 },
+  { key: 'riffleCount', label: '続けてめくれる回数の上限', unit: '回', initial: 45, min: 5, max: 100, step: 5 },
 ].map((item) => Object.freeze(item)));
 
 /** いまの値の置き場。書き換えるのは setFeel と resetFeel だけ。 */
