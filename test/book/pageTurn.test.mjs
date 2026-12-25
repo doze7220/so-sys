@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { createBookFingers } from '../../js/book/bookFingers.js';
 import { createBookState } from '../../js/book/bookState.js';
 import { createPageTurn } from '../../js/book/pageTurn.js';
+import { floatSheets, totalSheets, turnedSheets } from '../../js/book/sheetOrder.js';
 import { resetFeel, setFeel } from '../../js/core/feel.js';
 import { createRng } from '../../js/core/rng.js';
 
@@ -395,5 +396,136 @@ test('ページのない本は、表紙と裏表紙の間をめくれて、例�
     });
     complete(turn, backward);
     assert.equal(book.closed, 'front', mode);
+  }
+});
+
+/** 続けてめくる動きを確かめる、ページ数と、開いておくページと、行き先の組 */
+const RIFFLES = [
+  [8, 1, 3], [8, 5, 1], [44, 1, 44], [44, 44, 1], [44, 10, 31], [44, 31, 10], [400, 1, 400], [400, 400, 1],
+];
+
+/** 紙の見せ方 */
+const MODES = ['spread', 'single'];
+
+/**
+ * いまの浮いている紙が、枚数と並びの決まりを守っていることを確かめ、右へ倒れた枚数の合計を返す。
+ * @param {import('../../js/book/pageTurn.js').PageTurn} turn めくり
+ * @param {import('../../js/book/sheetOrder.js').SheetMode} mode 紙の見せ方
+ * @param {number} pageCount ページ数
+ * @param {string} label 失敗したときに出す組
+ * @returns {number} 右の枚数に、浮いている紙の枚数×進み具合を足した値
+ */
+function fallenSheets(turn, mode, pageCount, label) {
+  const { leaves } = turn;
+  assert.ok(leaves.length > 0, label);
+  assert.deepStrictEqual(turn.active, leaves[0], label);
+  leaves.slice(1).forEach((leaf, index) => {
+    assert.equal(leaf.first, leaves[index].end, label);
+    assert.ok(leaves[index].progress >= leaf.progress, label);
+    assert.equal(leaf.id, leaves[index].id, label);
+  });
+  const { stacks, spans } = floatSheets(mode, pageCount, 0, leaves);
+  const floating = spans.reduce((sum, { low, high }) => sum + high - low, 0);
+  assert.equal(stacks.left + stacks.right + floating, totalSheets(mode, pageCount), label);
+  return spans.reduce((sum, { low, high }, index) => sum + (high - low) * leaves[index].progress, stacks.right);
+}
+
+test('続けてめくる動きは、どの瞬間も枚数と並びが合い、指定のページに着く', () => {
+  for (const mode of MODES) {
+    for (const [pageCount, from, to] of RIFFLES) {
+      const label = `${mode} ${pageCount} ${from}→${to}`;
+      const { book, turn } = make(pageCount, { page: from });
+      const before = turnedSheets(mode, from);
+      const after = turnedSheets(mode, to);
+      const plan = turn.planRiffle(mode, to);
+      assert.equal(turn.riffle(plan), true, label);
+      assert.equal(turn.riffling, plan, label);
+      const { id } = turn.active;
+      let last = fallenSheets(turn, mode, pageCount, label);
+      assert.ok(Math.abs(last - before) < 1e-9, label);
+      let moving = true;
+      for (let count = 0; moving; count += 1) {
+        assert.ok(count < 10000, label);
+        moving = turn.advance(0.002);
+        if (!moving) break;
+        assert.equal(book.current, from, label);
+        assert.equal(turn.active.id, id, label);
+        const fallen = fallenSheets(turn, mode, pageCount, label);
+        assert.ok((fallen - last) * plan.direction >= -1e-9, label);
+        last = fallen;
+      }
+      // 最後の手前では、残りは1枚分より少ない
+      assert.ok(Math.abs(last - after) < 1, label);
+      assert.equal(book.current, to, label);
+      assert.deepStrictEqual(turn.leaves, [], label);
+      assert.equal(turn.active, null, label);
+      assert.equal(turn.riffling, null, label);
+    }
+  }
+});
+
+test('続けてめくる動きは、途中で finish しても指定のページが開く', () => {
+  for (const mode of MODES) {
+    for (const [pageCount, from, to] of RIFFLES) {
+      for (const elapsed of [0, 0.03, 0.4, 0.9]) {
+        const label = `${mode} ${pageCount} ${from}→${to} ${elapsed}`;
+        const { book, turn } = make(pageCount, { page: from });
+        turn.riffle(turn.planRiffle(mode, to));
+        turn.advance(elapsed);
+        const moving = turn.riffling !== null;
+        assert.equal(turn.finish(), moving, label);
+        assert.equal(book.current, to, label);
+        assert.deepStrictEqual(turn.leaves, [], label);
+      }
+    }
+  }
+});
+
+test('続けてめくれている間は、begin と riffle が false、pull と release は何もせず、指が残る', (t) => {
+  t.after(resetFeel);
+  setFeel('fingerMax', 2);
+  const { book, fingers, turn } = make(44, { page: 3 });
+  fingers.insert('spread');
+  const single = turn.plan('spread', 1);
+  const plan = turn.planRiffle('spread', 31);
+  assert.equal(turn.riffle(plan), true);
+  turn.advance(0.2);
+  const before = turn.leaves;
+  assert.ok(Object.isFrozen(before));
+  assert.equal(turn.begin(single), false);
+  assert.equal(turn.riffle(plan), false);
+  assert.equal(turn.pull(0.5), false);
+  assert.equal(turn.release(true), false);
+  assert.equal(turn.release(false), false);
+  assert.deepStrictEqual(turn.leaves, before);
+  assert.equal(turn.advance(10), false);
+  assert.equal(book.current, 31);
+  assert.deepStrictEqual(fingers.pages, [3]);
+});
+
+test('1つのまとまりのめくりでは、leaves は1つで、riffle は false になる', () => {
+  const { turn } = make(8, { page: 3 });
+  assert.deepStrictEqual(turn.leaves, []);
+  const plan = turn.planRiffle('spread', 7);
+  turn.begin(turn.plan('spread', 1));
+  assert.deepStrictEqual(turn.leaves, [turn.active]);
+  assert.equal(turn.riffling, null);
+  assert.equal(turn.riffle(plan), false);
+});
+
+test('planRiffle は planTo と同じ紙で、移れないときは null になり、乱数を引かない', () => {
+  const { turn } = make(40, { page: 10 });
+  const { steps, ...rest } = turn.planRiffle('spread', 31);
+  assert.ok(steps.length > 0);
+  assert.deepStrictEqual(rest, turn.planTo('spread', 31));
+  for (const page of [10, 11, 0, 41, 2.5, Number.NaN]) {
+    assert.equal(turn.planRiffle('spread', page), null, `${page}`);
+  }
+  assert.equal(make(6).turn.planRiffle('spread', 3), null);
+  const back = make(6, { page: 6 });
+  back.book.turnTo('spread', 4);
+  assert.equal(back.turn.planRiffle('spread', 3), null);
+  for (const mode of MODES) {
+    assert.equal(make(0).turn.planRiffle(mode, 1), null);
   }
 });
