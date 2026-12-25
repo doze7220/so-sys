@@ -30,20 +30,21 @@ function drawNumber(ctx, slot, scale, number) {
 }
 
 /**
- * 本文を、本文の範囲に縦書きで描く。綴じ目の側には gutter の余白を取る。
+ * 行の並びを、本文の範囲に縦書きで描く。綴じ目の側には gutter の余白を取る。
+ * 行は受け取ったまま描き、ここでは分け直さない。
  * @param {CanvasRenderingContext2D} ctx 描く先
  * @param {import('./layout.js').Slot} slot ページを置く場所
  * @param {number} scale 紙面の 1mm あたりの CSS ピクセル
- * @param {string} text 本文
+ * @param {ReadonlyArray<ReadonlyArray<string>>} rows 右から並べる行。各行は上から並べる文字の配列
  * @param {{ chars: number, lines: number }} grid 字数・行数
  * @returns {void}
  */
-function drawText(ctx, slot, scale, text, grid) {
-  const { chars, lines, em, pitch } = gridMetrics(grid);
+function drawText(ctx, slot, scale, rows, grid) {
+  const { lines, em, pitch } = gridMetrics(grid);
   const right = slot.spineSide === 'right'
     ? slot.x + slot.width - TEXT_AREA.gutter * scale
     : slot.x + (TEXT_AREA.gutter + TEXT_AREA.width) * scale;
-  drawVerticalLines(ctx, breakLines(text, chars), {
+  drawVerticalLines(ctx, rows, {
     right,
     top: slot.y + TEXT_AREA.top * scale,
     em: em * scale,
@@ -94,7 +95,9 @@ export function createPageView() {
       if (page.type === PAGE_KIND.NUMBER) {
         drawNumber(ctx, slot, layout.scale, page.number);
       } else if (page.type === PAGE_KIND.TEXT) {
-        drawText(ctx, slot, layout.scale, page.text, grid);
+        drawText(ctx, slot, layout.scale, breakLines(page.text, grid.chars), grid);
+      } else if (page.type === PAGE_KIND.ITEM) {
+        drawText(ctx, slot, layout.scale, page.lines, grid);
       }
       ctx.restore();
     },
