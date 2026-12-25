@@ -247,7 +247,7 @@ function paintTitle(ctx, width, height, title) {
  * @param {object} target 描くものと場所
  * @param {import('./layout.js').Slot} target.slot ページを置く場所
  * @param {import('./layout.js').Layout} target.layout 配置（絵はページの大きさだけで決まるので、使わない）
- * @param {Readonly<import('../data/bookFormat.js').Page>} target.page 表紙のページ（COVER）
+ * @param {Readonly<import('../book/bookState.js').Page>} target.page 表紙のページ（COVER）
  * @returns {void}
  */
 export function drawCover(ctx, { slot, page }) {

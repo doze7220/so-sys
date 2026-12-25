@@ -3,11 +3,9 @@
  */
 
 import { foldListPlace } from './foldListPlace.js';
+import { INK } from './inkColor.js';
 import { drawPaperPiece, PIECE_RGB } from './paperPiece.js';
 import { drawGlyph } from './verticalText.js';
-
-/** 文字の墨の色 */
-const INK = '#2b1b10';
 
 /** 続きがある側の端をぼかす幅の上限（CSS ピクセル） */
 const FADE_WIDTH = 28;

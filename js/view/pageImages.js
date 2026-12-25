@@ -11,7 +11,7 @@ const MAX_IMAGES = 8;
 
 /**
  * 紙の無地の面に描くページ。
- * @type {Readonly<import('../data/bookFormat.js').Page>}
+ * @type {Readonly<import('../book/bookState.js').Page>}
  */
 const BLANK_PAGE = Object.freeze({ type: PAGE_KIND.BLANK });
 

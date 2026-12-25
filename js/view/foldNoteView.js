@@ -4,10 +4,8 @@
 
 import { bookFontOf } from './bookFont.js';
 import { foldNotePlace } from './foldNotePlace.js';
+import { INK } from './inkColor.js';
 import { drawPaperPiece } from './paperPiece.js';
-
-/** 文字の墨の色 */
-const INK = '#2b1b10';
 
 /**
  * 説明のメモを描く。位置は foldNotePlace が決める。大きさが 0 のときは描かない。
