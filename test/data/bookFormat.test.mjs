@@ -227,7 +227,7 @@ function textItems(count) {
 }
 
 test('items の本は、1項目が1ページになって通る', () => {
-  assert.deepEqual(parseBook(makeItemRaw([{ id: 'a', text: 'あ' }, { id: 'b', text: 'い' }])), {
+  assert.deepEqual(parseBook(makeItemRaw([{ id: 'a', text: 'あ', page: 1 }, { id: 'b', text: 'い' }])), {
     book: {
       id: 'test',
       title: null,
@@ -235,6 +235,10 @@ test('items の本は、1項目が1ページになって通る', () => {
       pages: [
         { type: 'item', lines: [['　', '　', '一'], ['あ']] },
         { type: 'item', lines: [['　', '　', '二'], ['い']] },
+      ],
+      items: [
+        { id: 'a', text: 'あ', choices: [], marks: [], page: 1 },
+        { id: 'b', text: 'い', choices: [], marks: [] },
       ],
     },
     problem: null,
@@ -273,4 +277,13 @@ test('項目の並びの間違いは、理由の文になる', () => {
 
 test('pages に item の種類を書くと、知らない種類になる', () => {
   assertRejected(makeRaw({ pages: [{ type: 'item', lines: [] }] }), /^pages\[0\].*type が知らない値（"item"）/);
+});
+
+test('ownerLabel は省けて、書くなら items の本の、空でない文字列でなければならない', () => {
+  assert.equal('ownerLabel' in parseBook(makeItemRaw(textItems(2))).book, false);
+  assert.equal(parseBook({ ...makeItemRaw(textItems(2)), ownerLabel: '持ち主' }).book.ownerLabel, '持ち主');
+  for (const ownerLabel of [null, 0, '', ['a']]) {
+    assertRejected({ ...makeItemRaw(textItems(2)), ownerLabel }, /ownerLabel/);
+  }
+  assertRejected(makeRaw({ ownerLabel: '持ち主' }), /ownerLabel/);
 });

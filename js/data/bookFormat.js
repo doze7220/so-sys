@@ -4,7 +4,7 @@
 
 import { PAGE_KIND } from '../core/pageKind.js';
 import { parseItems } from './itemFormat.js';
-import { toItemPages } from './itemPages.js';
+import { bindBook } from './bookPages.js';
 import { isPlainObject } from './plainObject.js';
 
 /**
@@ -14,7 +14,9 @@ import { isPlainObject } from './plainObject.js';
  * @property {number} [number] 項目番号（NUMBER のページだけ。1以上の整数）
  * @property {string} [text] 本文（TEXT のページだけ。'\n' が段落の区切り）
  * @property {string[][]} [lines] 上から並べた行。各行は文字の配列（ITEM のページだけ。data/itemLayout.js が決める）
- * @property {string|null} [title] 表紙に書く題名（COVER のページだけ。裏表紙と、題名がない本では null）
+ * @property {string|null} [title] 表紙と扉に書く題名（COVER と TITLE のページだけ。裏表紙と、題名がない本では null）
+ * @property {string} [ownerLabel] 名前の欄に添える言葉（TITLE のページだけ）
+ * @property {string} [owner] 持ち主の名前（TITLE のページだけ。名前がなければ空の文字列）
  * @property {string|null} [leather] 革の色 '#rrggbb'（COVER のページだけ。null は標準の色）
  */
 
@@ -31,6 +33,8 @@ import { isPlainObject } from './plainObject.js';
  * @property {string|null} title 題名（ないときは null）
  * @property {Cover} cover 表紙と裏表紙の見た目の指定
  * @property {Page[]} pages ページの並び（数は必ず偶数）
+ * @property {import('./itemFormat.js').Item[]} [items] 本のデータに書かれた順の項目（items の本だけ。pages はここから data/bookPages.js が作る）
+ * @property {string} [ownerLabel] 持ち主の名前の欄に添える言葉（書いた本だけ。扉と巻末の紙が付く）
  */
 
 /**
@@ -43,8 +47,9 @@ export function emptyBook() {
 
 /**
  * 本のファイルの中身を検査し、本に整える。
- * 本の中身は pages（ページの並び）か items（項目の並び）のどちらか1つで持つ。items は1項目を1ページにする。
- * ページ数が奇数のときは、末尾に白いページを1枚足す。raw は書き換えない。知らない項目は写さない。
+ * 本の中身は pages（ページの並び）か items（項目の並び）のどちらか1つで持つ。
+ * pages の本は、ページ数が奇数のときは末尾に白いページを1枚足す。
+ * items の本は、項目と ownerLabel（items の本にだけ書ける）を本に残し、名前のない本のページを data/bookPages.js で作る。raw は書き換えない。知らない項目は写さない。
  * @param {unknown} raw JSON として読んだ値
  * @returns {{book: Book|null, problem: string|null}} 成功すれば book、形が違えば problem に理由の文
  */
@@ -52,7 +57,7 @@ export function parseBook(raw) {
   if (!isPlainObject(raw)) {
     return fail('本のデータがオブジェクトではない');
   }
-  const { id, title, cover, pages, items } = raw;
+  const { id, title, cover, pages, items, ownerLabel } = raw;
   if (typeof id !== 'string' || id === '') {
     return fail('id が空でない文字列ではない');
   }
@@ -70,18 +75,36 @@ export function parseBook(raw) {
     return fail('pages も items もない');
   }
 
-  const { pages: parsed, problem } = items === undefined ? parsePages(pages) : parseItemList(items);
-  if (problem !== null) {
-    return fail(problem);
-  }
-  if (parsed.length % 2 !== 0) {
-    parsed.push({ type: PAGE_KIND.BLANK });
+  if (ownerLabel !== undefined) {
+    if (items === undefined) {
+      return fail('ownerLabel は items の本にだけ書ける');
+    }
+    if (typeof ownerLabel !== 'string' || ownerLabel === '') {
+      return fail('ownerLabel が空でない文字列ではない');
+    }
   }
 
-  return {
-    book: { id, title: title ?? null, cover: parsedCover.cover, pages: parsed },
-    problem: null,
-  };
+  const book = { id, title: title ?? null, cover: parsedCover.cover, pages: [] };
+  if (items !== undefined) {
+    const parsed = parseItems(items);
+    if (parsed.problem !== null) {
+      return fail(parsed.problem);
+    }
+    book.items = parsed.items;
+    if (ownerLabel !== undefined) book.ownerLabel = ownerLabel;
+    return { book: bindBook(book, ''), problem: null };
+  }
+
+  const parsed = parsePages(pages);
+  if (parsed.problem !== null) {
+    return fail(parsed.problem);
+  }
+  book.pages = parsed.pages;
+  if (book.pages.length % 2 !== 0) {
+    book.pages.push({ type: PAGE_KIND.BLANK });
+  }
+
+  return { book, problem: null };
 }
 
 /**
@@ -126,19 +149,6 @@ function parsePages(raw) {
     pages.push(page);
   }
   return { pages, problem: null };
-}
-
-/**
- * items の値を検査して、ページの並びにする。
- * @param {unknown} raw items の値
- * @returns {{pages: Page[]|null, problem: string|null}} 成功すれば pages、形が違えば problem に理由の文
- */
-function parseItemList(raw) {
-  const { items, problem } = parseItems(raw);
-  if (problem !== null) {
-    return { pages: null, problem };
-  }
-  return { pages: toItemPages(items), problem: null };
 }
 
 /**
