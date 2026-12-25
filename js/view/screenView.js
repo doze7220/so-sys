@@ -1,10 +1,12 @@
 /**
- * @file 画面全体（机、本の下の影、本の厚み、各ページ、指しおりの指、浮いている紙）を
+ * @file 画面全体（机、本の下の影、本の厚み、各ページ、ページの角、指しおりの指、浮いている紙）を
  * 1枚のキャンバスに組み立てて描く。
  */
 
 import { bundleFaces, openSheets } from '../book/sheetOrder.js';
 import { bookPose } from './bookPose.js';
+import { cornerAnchor, cornerSize } from './cornerPlace.js';
+import { drawCorner } from './cornerView.js';
 import { createDeskView } from './deskView.js';
 import { createFingerView } from './fingerView.js';
 import { drawLeaf } from './leafView.js';
@@ -214,6 +216,25 @@ export function createScreenView(canvas) {
   }
 
   /**
+   * 下に寝ている面の角を描く。面の画像を置いたあとに、画素の座標で呼ぶ。
+   * @param {import('./bookPose.js').PosePlace[]} places 下に寝ている面
+   * @param {import('./layout.js').Layout} layout 本を描く配置
+   * @returns {void}
+   */
+  function drawPlaceCorners(places, layout) {
+    const { dpr } = layout;
+    const size = cornerSize(layout) * dpr;
+    for (const { slot, corner } of places) {
+      if (!corner) continue;
+      const anchor = cornerAnchor(slot);
+      // ページの画像の端と画素がずれないように、画像を置く位置を丸めてから、面の中の位置を足す
+      const x = Math.round(slot.x * dpr) + Math.round((anchor.x - slot.x) * dpr);
+      const y = Math.round(anchor.y * dpr);
+      drawCorner(ctx, corner, (d, v) => [x + anchor.inward * d, y + v], size);
+    }
+  }
+
+  /**
    * この1コマで置くページの画像をそろえる。
    * 浮いている紙（めくっている紙か、覗いて持ち上げた紙）がないときは、足りない画像をすべて作る。
    * 浮いている紙がある間は、作る画像を1コマに1枚までにする。足りない分は無地で代える（同じ綴じ目の側の無地が
@@ -261,7 +282,7 @@ export function createScreenView(canvas) {
     /**
      * 画面全体を描き直す。キャンバスの大きさも配置に合わせる。
      * ページは、画像を画素の整数の位置へ等倍で置く。
-     * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、寝ている紙に挟んだ指、
+     * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、それらの角、寝ている紙に挟んだ指、
      * 浮いている紙の影、浮いている紙、その紙の表に乗っている指。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
      * @returns {boolean} 作りきれない画像を無地で代えたら true（次のコマで描き直す）
@@ -298,6 +319,7 @@ export function createScreenView(canvas) {
       places.forEach(({ slot: { x, y } }, i) => {
         ctx.drawImage(taken[i], Math.round(x * dpr), Math.round(y * dpr));
       });
+      drawPlaceCorners(places, pose.layout);
       drawFingers(pose.fingers, false, dpr);
       if (leaf) {
         const spine = Math.round(spineX * dpr);
