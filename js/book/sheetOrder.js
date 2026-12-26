@@ -1,5 +1,5 @@
 /**
- * @file 紙の番号、表と裏のページ、左右に積まれた枚数を求める。
+ * @file 紙の番号、表と裏のページ、左右に積まれた枚数、1つの面に見えるページを求める。
  */
 
 import { spreadOf } from '../data/pageOrder.js';
@@ -145,6 +145,22 @@ export function backTurned(mode, pageCount) {
 export function paperOf(pageCount, page) {
   if (!Number.isInteger(page) || page < 1 || page > pageCount) return null;
   return Math.floor((page - 1) / 2);
+}
+
+/**
+ * その見せ方で、ページ page のある面に重ねて見せるページの並び。先頭が、その面の主のページ。
+ * 片面では、項目の文と絵の2ページを1つの面に重ねる（扉と巻末は1ページだけ）。
+ * @param {SheetMode} mode 紙の見せ方
+ * @param {number} pageCount 本のページ数
+ * @param {number} page その面のページ番号
+ * @returns {number[]} 見開きは [page]。片面の項目は [文, 絵]、扉と巻末は [page]。
+ *   page が 1〜pageCount の整数でなければ空
+ */
+export function openedPages(mode, pageCount, page) {
+  if (paperOf(pageCount, page) === null) return [];
+  if (mode === 'spread' || page === 1 || page === pageCount) return [page];
+  const { right, left } = spreadOf(page);
+  return [right, left];
 }
 
 /**

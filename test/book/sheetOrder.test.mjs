@@ -18,6 +18,7 @@ import {
   floatSheets,
   maxTurned,
   openSheets,
+  openedPages,
   pageOfTurned,
   paperOf,
   sheetFaces,
@@ -370,5 +371,20 @@ test('『消えない火の洞窟』は、どの名前のどの選択肢でも�
       }
     });
     assert.ok(count > 0, `名前: ${owner}`);
+  }
+});
+
+test('1つの面に見えるページは、片面の項目だけが文と絵の2ページで、範囲の外は空になる', () => {
+  for (let page = 1; page <= 6; page += 1) {
+    assert.deepStrictEqual(openedPages('spread', 6, page), [page]);
+  }
+  for (const [page, pages] of [[1, [1]], [2, [2, 3]], [3, [2, 3]], [4, [4, 5]], [5, [4, 5]], [6, [6]]]) {
+    assert.deepStrictEqual(openedPages('single', 6, page), pages, `${page}`);
+  }
+  for (const mode of MODES) {
+    for (const page of [-1, 0, 7, 2.5, Number.NaN]) {
+      assert.deepStrictEqual(openedPages(mode, 6, page), [], `${mode} ${page}`);
+    }
+    assert.deepStrictEqual(openedPages(mode, 0, 1), [], mode);
   }
 });

@@ -143,9 +143,9 @@ function saveSample(id) {
   const book = createBookState(makeBook(6));
   book.goTo(4);
   const folds = createBookFolds(6, record.saved, () => {});
-  folds.toggle(1);
-  folds.toggle(5);
-  folds.toggle(5);
+  folds.toggle('spread', 1);
+  folds.toggle('spread', 5);
+  folds.toggle('spread', 5);
   folds.explain();
   record.save(book, folds);
   return record;
@@ -543,7 +543,7 @@ test('版 1 を読んでも書き換えず、状態を変えて書いたあと�
     folds = createBookFolds(6, record.saved, () => record.save(book, folds, record.saved.owner));
     assert.equal(storage.data.get('so-sys:book:kari'), text);
     book.goTo(4);
-    folds.toggle(1);
+    folds.toggle('spread', 1);
     assert.deepStrictEqual(JSON.parse(storage.data.get('so-sys:book:kari')), {
       v: 2, page: 4, folds: [1], creases: [0], explained: true, owner: 'たろう',
     });

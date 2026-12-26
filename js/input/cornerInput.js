@@ -2,7 +2,6 @@
  * @file 角の操作（短く押して折る・戻す、押し続けて一覧を開く）を、折り目の状態と、角と一覧の見え方の状態の変更に訳す。初めて折ったときは説明のメモを出させる。
  */
 
-import { paperOf } from '../book/sheetOrder.js';
 import { feel } from '../core/feel.js';
 
 /** @typedef {import('../book/bookFolds.js').BookFolds} BookFolds */
@@ -43,8 +42,9 @@ import { feel } from '../core/feel.js';
 export function createCornerInput({ getFolds, corner, list, noteInput, requestDraw, wait }) {
   return {
     /**
-     * ページの角に触れた。feel.foldTap 秒より短く押して、動かさずに離すと、そのページの紙を
-     * 折るか戻す。折り目が1つでもあれば、押している間は角を持ち上げ、feel.foldHold 秒たつと
+     * ページの角に触れた。feel.foldTap 秒より短く押して、動かさずに離すと、その面の角を
+     * 折るか戻す（どの折り目が変わるかは book/bookFolds.js の toggle が決める）。
+     * 折り目が1つでもあれば、押している間は角を持ち上げ、feel.foldHold 秒たつと
      * 一覧を開く（角は元に戻し、折り目は変えない）。一覧が開く前に離して短いタップでなければ、
      * 角が元に戻るだけになる。折り目が1つもなければ、持ち上げも待ちもしない
      * （空の並びで一覧を開くことはない）。
@@ -62,11 +62,11 @@ export function createCornerInput({ getFolds, corner, list, noteInput, requestDr
       let rest = null;
 
       if (folds.count > 0) {
-        const foldedPage = folds.pageOn(paperOf(scene.book.pageCount, page));
+        const { page: foldedPage, flap } = folds.faceOf(scene.layout.mode, page);
         const lifted = foldedPage ?? page;
         // 欠けて見える面では、0.5〜1 の見た目が変わらないので、0.5 から持ち上げる
         let from = 0;
-        if (foldedPage !== null) from = foldedPage === page ? 1 : 0.5;
+        if (foldedPage !== null) from = flap ? 1 : 0.5;
         const to = foldedPage === null ? feel.foldLift : from - feel.foldLift;
         corner.lift(lifted, from, to);
         rest = { page: lifted, to: foldedPage === null ? 0 : 1 };
@@ -109,7 +109,7 @@ export function createCornerInput({ getFolds, corner, list, noteInput, requestDr
         release(moved, seconds) {
           if (opened) return;
           const tapped = seconds < feel.foldTap && moved <= feel.dragStart;
-          const result = tapped ? folds.toggle(page) : null;
+          const result = tapped ? folds.toggle(scene.layout.mode, page) : null;
           if (!result) {
             putDown();
             return;
