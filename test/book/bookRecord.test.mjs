@@ -12,7 +12,7 @@ import { PAGE_KIND } from '../../js/core/pageKind.js';
 import { parseBook } from '../../js/data/bookFormat.js';
 
 /** 記録がないときの記録 */
-const EMPTY = { page: 1, folds: [], creases: [], explained: false };
+const EMPTY = { page: null, folds: [], creases: [], explained: false };
 
 /**
  * 中身を Map に持つ、偽物の localStorage を作る。
@@ -124,13 +124,13 @@ function readText(text, pageCount = 6) {
 }
 
 /**
- * 版 1 の記録に、指定の項目を載せて読む。
+ * 版 2 の記録に、指定の項目を載せて読む。
  * @param {object} fields 記録の項目
  * @param {number} [pageCount] 本のページ数
  * @returns {ReturnType<typeof readText>} 読んだ記録
  */
 function readFields(fields, pageCount) {
-  return readText(JSON.stringify({ v: 1, ...fields }), pageCount);
+  return readText(JSON.stringify({ v: 2, ...fields }), pageCount);
 }
 
 /**
@@ -156,7 +156,7 @@ test('書いて読むと同じになり、作るときに読んだ記録は save
     const record = saveSample('kari');
     assert.deepStrictEqual(record.saved, EMPTY);
     assert.deepStrictEqual(JSON.parse(storage.data.get('so-sys:book:kari')), {
-      v: 1, page: 4, folds: [1], creases: [0, 2], explained: true,
+      v: 2, page: 4, folds: [1], creases: [0, 2], explained: true,
     });
     assert.deepStrictEqual(createBookRecord('kari', 6).saved, {
       page: 4, folds: [1], creases: [0, 2], explained: true,
@@ -176,8 +176,9 @@ test('版が違う値、オブジェクトでない値、壊れた JSON は、�
   const fields = { page: 4, folds: [1], creases: [2], explained: true };
   const texts = [
     JSON.stringify({ v: 0, ...fields }),
-    JSON.stringify({ v: 2, ...fields }),
+    JSON.stringify({ v: 3, ...fields }),
     JSON.stringify({ v: '1', ...fields }),
+    JSON.stringify({ v: '2', ...fields }),
     JSON.stringify(fields),
     '1', '"text"', 'true', 'null', '[1, 2]', '{"v": 1, "page": 4', '',
   ];
@@ -189,14 +190,14 @@ test('版が違う値、オブジェクトでない値、壊れた JSON は、�
   });
 });
 
-test('ページは、1〜ページ数の整数だけを使い、ほかは 1 になる', () => {
+test('ページは、1〜ページ数の整数だけを使い、ほかは続きなしになる', () => {
   for (const page of [1, 2, 6]) {
     assert.equal(readFields({ page }).page, page);
   }
   for (const page of [0, -1, 7, 2.5, '3', null]) {
-    assert.equal(readFields({ page }).page, 1, `${page}`);
+    assert.equal(readFields({ page }).page, null, `${page}`);
   }
-  assert.equal(readFields({}).page, 1);
+  assert.equal(readFields({}).page, null);
 });
 
 test('範囲の外の折り目と、同じ紙のあとの折り目は捨てる', () => {
@@ -220,7 +221,7 @@ test('explained は、true のときだけ true になる', () => {
   }
 });
 
-test('ページのない本の記録は、ページが 1 で、折り目もシワもない', () => {
+test('ページのない本の記録は、続きがなく、折り目もシワもない', () => {
   assert.deepStrictEqual(readFields({ page: 1, folds: [1], creases: [0] }, 0), EMPTY);
 });
 
@@ -285,14 +286,14 @@ test('書けない・消せないときも、例外が出ない', () => {
 });
 
 /**
- * 版 1 の記録に指定の項目を載せて置き、6ページの本の記録をそのまま読む。
+ * 版 2 の記録に指定の項目を載せて置き、6ページの本の記録をそのまま読む。
  * @param {object} fields 記録の項目
  * @returns {Readonly<import('../../js/book/bookRecord.js').SavedRecord>} 読んだ記録
  */
 function readSaved(fields) {
   let saved;
   withStorage((storage) => {
-    storage.data.set('so-sys:book:kari', JSON.stringify({ v: 1, ...fields }));
+    storage.data.set('so-sys:book:kari', JSON.stringify({ v: 2, ...fields }));
     ({ saved } = createBookRecord('kari', 6));
   });
   return saved;
@@ -423,7 +424,7 @@ test('記録がないか、版が違うか、読めなければ、物語の始�
   assert.equal(start.place, 'start');
   withStorage((storage) => {
     assert.deepStrictEqual(openItemRecord().saved.memory, start);
-    for (const text of [JSON.stringify({ v: 2, memory: MEMORY }), '{"v": 1', 'null']) {
+    for (const text of [JSON.stringify({ v: 3, memory: MEMORY }), '{"v": 1', 'null']) {
       storage.data.set('so-sys:book:kari', text);
       assert.deepStrictEqual(openItemRecord().saved.memory, start, text);
     }
@@ -432,7 +433,7 @@ test('記録がないか、版が違うか、読めなければ、物語の始�
 
 test('memory のない前の記録は、名前と折り目と続きのページが残り、場面は分からないまま残る', () => {
   withStorage((storage) => {
-    const old = { v: 1, page: 2, folds: [1], creases: [0], explained: true, owner: 'たろう' };
+    const old = { v: 2, page: 2, folds: [1], creases: [0], explained: true, owner: 'たろう' };
     storage.data.set('so-sys:book:kari', JSON.stringify(old));
     const record = openItemRecord();
     const { v, ...fields } = old;
@@ -503,5 +504,51 @@ test('名前を書き直した記録は、場面が始まりに戻り、一言�
     const renewed = renewedRecord('はなこ', true, memory.renewed());
     assert.deepStrictEqual(renewed.memory,
       { ...MEMORY, place: 'start', broken: false, epilogue: null });
+  });
+});
+
+test('版 1 の記録からは、名前・説明を出したか・記憶が残り、続き・折り目・シワが消える', () => {
+  withStorage((storage) => {
+    const old = { v: 1, page: 4, folds: [1], creases: [0, 2], explained: true, owner: 'たろう', memory: MEMORY };
+    storage.data.set('so-sys:book:kari', JSON.stringify(old));
+    assert.deepStrictEqual(openItemRecord().saved, { ...EMPTY, explained: true, owner: 'たろう', memory: MEMORY });
+  });
+});
+
+test('版 1 の壊れた名前・記憶・説明は使わず、memory がなければ場面は分からない', () => {
+  withStorage((storage) => {
+    const cases = [
+      [{}, { ...EMPTY, memory: UNKNOWN }],
+      [{ owner: ' たろう', explained: 1, memory: 'a' }, { ...EMPTY, memory: UNKNOWN }],
+      [{ memory: { ...MEMORY, place: 'gone', adventures: -1 } },
+        { ...EMPTY, memory: { ...MEMORY, place: null, broken: false, adventures: 0 } }],
+    ];
+    for (const [fields, expected] of cases) {
+      storage.data.set('so-sys:book:kari', JSON.stringify({ v: 1, ...fields }));
+      assert.deepStrictEqual(openItemRecord().saved, expected, JSON.stringify(fields));
+    }
+  });
+});
+
+test('版 1 を読んでも書き換えず、状態を変えて書いたあとは、版 2 で折り目と続きのページも残る', () => {
+  withStorage((storage) => {
+    const text = JSON.stringify({ v: 1, page: 5, folds: [5], explained: true, owner: 'たろう' });
+    storage.data.set('so-sys:book:kari', text);
+    const record = createBookRecord('kari', 6);
+    let folds = null;
+    const book = createBookState(makeBook(6), {
+      resume: record.saved.page,
+      onChange: () => record.save(book, folds, record.saved.owner),
+    });
+    folds = createBookFolds(6, record.saved, () => record.save(book, folds, record.saved.owner));
+    assert.equal(storage.data.get('so-sys:book:kari'), text);
+    book.goTo(4);
+    folds.toggle(1);
+    assert.deepStrictEqual(JSON.parse(storage.data.get('so-sys:book:kari')), {
+      v: 2, page: 4, folds: [1], creases: [0], explained: true, owner: 'たろう',
+    });
+    assert.deepStrictEqual(createBookRecord('kari', 6).saved, {
+      page: 4, folds: [1], creases: [0], explained: true, owner: 'たろう',
+    });
   });
 });

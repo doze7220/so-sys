@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createBookState } from '../../js/book/bookState.js';
+import { parseBook } from '../../js/data/bookFormat.js';
 
 /**
  * 本文のページを並べた、作り物の本を作る。
@@ -235,5 +236,30 @@ test('ページのない本は、例外を出さず、読んでいるページ�
     assert.equal(state.closed, 'front', mode);
     assert.equal(state.current, 0, mode);
     assert.equal(state.resume, 0, mode);
+  }
+});
+
+test('続きがなければ、扉のある本は 1、扉のない本は最初の中身から開き、表紙や裏表紙を閉じたあとも同じ', () => {
+  const items = [{ id: 'start', text: '本文', page: 1, choices: [{ to: '巻末', text: '進む' }] }];
+  const cases = [
+    ['扉のある本', { id: 'test', ownerLabel: '持ち主', items }, 1],
+    ['扉のない項目の本', { id: 'test', items }, 2],
+    ['pages の本', { id: 'test', pages: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] }, 2],
+  ];
+  for (const [name, source, first] of cases) {
+    const { book, problem } = parseBook(source);
+    assert.equal(problem, null, name);
+    const last = book.pages.length;
+    for (const resume of [undefined, null]) {
+      assert.equal(createBookState(book, { resume }).resume, first, name);
+    }
+    for (const turned of [-1, last / 2 + 1]) {
+      const state = createBookState(book, { resume: last });
+      assert.equal(state.resume, last, name);
+      state.goTo(last);
+      state.turnTo('spread', turned);
+      assert.notEqual(state.closed, null, name);
+      assert.equal(state.resume, first, name);
+    }
   }
 });

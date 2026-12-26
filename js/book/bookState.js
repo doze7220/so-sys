@@ -6,6 +6,7 @@ import { PAGE_KIND } from '../core/pageKind.js';
 import {
   backCover, backTurned, FRONT_COVER, FRONT_TURNED, pageOfTurned, stepTurned, turnedSheets,
 } from './sheetOrder.js';
+import { firstPage } from '../data/bookPages.js';
 
 /** @typedef {import('../data/bookFormat.js').Book} Book */
 /** @typedef {import('../data/bookFormat.js').Page} Page */
@@ -31,7 +32,8 @@ const ENDPAPER_PAGE = Object.freeze({ type: PAGE_KIND.ENDPAPER });
  * @property {number} pageCount 本のページ数（読み取り専用。必ず偶数）
  * @property {ClosedSide} closed 閉じている側（読み取り専用。開いていれば null）
  * @property {number} resume 次に表紙をめくると開くページ（読み取り専用。開いている間は current と同じ。
- *   ページが1枚もない本では 0）
+ *   閉じている間は、作るときに渡した続きのページ。渡していないときと、一度閉じたあとは、
+ *   本の最初に開くページ（data/bookPages.js の firstPage）。ページが1枚もない本では 0）
  * @property {(mode: SheetMode, direction: 1 | -1) => number | null} nextTurned
  *   紙か板を1つめくった先の、めくり終えた枚数を返す（その向きに何もなければ null）
  * @property {(mode: SheetMode) => number} turned いまのめくり終えた枚数を返す（閉じているときは板の外側の値）
@@ -46,18 +48,19 @@ const ENDPAPER_PAGE = Object.freeze({ type: PAGE_KIND.ENDPAPER });
  * 表紙と裏表紙の面の番号は、sheetOrder.js の FRONT_COVER と backCover。
  * @param {Book} book 整えた本（ページ数は偶数。書き換えない）
  * @param {object} [options] 作るときに渡すもの
- * @param {number} [options.resume] 最初に表紙をめくったときに開くページ（1〜pageCount の整数でなければ 1）
+ * @param {number | null} [options.resume] 続きのページ（最初に表紙をめくったときに開くページ）。
+ *   省くか、1〜pageCount の整数でなければ（null を含む）、firstPage(book)
  * @param {() => void} [options.onChange] goTo か turnTo で、読んでいるページか開閉が変わったあとに呼ぶ
  * @returns {BookState} 新しい状態
  */
-export function createBookState(book, { resume = 1, onChange = () => {} } = {}) {
+export function createBookState(book, { resume = null, onChange = () => {} } = {}) {
   const pageCount = book.pages.length;
   let current = pageCount > 0 ? 1 : 0;
   /**
    * @type {number} 閉じている間の、次に表紙をめくると開くページ。current とは別に持つ
    *   （閉じた表紙の current は 1 なので、current からは求められない）
    */
-  let closedResume = Number.isInteger(resume) && resume >= 1 && resume <= pageCount ? resume : 1;
+  let closedResume = Number.isInteger(resume) && resume >= 1 && resume <= pageCount ? resume : firstPage(book);
   /** @type {ClosedSide} 閉じている側 */
   let closed = 'front';
   /** @type {Readonly<Page> | null} 表紙のページ（最初に尋ねられたときに作る） */
@@ -222,8 +225,8 @@ export function createBookState(book, { resume = 1, onChange = () => {} } = {}) 
           ? page
           : pageOfTurned(mode, turned);
       }
-      // 閉じたら、次に表紙をめくると1ページ目から読む
-      if (closed !== null) closedResume = 1;
+      // 閉じたら、次に表紙をめくると最初に開くページから読む
+      if (closed !== null) closedResume = firstPage(book);
       const moved = setCurrent(next);
       const changed = closed !== before || moved;
       if (changed) onChange();
