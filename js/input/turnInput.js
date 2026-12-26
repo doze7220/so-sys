@@ -107,11 +107,12 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * @param {FoldListInput} options.foldListInput 折り目の一覧の操作
  * @param {FoldNoteInput} options.foldNoteInput 説明のメモの操作
  * @param {NameInput} options.nameInput 名前を書く操作
- * @param {() => void} options.revealEpilogue 浮かび上がる前と途中の巻末の一言を、すぐ全部見せる
+ * @param {() => void} options.revealEpilogue 間を置いている途中と、浮かび上がる途中の巻末の一言を、すぐ全部見せる
  * @returns {{ cancel: () => void, getPlan: () => Readonly<TurnPlan> | null, isPressing: () => boolean }}
  *   cancel は、いまの指を離すまで無視する。画面の大きさが変わるときと、この操作のほかでページが動くときは、
  *   呼ぶ側が先に cancel を呼び、続けて PageTurn の finish と、見え方の状態（本のずらし、指の出し入れ、覗き、
- *   角の動き、選択肢の薄い線、折り目の一覧）の reset を呼ぶ（cancel は紙を動かさない）。
+ *   角の動き、選択肢の薄い線、折り目の一覧）の reset を呼び、巻末の一言を出きらせる（main.js の endTurn が呼ぶ
+ *   EpilogueFade の finish。cancel は紙を動かさない）。
  *   getPlan は、指が持っている、まだ引き始めていない紙（指しおりの指のページまでの紙と、
  *   一覧の行の近くまでの紙を含む）を返す（選択肢の行き先の紙は choiceInput.js の plan が持つ）。
  *   isPressing は、指かマウスのボタンを置いていれば true を返す
@@ -337,7 +338,7 @@ export function attachTurnInput({
   }
 
   /**
-   * ポインタを置いた。いまの指がなければ、この指を使い始め、触れた所にあるものを調べる。
+   * ポインタを置いた。先に revealEpilogue を呼び、いまの指がなければ、この指を使い始め、触れた所にあるものを調べる。
    * @param {PointerEvent} event イベント
    * @returns {void}
    */
