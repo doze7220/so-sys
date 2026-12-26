@@ -29,7 +29,7 @@ export const PAGE_KIND = Object.freeze({
   PICTURE: 'picture',
   /** 扉（題名と、持ち主の名前の欄） */
   TITLE: 'title',
-  /** 巻末の裏（巻末の一言を持つページ） */
+  /** 巻末（巻末の一言を持つページ） */
   EPILOGUE: 'epilogue',
   /** 白いページ */
   BLANK: 'blank',

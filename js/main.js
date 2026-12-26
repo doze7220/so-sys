@@ -41,7 +41,7 @@ import { createScreenView } from './view/screenView.js';
  * 起動したエンジンの操作の口。
  * @typedef {object} Engine
  * @property {(bookDir: string) => Promise<void>} openBook 別の本を、閉じた表紙から表示する
- * @property {(number: number) => void} goToPage 指定の番号の項目へ動く（項目を持たない本では、指定のページ）。
+ * @property {(number: number) => void} goToPage 指定の番号の項目へ動く（項目を持たない本では、指定の番目の中身）。
  *   閉じていれば開く
  * @property {() => void} redraw 描き直しを頼む
  * @property {() => void} clearRecord いまの本の端末の記録を消して、記録のないときの閉じた表紙に戻す
@@ -152,8 +152,8 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
   }
 
   /**
-   * 一言のある巻末の裏が開いているかどうか。
-   * @returns {boolean} 本が開いていて、いまのページが、決まった一言の行がある巻末の裏なら true
+   * 一言のある巻末が開いているかどうか。
+   * @returns {boolean} 本が開いていて、いまのページが、決まった一言の行がある巻末なら true
    */
   function isEpilogueOpen() {
     if (!book || book.closed !== null) return false;
@@ -444,7 +444,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     /**
      * いまの本の指定の番号へ動く。閉じていれば開く。本を読み込み中のときは何もしない。
      * 番号に当たるページは data/bookPages.js の pageOfNumber が決める。
-     * @param {number} number 移る先の項目の番号（項目を持たない本では、ページ番号）。
+     * @param {number} number 移る先の項目の番号（項目を持たない本では、何番目の中身か）。
      *   範囲の外は端に丸める。整数でなければ動かない
      * @returns {void}
      */

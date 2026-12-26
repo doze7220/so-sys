@@ -53,11 +53,11 @@ const BLANK_PAGE = Object.freeze({ type: PAGE_KIND.BLANK });
  * @property {boolean} fontLoaded 本の書体を読み終えていれば true
  * @property {boolean} nameFontLoaded 名前の書体を読み終えていれば true
  * @property {boolean} writing 名前を書いている間は true
- * @property {string | null} [epilogue] 巻末の裏の画像に入れる一言の種類（EPILOGUE の値）。省くと null と同じ
+ * @property {string | null} [epilogue] 巻末のページの画像に入れる一言の種類（EPILOGUE の値）。省くと null と同じ
  */
 
 /**
- * ページの種類ごとの、その種類の画像だけの条件。扉は名前の書体と書いている間かどうか、巻末の裏は一言の種類。
+ * ページの種類ごとの、その種類の画像だけの条件。扉は名前の書体と書いている間かどうか、巻末のページは一言の種類。
  * 特定の種類のページだけに効く条件を足すときは、KIND_CONDITIONS、ImageSource の型、screenView.js の型 Scene、
  * main.js の scene() に足し、描き方にも使う値なら pageView.js の draw に渡す引数にも足す。
  * @type {Readonly<{[type: string]: (source: ImageSource) => string}>}

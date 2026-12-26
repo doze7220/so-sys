@@ -42,7 +42,7 @@ function glyphAlpha(rows, amount) {
  * ctx の状態は元に戻す。
  * @param {CanvasRenderingContext2D} ctx 画面の描き先
  * @param {object} target 描くものと場所
- * @param {import('./layout.js').Slot} target.slot 巻末の裏のページを置いた場所（CSS ピクセル）
+ * @param {import('./layout.js').Slot} target.slot 巻末のページを置いた場所（CSS ピクセル）
  * @param {number} target.scale 紙面の 1mm あたりの CSS ピクセル
  * @param {number} target.dpr CSS ピクセル1つあたりの画面の画素数
  * @param {ReadonlyArray<ReadonlyArray<string>>} target.rows 一言の行（右から並べる）

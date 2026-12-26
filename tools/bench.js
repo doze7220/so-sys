@@ -75,7 +75,7 @@ const ITEMS = [
   {
     label: 'ページを開く',
     /**
-     * 項目の番号の入力欄とボタンを作る。Enter でも開く。項目のない本では、入れる数はページ番号になる。
+     * 項目の番号の入力欄とボタンを作る。Enter でも開く。項目のない本では、入れる数は「何番目の中身か」になる。
      * @param {import('../js/main.js').Engine} engine 操作の口
      * @returns {HTMLElement} 入力欄とボタンの組
      */

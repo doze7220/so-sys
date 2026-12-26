@@ -83,7 +83,7 @@ export function createPageView() {
      * @param {Readonly<import('../book/bookState.js').Page>} target.page 描くページ
      * @param {{ chars: number, lines: number }} target.grid 字数・行数
      * @param {boolean} target.writing 名前を書いている間は true（扉の名前を描かない）
-     * @param {string | null} [target.epilogue] 巻末の裏に描く一言の種類（EPILOGUE の値）。
+     * @param {string | null} [target.epilogue] 巻末のページに描く一言の種類（EPILOGUE の値）。
      *   省くか null、またはその種類の行がないページは、白い紙だけを描く
      * @returns {void}
      */

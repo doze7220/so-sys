@@ -99,8 +99,8 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
  * @property {boolean} nameFontLoaded 名前の書体を読み終えていれば true
  * @property {boolean} writing 名前を書いている間は true
  * @property {string | null} [epilogue] 画像に入れる巻末の一言の種類（EpilogueFade の shown）。
- *   省くか null なら、巻末の裏は白い。ScreenView の draw と prepare には、同じ値を渡す（片方にだけ渡すと、
- *   描くたびに巻末の裏の画像を捨てて作り直すことになる）
+ *   省くか null なら、巻末のページは白い。ScreenView の draw と prepare には、同じ値を渡す（片方にだけ渡すと、
+ *   描くたびに巻末のページの画像を捨てて作り直すことになる）
  * @property {Readonly<import('./epilogueFade.js').RisingEpilogue> | null} [rising] 浮かび上がる途中の巻末の一言
  *   （EpilogueFade の rising）。省くか null なら、何も重ねない。画像には入らないので、prepare は使わない
  * @property {Readonly<import('../book/pageTurn.js').TurnPlan> | null} plan これから引き始めるかもしれない紙（なければ null）。
@@ -179,9 +179,9 @@ export function createScreenView(canvas) {
   }
 
   /**
-   * 浮かび上がる途中の巻末の一言を、巻末の裏の画像の上に重ねる。面の画像を置いたあと、角より前に呼ぶ
+   * 浮かび上がる途中の巻末の一言を、巻末のページの画像の上に重ねる。面の画像を置いたあと、角より前に呼ぶ
    * （折れた角が字を隠す順を、一言の入った画像のときと同じにする）。紙が浮いている間と、
-   * 巻末の裏が下に寝ている面にないとき（読み終えた側の面を含む）は描かない。
+   * 巻末のページが下に寝ている面にないとき（読み終えた側の面を含む）は描かない。
    * @param {Scene} scene 描くもの。book は null でないこと
    * @param {import('./bookPose.js').BookPose} pose 本の各部のいまの位置
    * @returns {void}

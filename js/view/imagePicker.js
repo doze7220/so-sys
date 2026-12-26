@@ -23,8 +23,9 @@ const FINE_COST = SMALL_PER_FRAME;
 
 /**
  * 画像1枚の指定。ページ番号（無地は null）と、綴じ目の側の組。
- * 白い紙だけに見えるページ（pageView の isPlainPaper）は、番号を持たず無地にする。指定は pageImage と faceImages
- * だけで作る（上限の枚数で一覧を切る前に null にしないと、白いページが枠を使う）。
+ * 白い紙だけに見えるページ（pageView の isPlainPaper）は、番号を持たず無地にする。ページ番号を持つ指定は、pageImage と
+ * faceImages だけで作る（上限の枚数で一覧を切る前に null にしないと、白いページが枠を使う）。
+ * ほかで直接作る指定は、番号が null の無地だけ。
  * @typedef {[number | null, 'left' | 'right']} ImageSpec
  */
 
@@ -203,7 +204,7 @@ export function createImagePicker() {
      * 浮いている紙がある間は、1コマに作るのを、細かい絵なら1枚、小さい絵なら SMALL_PER_FRAME 枚までにする。
      * 作る順は、無地がなければ無地、いま見えていてどちらの細かさもない絵、細かい絵が要る面の細かい絵。
      * 残りの手間で作れない絵は飛ばし、作れる次の絵へ進む。
-     * ただし、見えている面のうち、一言の入った巻末の裏（scene.epilogue の行がある）で、どちらの細かさもないものは、
+     * ただし、見えている面のうち、一言の入った巻末（scene.epilogue の行がある）で、どちらの細かさもないものは、
      * 上限に数えずに、このコマで細かい絵を作る（無地に代えると、出きった文字が一瞬消えるため）。
      * 続けてめくれている間（scene.leaves があり、plan が steps を持つ）に細かい絵が要るのは、行き先のページと
      * 最後に倒れる紙だけで、通り過ぎる紙は小さい絵にする。ほかのときは、見えている面のすべてに要る。
@@ -262,7 +263,7 @@ export function createImagePicker() {
       }
       const blanks = SPINE_SIDES.filter((side) => has([null, side]));
       /**
-       * その面が、一言の入った巻末の裏かを答える。
+       * その面が、一言の入った巻末かを答える。
        * @param {ImageSpec} spec 画像の指定
        * @returns {boolean} 一言の入った画像になる面なら true
        */

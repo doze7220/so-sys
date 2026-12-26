@@ -96,7 +96,7 @@ export function createEpilogueFade() {
 
     /**
      * 紙が止まったことを受け取る。紙が止まるのを待っているときだけ働く。
-     * @param {boolean} open 一言のある巻末の裏が開いているか
+     * @param {boolean} open 一言のある巻末が開いているか
      * @returns {number|null} 間を置き始めたら、その待ちの番号（rise に渡す）。ほかは null。
      *   開いていなければ、動かさずに出きった状態にする
      */
