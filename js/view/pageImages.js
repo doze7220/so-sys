@@ -57,7 +57,8 @@ const BLANK_PAGE = Object.freeze({ type: PAGE_KIND.BLANK });
 
 /**
  * ページの種類ごとの、その種類の画像だけの条件。扉は名前の書体と書いている間かどうか、巻末の裏は一言の種類。
- * 特定の種類のページだけに効く条件を足すときは、ここに足し、ImageSource の型と、pageView.js の draw に渡す引数にも足す。
+ * 特定の種類のページだけに効く条件を足すときは、KIND_CONDITIONS、ImageSource の型、screenView.js の型 Scene、
+ * main.js の scene() に足し、描き方にも使う値なら pageView.js の draw に渡す引数にも足す。
  * @type {Readonly<{[type: string]: (source: ImageSource) => string}>}
  */
 const KIND_CONDITIONS = Object.freeze({

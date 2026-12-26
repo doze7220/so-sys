@@ -47,14 +47,24 @@ export function drawGlyph(ctx, ch, cx, cy, em, fontOf = bookFontOf) {
  * @param {CanvasRenderingContext2D} ctx 描く先
  * @param {ReadonlyArray<ReadonlyArray<string>>} lines 行の配列。各行は上から並べる文字の配列
  * @param {import('./textPlace.js').TextFrame} frame 並べる場所と大きさ（textFrame の値）
+ * @param {(lineIndex: number, charIndex: number) => number} [alphaOf] 字ごとの濃さ（0〜1）を返す関数。
+ *   引数は、何行目か（0 が右端）と、行の上から何字目か。省くと、どの字も ctx の濃さのまま描く
  * @returns {void}
  */
-export function drawVerticalLines(ctx, lines, frame) {
+export function drawVerticalLines(ctx, lines, frame, alphaOf) {
   const { top, em } = frame;
   lines.slice(0, frame.lines).forEach((line, lineIndex) => {
     const cx = lineCenter(frame, lineIndex);
     line.forEach((ch, charIndex) => {
-      drawGlyph(ctx, ch, cx, top + em * (charIndex + 0.5), em);
+      const cy = top + em * (charIndex + 0.5);
+      if (!alphaOf) {
+        drawGlyph(ctx, ch, cx, cy, em);
+        return;
+      }
+      ctx.save();
+      ctx.globalAlpha *= alphaOf(lineIndex, charIndex);
+      drawGlyph(ctx, ch, cx, cy, em);
+      ctx.restore();
     });
   });
 }

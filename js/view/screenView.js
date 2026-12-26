@@ -1,13 +1,15 @@
 /**
  * @file 画面全体（机、本の下の影、本の厚み、各ページ、ページの角、選択肢の薄い線、指しおりの指、
- * 浮いている紙、説明のメモ、折り目の一覧）を1枚のキャンバスに組み立てて描く。
+ * 浮かび上がる途中の巻末の一言、浮いている紙、説明のメモ、折り目の一覧）を1枚のキャンバスに組み立てて描く。
  */
 
+import { PAGE_KIND } from '../core/pageKind.js';
 import { bookPose } from './bookPose.js';
 import { drawChoiceMark } from './choiceMarkView.js';
 import { cornerAnchor, cornerSize } from './cornerPlace.js';
 import { drawCorner } from './cornerView.js';
 import { createDeskView } from './deskView.js';
+import { drawRisingEpilogue } from './epilogueView.js';
 import { createFingerView } from './fingerView.js';
 import { drawFoldList } from './foldListView.js';
 import { drawFoldNote } from './foldNoteView.js';
@@ -98,7 +100,9 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
  * @property {boolean} writing 名前を書いている間は true
  * @property {string | null} [epilogue] 画像に入れる巻末の一言の種類（EpilogueFade の shown）。
  *   省くか null なら、巻末の裏は白い。ScreenView の draw と prepare には、同じ値を渡す（片方にだけ渡すと、
- *   巻末の裏の画像を捨てては作るのをくり返し、描画のループが止まらなくなる）
+ *   描くたびに巻末の裏の画像を捨てて作り直すことになる）
+ * @property {Readonly<import('./epilogueFade.js').RisingEpilogue> | null} [rising] 浮かび上がる途中の巻末の一言
+ *   （EpilogueFade の rising）。省くか null なら、何も重ねない。画像には入らないので、prepare は使わない
  * @property {Readonly<import('../book/pageTurn.js').TurnPlan> | null} plan これから引き始めるかもしれない紙（なければ null）。
  *   画像を先に作るためと、描く画像の細かさの判断に使う。続けてめくれている間は、その計画（PageTurn の riffling）を
  *   入れる。いま読んでいるページと layout の mode で作ったものだけを渡す
@@ -174,12 +178,39 @@ export function createScreenView(canvas) {
     });
   }
 
+  /**
+   * 浮かび上がる途中の巻末の一言を、巻末の裏の画像の上に重ねる。面の画像を置いたあと、角より前に呼ぶ
+   * （折れた角が字を隠す順を、一言の入った画像のときと同じにする）。紙が浮いている間と、
+   * 巻末の裏が下に寝ている面にないとき（読み終えた側の面を含む）は描かない。
+   * @param {Scene} scene 描くもの。book は null でないこと
+   * @param {import('./bookPose.js').BookPose} pose 本の各部のいまの位置
+   * @returns {void}
+   */
+  function drawEpilogue({ book, rising, grid }, { layout, places, leaves, readSide }) {
+    if (!rising || leaves.length > 0) return;
+    for (const { slot, page: number } of places) {
+      if (slot === readSide || number === null) continue;
+      const page = book.pageAt(number);
+      const rows = page.type === PAGE_KIND.EPILOGUE ? page.epilogue[rising.kind] : undefined;
+      if (!rows) continue;
+      drawRisingEpilogue(ctx, {
+        slot,
+        scale: layout.scale,
+        dpr: layout.dpr,
+        rows,
+        grid,
+        amount: rising.amount,
+      });
+    }
+  }
+
   return {
     /**
      * 画面全体を描き直す。キャンバスの大きさも配置に合わせる。
      * ページは、画像を画素の整数の位置へ、ページの画素数の幅と高さで置く（細かい絵は等倍になり、小さい絵は広がる）。
-     * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、それらの角、選択肢の薄い線、
-     * 寝ている紙に挟んだ指、浮いている紙（BookPose の leaves の順に、紙ごとの影、紙、その紙の表に乗っている指）、
+     * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、浮かび上がる途中の巻末の一言、
+     * それらの角、選択肢の薄い線、寝ている紙に挟んだ指、
+     * 浮いている紙（BookPose の leaves の順に、紙ごとの影、紙、その紙の表に乗っている指）、
      * 説明のメモ、折り目の一覧。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
      * @returns {boolean} 作りきれない画像を小さい絵か無地で代えたら true（次のコマで描き直す）
@@ -223,6 +254,7 @@ export function createScreenView(canvas) {
           pagePixels.height,
         );
       });
+      drawEpilogue(scene, pose);
       drawPlaceCorners(places, pose.layout);
       drawMark(scene, pose);
       drawFingers(pose.fingers, null, dpr);
