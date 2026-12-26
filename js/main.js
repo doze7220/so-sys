@@ -8,6 +8,7 @@ import { createBookMemory } from './book/bookMemory.js';
 import { createBookRecord, renewedRecord } from './book/bookRecord.js';
 import { createBookState } from './book/bookState.js';
 import { createPageTurn } from './book/pageTurn.js';
+import { feel } from './core/feel.js';
 import { createLoop } from './core/loop.js';
 import { PAGE_KIND } from './core/pageKind.js';
 import { PAGE_GRID } from './core/pageSpec.js';
@@ -26,6 +27,7 @@ import { loadBookFont } from './view/bookFont.js';
 import { createBookShift } from './view/bookShift.js';
 import { createChoiceMark } from './view/choiceMark.js';
 import { createCornerMotion } from './view/cornerMotion.js';
+import { createEpilogueFade } from './view/epilogueFade.js';
 import { createFingerPeek } from './view/fingerPeek.js';
 import { createFingerSlide } from './view/fingerSlide.js';
 import { createFoldList } from './view/foldList.js';
@@ -105,6 +107,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
   const mark = createChoiceMark();
   const list = createFoldList();
   const note = createFoldNote();
+  const epilogue = createEpilogueFade();
 
   /**
    * いま画面に描くもの。
@@ -123,6 +126,8 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     mark: mark.active,
     list: list.active,
     note: note.active,
+    epilogue: epilogue.shown,
+    rising: epilogue.rising,
     grid: PAGE_GRID,
     fontLoaded,
     nameFontLoaded,
@@ -147,10 +152,42 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
   }
 
   /**
-   * 紙と本と指と角と折り目の一覧と説明のメモの動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
+   * 一言のある巻末の裏が開いているかどうか。
+   * @returns {boolean} 本が開いていて、いまのページが、決まった一言の行がある巻末の裏なら true
+   */
+  function isEpilogueOpen() {
+    if (!book || book.closed !== null) return false;
+    const page = book.pageAt(book.current);
+    return page.type === PAGE_KIND.EPILOGUE && page.epilogue[memory.snapshot.epilogue] !== undefined;
+  }
+
+  /**
+   * 浮いている紙がなければ、巻末の一言に紙が止まったことを知らせる。間を置き始めたら、
+   * 描かずに feel.epilogueWait 秒待ってから、浮かび上がらせる。
+   * @returns {void}
+   */
+  function arriveEpilogue() {
+    if (turn?.active) return;
+    const ticket = epilogue.arrive(isEpilogueOpen());
+    if (ticket === null) return;
+    loop.wait(feel.epilogueWait, () => {
+      if (epilogue.rise(ticket)) loop.request();
+    });
+  }
+
+  /**
+   * 画面に触れたときに、間を置いている途中と浮かび上がる途中の巻末の一言を、すぐ出きらせる。
+   * @returns {void}
+   */
+  function revealEpilogue() {
+    if (epilogue.finish()) loop.request();
+  }
+
+  /**
+   * 紙と本と指と角と折り目の一覧と説明のメモと巻末の一言の動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
    * （めくり終えた紙の位置は、ずらしていないときの位置と同じなので、絵は飛ばない）。
    * @param {number} dt 進める秒数
-   * @returns {boolean} 紙か本か指か角か一覧かメモのどれかが、まだ動くなら true
+   * @returns {boolean} 紙か本か指か角か一覧かメモか一言のどれかが、まだ動くなら true
    */
   function step(dt) {
     // 紙が増えるのは操作の受け取りの中だけなので、進める前を見れば、このコマのめくりが分かる
@@ -159,13 +196,15 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     const turning = turn?.advance(dt) ?? false;
     if (book?.current !== page) shift.reset();
     requestNameFont();
+    arriveEpilogue();
     const shifting = shift.advance(dt);
     const sliding = slide.advance(dt);
     const peeking = peek.advance(dt);
     const cornering = corner.advance(dt);
     const listing = list.advance(dt);
     const noting = note.advance(dt);
-    const moving = turning || shifting || sliding || peeking || cornering || listing || noting;
+    const rising = epilogue.advance(dt);
+    const moving = turning || shifting || sliding || peeking || cornering || listing || noting || rising;
     // 止まった紙面で、マウスの下の選択肢を調べ直す
     if (!moving) choiceInput.refresh();
     return moving;
@@ -234,8 +273,9 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     pageOf: (to) => (current ? pageOfTarget(current.bound, to) : null),
     // 記憶が変わると、その onChange がその場で記録に書く
     onChoose: (page, index) => {
-      memory.choose(book.pageAt(page), index);
+      const renewed = memory.choose(book.pageAt(page), index);
       reportMemory();
+      if (epilogue.decide(memory.snapshot.epilogue, renewed)) loop.request();
     },
     mark,
     isPressing: () => input.isPressing(),
@@ -277,6 +317,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     foldListInput,
     foldNoteInput,
     nameInput,
+    revealEpilogue,
   });
 
   /**
@@ -299,9 +340,10 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
   /**
    * 指の操作のほかでページや配置が変わる前に、いまの指を無視させ、めくりを終わらせて、
    * 本のずらし、指の出し入れ、覗き、角の動き、選択肢の薄い線、折り目の一覧をなくす。
+   * 間を置いている途中と浮かび上がる途中の巻末の一言は、出きらせる。
    * 引いている途中の紙は、めくる前に戻る。名前を書いたあとのめくりを待っていれば、始めて終わらせる。
    * @returns {boolean} 紙の動きを終わらせたか、ずれていた本を戻したか、出し入れや覗きの指、動いている角、薄い線、一覧の
-   *   どれかをなくしたら true
+   *   どれかをなくしたか、一言を出きらせたら true
    */
   function endTurn() {
     nameInput.hurry();
@@ -313,12 +355,14 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     const cornered = corner.reset();
     const unmarked = choiceInput.reset();
     const listed = list.reset();
-    return finished || shifted || slid || peeked || cornered || unmarked || listed;
+    const revealed = epilogue.finish();
+    return finished || shifted || slid || peeked || cornered || unmarked || listed || revealed;
   }
 
   /**
    * 読んだ本の状態を記録から作り、いまの本を置き換える。ページは、記録の持ち主の名前の並びに作り直す。
    * 前の本のめくりは、呼ぶ前に終わらせる。出ている説明のメモと、書いている途中の名前は、ここで消す。
+   * 記録で決まっている巻末の一言は、はじめから全部見える状態にする。
    * 作る間は onChange が呼ばれないので、読み込みだけでは記録は変わらない。
    * @param {import('./data/bookFormat.js').Book} data 読み込んだままの、整えた本
    * @param {Readonly<import('./book/bookRecord.js').SavedRecord>} [saved] 状態のもとにする記録。
@@ -345,6 +389,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     book = nextBook;
     folds = nextFolds;
     memory = nextMemory;
+    epilogue.reset(nextMemory.snapshot.epilogue);
     fingers = createBookFingers(book);
     turn = createPageTurn(book, fingers, createFreshRng());
     reportMemory();

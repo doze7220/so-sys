@@ -84,6 +84,9 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * 離すまで無視する（紙や本の動きも終わらせない）。
  * 紙が続けてめくれている間と、名前を書き終えてめくれ始めるのを待っている間（nameInput.plan がある）に
  * 触れた指は、メモのほかは、finishMotion で行き先のページを開くだけにして、離すまで無視する。
+ * 指やマウスの左ボタンが触れるたびに、ほかの何よりも先に revealEpilogue を呼ぶ（説明のメモに触れた指と、
+ * 先に置いた指を離さないまま足した2本目の指を含む）。画面のどこに何で触れても、巻末の一言の全部の文字が
+ * すぐ見えるようにするため。
  * @param {object} options 受け取る先と、参照の取り方
  * @param {HTMLCanvasElement} options.canvas 操作を受けるキャンバス
  * @param {() => Scene} options.getScene いま画面に描いているものを返す
@@ -104,6 +107,7 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * @param {FoldListInput} options.foldListInput 折り目の一覧の操作
  * @param {FoldNoteInput} options.foldNoteInput 説明のメモの操作
  * @param {NameInput} options.nameInput 名前を書く操作
+ * @param {() => void} options.revealEpilogue 浮かび上がる前と途中の巻末の一言を、すぐ全部見せる
  * @returns {{ cancel: () => void, getPlan: () => Readonly<TurnPlan> | null, isPressing: () => boolean }}
  *   cancel は、いまの指を離すまで無視する。画面の大きさが変わるときと、この操作のほかでページが動くときは、
  *   呼ぶ側が先に cancel を呼び、続けて PageTurn の finish と、見え方の状態（本のずらし、指の出し入れ、覗き、
@@ -114,7 +118,7 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  */
 export function attachTurnInput({
   canvas, getScene, getTurn, requestDraw, requestPrepare, shift, finishMotion, fingerInput,
-  cornerInput, choiceInput, foldListInput, foldNoteInput, nameInput,
+  cornerInput, choiceInput, foldListInput, foldNoteInput, nameInput, revealEpilogue,
 }) {
   /** @type {Finger | null} */
   let finger = null;
@@ -338,8 +342,10 @@ export function attachTurnInput({
    * @returns {void}
    */
   function press(event) {
-    if (finger !== null) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+    // 使っている指があるときの2本目の指と、メモに触れる指でも呼ぶので、ほかの判断より先に置く
+    revealEpilogue();
+    if (finger !== null) return;
 
     const { offsetX: x, offsetY: y } = event;
     // 名前を書いている間の指は、書き終えるだけにする

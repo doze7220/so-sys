@@ -15,7 +15,7 @@ import { feel } from '../core/feel.js';
  * 一言の見え方の状態と、その操作の口。
  * 段階は、白（一言なし）、着くのを待つ（pending）、間を置く（waiting）、浮かび上がる（rising）、出きった（full）の5つ。
  * 一言の段階と進み具合は、ここだけが持つ。
- * 動かすのは操作の受け取り（input/）と main.js だけで、描画は shown と rising を読むだけとする。
+ * 動かすのは main.js だけで（input/ は、main.js が渡した revealEpilogue を呼ぶ）、描画は shown と rising を読むだけとする。
  * 操作は描画を呼ばない。時間も待たない。待つことと描き直しは、呼び出し側が受け持つ。
  * 種類の言葉は、受け取った値をそのまま持つ。
  * @typedef {object} EpilogueFade
