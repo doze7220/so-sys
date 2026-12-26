@@ -41,11 +41,12 @@ export function createSheet(width, height, dpr) {
 }
 
 /**
- * 画面と同じ細かさの裏のキャンバスを作る。解像度は抑えない。
- * 絵を画素の整数の位置へ等倍で置くと、画面に直接描いた絵と同じ画素の位置に載る。
+ * 渡された細かさの裏のキャンバスを作る。createSheet と違い、解像度を上限で抑えない。
+ * 画面の細かさを渡すと、絵を画素の整数の位置へ等倍で置けて、画面に直接描いた絵と同じ画素の位置に載る。
+ * 小さい絵を作るときは、画面より粗い細かさを渡す。
  * @param {number} width 幅（CSS ピクセル）
  * @param {number} height 高さ（CSS ピクセル）
- * @param {number} dpr CSS ピクセル1つあたりの画面の画素数
+ * @param {number} dpr CSS ピクセル1つあたりの、裏のキャンバスの画素数
  * @returns {Sheet} 裏のキャンバス
  */
 export function createSharpSheet(width, height, dpr) {

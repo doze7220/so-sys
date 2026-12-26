@@ -15,7 +15,7 @@ export const PAGE_RATIO = 1.41;
 
 /**
  * 本文の範囲（mm）。
- * 綴じ目側の余白 gutter を左右のどちらに取るかは、描く側が綴じ目の側で決める。
+ * 綴じ目側の余白 gutter を左右のどちらに取るかは、js/view/textPlace.js の textFrame が決める。
  * @readonly
  * @type {{ top: number, height: number, gutter: number, width: number }}
  */
