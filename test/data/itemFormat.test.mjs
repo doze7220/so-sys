@@ -4,7 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ENDING, MARK, parseItems } from '../../js/data/itemFormat.js';
+import { ENDING, MARK, parseItems, storyStart } from '../../js/data/itemFormat.js';
 
 /**
  * 検査を通る、作り物の項目を作る。
@@ -194,4 +194,11 @@ test('page が重なる項目は、後ろの項目の場所を入れて失敗す
     [makeItem('a', { page: 2 }), makeItem('b'), makeItem('c', { page: 2 })],
     /^items\[2\]（c）: page が重なっている/,
   );
+});
+
+test('物語の始まりは、1に固定した項目で、なければ null になる', () => {
+  const { items } = parseItems([makeItem('a'), makeItem('b', { page: 1 }), makeItem('c', { page: 2 })]);
+  assert.equal(storyStart(items), 'b');
+  assert.equal(storyStart(parseItems([makeItem('a'), makeItem('b', { page: 2 })]).items), null);
+  assert.equal(storyStart([]), null);
 });

@@ -1,5 +1,5 @@
 /**
- * @file 項目の並びの形と、本のデータの言葉（巻末、印、巻末の一言の種類）を決め、項目の並びを検査して整える。
+ * @file 項目の並びの形（どれが物語の始まりかを含む）と、本のデータの言葉（巻末、印、巻末の一言の種類）を決め、項目の並びを検査して整える。
  */
 
 import { isPlainObject } from './plainObject.js';
@@ -45,6 +45,7 @@ export const MARK = Object.freeze({
  * 1. この表に1行足す。
  * 2. storyText.js の EPILOGUE_FIELDS に欄の名前を足し、型（Story の epilogue）に足す。
  * 3. bookFormat.js の型（Book の epilogue）に足す。
+ * 4. book/bookMemory.js の、どの種類に決めるかの判定に足す。
  * storyText.js の欄の表と行の見分け方、storyBook.js の変換、bookFormat.js の検査は、上の2つの表に従う。
  * @readonly
  * @enum {string}
@@ -55,6 +56,15 @@ export const EPILOGUE = Object.freeze({
   /** ルールを破って読んだ */
   BROKEN: 'broken',
 });
+
+/**
+ * 物語の始まりの項目の ID を返す。1ページ（page が 1）に固定した項目が始まりで、ここだけで決める。
+ * @param {ReadonlyArray<Item>} items 整えた項目の並び
+ * @returns {string|null} 始まりの項目の ID。1に固定した項目がなければ null
+ */
+export function storyStart(items) {
+  return items.find((item) => item.page === 1)?.id ?? null;
+}
 
 /**
  * 項目の並びを検査し、整える。raw は書き換えない。知らない項目は写さない。
