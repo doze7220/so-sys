@@ -303,3 +303,21 @@ test('ない ID と、項目のない本の項目の番号は null になる', (
   const { book } = parseBook({ id: 'test', pages: [] });
   assert.equal(numberOfItem(book, 'item0'), null);
 });
+
+test('絵は、文と絵の両方のページに付く。名前を引けない項目は、絵のない項目になる', () => {
+  const picture = { seed: 1, strokes: [{ kind: 'line', points: [0, 0, 1, 1] }] };
+  const items = [
+    { id: 'a', text: '本文', page: 1, picture: 'village' },
+    { id: 'b', text: '本文', picture: 'toString' },
+    { id: 'c', text: '本文' },
+  ];
+  const book = makeBook(0, { ...OWNED, items, pictures: { village: picture } });
+  for (const bound of [book, bindBook(book, 'たろう')]) {
+    const pages = bound.pages.filter((page) => page.id !== undefined);
+    assert.equal(pages.length, 6);
+    for (const page of pages) {
+      if (page.id === 'a') assert.deepEqual(page.picture, picture);
+      else assert.equal(Object.hasOwn(page, 'picture'), false);
+    }
+  }
+});

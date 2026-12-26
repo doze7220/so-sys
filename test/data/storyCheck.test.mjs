@@ -416,3 +416,29 @@ test('持ち主の欄がないのに一言を書くと、先に書いた欄の�
   assert.deepEqual(checkEpilogue({ epilogue }), [warning(3)]);
   assert.deepEqual(checkEpilogue({ epilogue: { broken: { text: 'だめ', line: 5 } } }, 'a'), [warning(5)]);
 });
+
+test('ない絵の名前は、絵の欄の行と項目を持つ間違いになる', () => {
+  const items = [makeItem('a', 3, { page: { number: 1, line: 4 }, picture: { name: 'ghost', line: 5 } })];
+  for (const names of [undefined, [], ['other']]) {
+    const problems = checkStory({ title: null, id: null, items }, hasAll, names)
+      .filter((problem) => problem.level === 'error');
+    assert.equal(problems.length, 1, JSON.stringify(problems));
+    assert.equal(problems[0].line, 5);
+    assert.deepEqual(problems[0].item, { id: 'a', heading: '見出し3' });
+    assert.match(problems[0].message, /ghost/);
+  }
+});
+
+test('絵の欄のない項目は知らせず、使わない絵は注意になる', () => {
+  const items = [
+    makeItem('a', 3, { page: { number: 1, line: 4 }, picture: { name: 'used', line: 5 } }),
+    makeItem('b', 6),
+  ];
+  const story = { title: null, id: null, items };
+  assert.deepEqual(checkStory(story, hasAll, ['used']), []);
+  const problems = checkStory(story, hasAll, ['used', 'spare']);
+  assert.equal(problems.length, 1, JSON.stringify(problems));
+  assert.equal(problems[0].level, 'warning');
+  assert.equal(problems[0].line, null);
+  assert.deepEqual(problems[0].picture, { name: 'spare', stroke: null });
+});

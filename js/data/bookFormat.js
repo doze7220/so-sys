@@ -5,6 +5,7 @@
 import { PAGE_KIND } from '../core/pageKind.js';
 import { EPILOGUE, parseItems } from './itemFormat.js';
 import { bindBook, bindContents } from './bookPages.js';
+import { readPictures } from './pictureFormat.js';
 import { isPlainObject } from './plainObject.js';
 
 /**
@@ -14,7 +15,10 @@ import { isPlainObject } from './plainObject.js';
  * @property {number} [number] 項目番号（NUMBER のページだけ。1以上の整数）
  * @property {string} [text] 本文（TEXT のページだけ。'\n' が段落の区切り）
  * @property {string[][]} [lines] 上から並べた行。各行は文字の配列（ITEM のページだけ。data/itemLayout.js が決める）
+ * @property {number} [headingLines] lines の先頭の、番号と見出しの行の数（ITEM のページだけ。data/itemLayout.js が決める）
  * @property {string} [id] 項目の ID（ITEM と PICTURE のページだけ。PICTURE では、どの項目の絵か）
+ * @property {import('./pictureFormat.js').Picture} [picture] 項目の絵（ITEM と PICTURE のページだけ。
+ *   絵のない項目のページは持たない。data/bookPages.js が付ける）
  * @property {import('./itemLayout.js').ChoiceRows[]} [choices] 選択肢の順の、行き先と lines の中の行の範囲（ITEM のページだけ）
  * @property {string|null} [title] 表紙と扉に書く題名（COVER と TITLE のページだけ。裏表紙と、題名がない本では null）
  * @property {string} [ownerLabel] 名前の欄に添える言葉（TITLE のページだけ）
@@ -40,6 +44,7 @@ import { isPlainObject } from './plainObject.js';
  * @property {import('./itemFormat.js').Item[]} [items] 本のデータに書かれた順の項目（items の本だけ。pages はここから data/bookPages.js が作る）
  * @property {string} [ownerLabel] 持ち主の名前の欄に添える言葉（書いた本だけ。扉が付き、最後のページが巻末になる）
  * @property {{kept?: string, broken?: string}} [epilogue] 巻末の一言（鍵は EPILOGUE の値。どれか1つでも書いた items の本だけ）
+ * @property {import('./pictureFormat.js').Pictures} [pictures] 名前ごとの絵（読めた絵が1つでもある items の本だけ）
  */
 
 /**
@@ -55,6 +60,7 @@ export function emptyBook() {
  * 本の中身は pages（ページの並び）か items（項目の並び）のどちらか1つで持つ。
  * pages の本のページは、pages の要素から data/bookPages.js が作る。
  * items の本は、項目と ownerLabel と epilogue（どちらも items の本にだけ書ける）を本に残し、名前のない本のページを data/bookPages.js で作る。raw は書き換えない。知らない項目は写さない。
+ * pictures は items の本だけで読み、壊れた所は data/pictureFormat.js の readPictures が飛ばす（本の読み込みは失敗しない）。
  * @param {unknown} raw JSON として読んだ値
  * @returns {{book: Book|null, problem: string|null}} 成功すれば book、形が違えば problem に理由の文
  */
@@ -62,7 +68,7 @@ export function parseBook(raw) {
   if (!isPlainObject(raw)) {
     return fail('本のデータがオブジェクトではない');
   }
-  const { id, title, cover, pages, items, ownerLabel, epilogue } = raw;
+  const { id, title, cover, pages, items, ownerLabel, epilogue, pictures } = raw;
   if (typeof id !== 'string' || id === '') {
     return fail('id が空でない文字列ではない');
   }
@@ -106,6 +112,8 @@ export function parseBook(raw) {
     book.items = parsed.items;
     if (ownerLabel !== undefined) book.ownerLabel = ownerLabel;
     if (parsedEpilogue.epilogue !== null) book.epilogue = parsedEpilogue.epilogue;
+    const parsedPictures = readPictures(pictures);
+    if (Object.keys(parsedPictures).length > 0) book.pictures = parsedPictures;
     return { book: bindBook(book, ''), problem: null };
   }
 

@@ -16,6 +16,7 @@ import { isPlainObject } from './plainObject.js';
  * @typedef {object} Item
  * @property {string} id 項目の ID（本の中で重ならない。ENDING は使えない）
  * @property {string} [heading] 見出し（空でない文字列。番号の行に続けて出る。書かれていない項目は持たない）
+ * @property {string} [picture] 絵の名前（空でない文字列。書かれていない項目は持たない。その名前の絵があるかは調べない）
  * @property {string} text 本文（'\n' が段落の区切り）
  * @property {Choice[]} choices 選択肢の並び（ないときは空）
  * @property {string[]} marks 印の並び（MARK の値。ないときは空）
@@ -70,7 +71,7 @@ export function storyStart(items) {
 /**
  * 項目の並びを検査し、整える。raw は書き換えない。知らない項目は写さない。
  * 省いた choices と marks は空の並びに、省いた選択肢の text は null にする。省いた page は持たせない。
- * heading は、空でない文字列のときだけ持たせる（ほかの値は、間違いにせず、持たせない）。
+ * heading と picture は、空でない文字列のときだけ持たせる（ほかの値は、間違いにせず、持たせない）。
  * @param {unknown} raw JSON として読んだ items の値
  * @returns {{items: Item[]|null, problem: string|null}} 成功すれば items、形が違えば problem に理由の文
  */
@@ -101,7 +102,7 @@ export function parseItems(raw) {
   const items = [];
   const pages = new Set();
   for (let i = 0; i < raw.length; i += 1) {
-    const { id, page, heading, text, choices, marks } = raw[i];
+    const { id, page, heading, picture, text, choices, marks } = raw[i];
     const place = `items[${i}]（${id}）`;
     if (page !== undefined) {
       if (!Number.isInteger(page) || page < 1 || page > raw.length) {
@@ -133,6 +134,7 @@ export function parseItems(raw) {
     const item = { id, text, choices: parsedChoices, marks: parsedMarks };
     if (page !== undefined) item.page = page;
     if (typeof heading === 'string' && heading !== '') item.heading = heading;
+    if (typeof picture === 'string' && picture !== '') item.picture = picture;
     items.push(item);
   }
 

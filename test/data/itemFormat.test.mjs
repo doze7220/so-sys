@@ -213,3 +213,18 @@ test('物語の始まりは、1に固定した項目で、なければ null に�
   assert.equal(storyStart(parseItems([makeItem('a'), makeItem('b', { page: 2 })]).items), null);
   assert.equal(storyStart([]), null);
 });
+
+test('picture は、空でない文字列のときだけ持つ', () => {
+  const raw = [
+    makeItem('a', { picture: 'village' }),
+    makeItem('b', { picture: '' }),
+    makeItem('c', { picture: 3 }),
+    makeItem('d'),
+  ];
+  const { items, problem } = parseItems(raw);
+  assert.equal(problem, null);
+  assert.equal(items[0].picture, 'village');
+  for (const item of items.slice(1)) {
+    assert.equal(Object.hasOwn(item, 'picture'), false);
+  }
+});

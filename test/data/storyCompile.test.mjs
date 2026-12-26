@@ -152,3 +152,51 @@ test('持ち主の欄のない一言は注意なので、本のデータを作�
   assert.notEqual(json, null);
   assert.deepEqual(problems.map(levelAndLine), [['warning', 3]]);
 });
+
+/** 始まりの項目に絵の欄を足した、作り物の文章。 */
+const WITH_PICTURE = CLEAN.replace('ページ：1', 'ページ：1\n絵：village');
+
+/** 作り物の絵のファイルの中身。 */
+const ART = {
+  spare: { seed: 2, strokes: [] },
+  village: {
+    seed: 1,
+    strokes: [
+      { kind: 'line', points: [-10.25, 0, 10.5, 3] },
+      { kind: 'ring', x: 0, y: 0, rx: 4, ry: 4 },
+    ],
+  },
+};
+
+test('使う絵だけが pictures に入り、読み直すと同じ値になる。使わない絵は注意になる', () => {
+  const { json, problems } = compileStory(WITH_PICTURE, hasAll, ART);
+  assert.deepEqual(problems.map(levelAndLine), [['warning', null]]);
+  assert.equal(problems[0].picture.name, 'spare');
+  const data = JSON.parse(json);
+  assert.deepEqual(data.pictures, { village: ART.village });
+  assert.equal(data.items[0].picture, 'village');
+  assert.equal(Object.hasOwn(data.items[1], 'picture'), false);
+  const { book, problem } = parseBook(data);
+  assert.equal(problem, null);
+  assert.deepEqual(book.pictures, { village: ART.village });
+});
+
+test('絵を使う項目がなければ、絵のファイルがあってもなくても、同じ文字列になる', () => {
+  assert.equal(compileStory(CLEAN, hasAll, {}).json, compileStory(CLEAN, hasAll).json);
+  assert.equal(compileStory(CLEAN, hasAll, ART).json, compileStory(CLEAN, hasAll, null).json);
+});
+
+test('絵の間違いは、絵の名前と何番目かを持ち、本のデータを作らない', () => {
+  const art = { village: { seed: 1, strokes: [ART.village.strokes[0], { kind: 'unknown' }] } };
+  const { json, problems } = compileStory(WITH_PICTURE, hasAll, art);
+  assert.equal(json, null);
+  assert.equal(problems.length, 1, JSON.stringify(problems));
+  assert.equal(problems[0].level, 'error');
+  assert.deepEqual(problems[0].picture, { name: 'village', stroke: 2 });
+});
+
+test('絵のファイルがないのに絵の欄があると、間違いになる', () => {
+  const { json, problems } = compileStory(WITH_PICTURE, hasAll);
+  assert.equal(json, null);
+  assert.deepEqual(problems.map(levelAndLine), [['error', 7]]);
+});

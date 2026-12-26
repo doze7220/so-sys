@@ -20,9 +20,11 @@ const REPLACEMENTS = new Map([
  * 書き方の間違いがある文章も渡せる。並びの順は決めない（行の順に並べるのは storyCompile.js）。
  * @param {import('./storyText.js').Story} story 読み分けた文章（書き換えない）
  * @param {(ch: string) => boolean} hasGlyph 1字を受け取り、本の書体に字があるかを返す関数
+ * @param {Iterable<string>} [pictureNames] 絵のファイルにある絵の名前（省いたら、絵がない）
  * @returns {import('./storyText.js').Problem[]} 知らせの並び
  */
-export function checkStory(story, hasGlyph) {
+export function checkStory(story, hasGlyph, pictureNames = []) {
+  const names = new Set(pictureNames);
   return [
     ...findOverflows(story.items),
     ...findLongHeadings(story.items),
@@ -35,6 +37,8 @@ export function checkStory(story, hasGlyph) {
     ...findMissingEpilogues(story),
     ...findEpilogueOverflows(story),
     ...findUnusedEpilogue(story),
+    ...findMissingPictures(story.items, names),
+    ...findUnusedPictures(story.items, names),
   ];
 }
 
@@ -341,6 +345,34 @@ function findUnusedEpilogue(story) {
   }
   const line = Math.min(...Object.values(story.epilogue).map((written) => written.line));
   return [makeProblem('warning', line, null, '持ち主の欄がないので、巻末の紙が付かず、巻末の一言は出ない')];
+}
+
+/**
+ * ない絵の名前を書いた項目を見つける。絵の欄のない項目は知らせない。
+ * @param {import('./storyText.js').StoryItem[]} items 項目の並び
+ * @param {Set<string>} names 絵のファイルにある絵の名前
+ * @returns {import('./storyText.js').Problem[]} 絵の欄の行の間違いの並び
+ */
+function findMissingPictures(items, names) {
+  return items
+    .filter((item) => item.picture !== undefined && !names.has(item.picture.name))
+    .map((item) => makeProblem('error', item.picture.line, item, `絵「${item.picture.name}」がない`));
+}
+
+/**
+ * どの項目も使わない絵を見つける。
+ * @param {import('./storyText.js').StoryItem[]} items 項目の並び
+ * @param {Set<string>} names 絵のファイルにある絵の名前
+ * @returns {import('./storyText.js').Problem[]} 行のない、絵の名前を持つ注意の並び
+ */
+function findUnusedPictures(items, names) {
+  const used = new Set(items.map((item) => item.picture?.name));
+  return [...names]
+    .filter((name) => !used.has(name))
+    .map((name) => ({
+      ...makeProblem('warning', null, null, 'どの項目も使っていない（本のデータに入れない）'),
+      picture: { name, stroke: null },
+    }));
 }
 
 /**

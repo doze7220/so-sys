@@ -1,8 +1,8 @@
 /**
- * @file 本のフォルダの文章のファイルを読み、本のデータを書き出し、間違いと注意を知らせる。
+ * @file 本のフォルダの文章のファイルと絵のファイルを読み、本のデータを書き出し、間違いと注意を知らせる。
  */
 
-import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliDecompressSync } from 'node:zlib';
@@ -12,6 +12,8 @@ import { FONT_URL } from '../js/view/bookFont.js';
 
 /** 本のフォルダの中の、文章のファイルの名前。 */
 const STORY_FILE = 'story.txt';
+/** 本のフォルダの中の、絵のファイルの名前（なくてよい）。 */
+const ART_FILE = 'art.json';
 /** 本のフォルダの中の、本のデータのファイルの名前。 */
 const BOOK_FILE = 'book.json';
 /** 知らせの重さの呼び名。 */
@@ -20,7 +22,7 @@ const LEVEL_NAMES = { error: '間違い', warning: '注意' };
 makeBook(process.argv[2]);
 
 /**
- * 本のフォルダの文章のファイルから、本のデータのファイルを作る。
+ * 本のフォルダの文章のファイルと、あれば絵のファイルから、本のデータのファイルを作る。
  * 知らせを1件1行で出し、最後の行に件数と、本のデータを書き換えたかを出す。
  * 間違いがあるとき、読めないとき、書けないときは、本のデータを変えずに、終了コードを 1 にする。
  * @param {string|undefined} folder 本のフォルダ（指定がないときは使い方を出す）
@@ -35,12 +37,14 @@ function makeBook(folder) {
     fail(`本のフォルダ「${folder}」がない`);
     return;
   }
-  const text = readStoryText(join(folder, STORY_FILE));
+  const text = readText(join(folder, STORY_FILE));
   if (text === null) return;
+  const art = readArt(join(folder, ART_FILE));
+  if (art === undefined) return;
   const hasGlyph = readGlyphs(fileURLToPath(FONT_URL));
   if (hasGlyph === null) return;
 
-  const { json, problems } = compileStory(text, hasGlyph);
+  const { json, problems } = compileStory(text, hasGlyph, art);
   for (const problem of problems) {
     console.log(lineOf(problem));
   }
@@ -75,11 +79,28 @@ function isFolder(path) {
 }
 
 /**
- * 文章のファイルを UTF-8 として読む。読めないときは理由を知らせる。
- * @param {string} path 文章のファイルの場所
+ * 絵のファイルを JSON として読む。読めないときは理由を知らせる。
+ * @param {string} path 絵のファイルの場所
+ * @returns {unknown} 読んだ値。ファイルがなければ null、読めないときは undefined
+ */
+function readArt(path) {
+  if (!existsSync(path)) return null;
+  const text = readText(path);
+  if (text === null) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    fail(`${LEVEL_NAMES.error}　${ART_FILE}：JSON として読めない（${error.message}）。${BOOK_FILE} は書き換えていない。`);
+    return undefined;
+  }
+}
+
+/**
+ * ファイルを UTF-8 として読む。読めないときは理由を知らせる。
+ * @param {string} path ファイルの場所
  * @returns {string|null} ファイルの中身（読めないときは null）
  */
-function readStoryText(path) {
+function readText(path) {
   let bytes;
   try {
     bytes = readFileSync(path);
@@ -115,14 +136,34 @@ function readGlyphs(path) {
 /**
  * 知らせを、1行の文にする。行と項目は、指せないときは省く。
  * @param {import('../js/data/storyText.js').Problem} problem 知らせ
- * @returns {string} 「間違い　story.txt 47行目　項目のID（見出し）：…」の形の文
+ * @returns {string} 「間違い　story.txt 47行目　項目のID（見出し）：…」か、
+ *   絵のファイルの知らせは「間違い　art.json　絵「名前」の3番目：…」の形の文
  */
-function lineOf({ level, line, item, message }) {
+function lineOf({ level, line, item, message, picture }) {
+  const parts = picture === undefined ? storyPlaceOf(line, item) : picturePlaceOf(picture);
+  return `${[LEVEL_NAMES[level], ...parts].filter((part) => part !== '').join('　')}：${message}`;
+}
+
+/**
+ * 文章のファイルの知らせが指す所を作る。
+ * @param {number|null} line 1から数えた行
+ * @param {{id: string|null, heading: string}|null} item 知らせる項目
+ * @returns {string[]} ファイルと行、項目（指せないものは空）
+ */
+function storyPlaceOf(line, item) {
   const place = line === null ? STORY_FILE : `${STORY_FILE} ${line}行目`;
   const heading = item?.heading ? `（${item.heading}）` : '';
-  const name = `${item?.id ?? ''}${heading}`;
-  const parts = [LEVEL_NAMES[level], place, name].filter((part) => part !== '');
-  return `${parts.join('　')}：${message}`;
+  return [place, `${item?.id ?? ''}${heading}`];
+}
+
+/**
+ * 絵のファイルの知らせが指す所を作る。
+ * @param {{name: string|null, stroke: number|null}} picture 絵の名前と、何番目の線か
+ * @returns {string[]} ファイル、絵と線（指せないものは空）
+ */
+function picturePlaceOf({ name, stroke }) {
+  const at = stroke === null ? '' : `の${stroke}番目`;
+  return [ART_FILE, name === null ? '' : `絵「${name}」${at}`];
 }
 
 /**

@@ -49,6 +49,8 @@ function endPage(book) {
 
 /**
  * 持ち主の名前に合わせて、項目を持つ本のページを作り直す。項目の番号の順は data/itemOrder.js が決める。
+ * ページに絵（picture）を付けるのは、ここだけ。項目の絵の名前で本の pictures を引き、文と絵の両方のページに付ける。
+ * 名前のない項目と、引けない名前の項目のページには、picture を付けない。
  * @param {import('./bookFormat.js').Book} book 整えた本（書き換えない）
  * @param {string} owner そろえた持ち主の名前（data/ownerName.js）。名前のない本は空の文字列
  * @returns {import('./bookFormat.js').Book} pages だけを差し替えた新しい本。項目を持たない本は、渡された本そのもの
@@ -56,14 +58,38 @@ function endPage(book) {
 export function bindBook(book, owner) {
   if (book.items === undefined) return book;
   const owned = book.ownerLabel !== undefined;
+  const names = new Map(book.items.map((item) => [item.id, item.picture]));
   const pairs = toItemPages(orderItems(book.items, owner))
-    .map((page) => [page, { type: PAGE_KIND.PICTURE, id: page.id }]);
+    .map((page) => itemPair(page, pictureNamed(book, names.get(page.id))));
   if (!owned && pairs.length === 0) return { ...book, pages: [] };
   const front = owned
     ? { type: PAGE_KIND.TITLE, title: book.title, ownerLabel: book.ownerLabel, owner }
     : { type: PAGE_KIND.BLANK };
   const back = owned ? endPage(book) : { type: PAGE_KIND.BLANK };
   return { ...book, pages: arrange(front, pairs, back) };
+}
+
+/**
+ * 本の絵を、名前で引く。
+ * @param {import('./bookFormat.js').Book} book 整えた本
+ * @param {string|undefined} name 絵の名前（絵を書かない項目は undefined）
+ * @returns {import('./pictureFormat.js').Picture|undefined} 絵。名前がないか、本にその名前の絵がなければ undefined
+ */
+function pictureNamed(book, name) {
+  if (name === undefined || book.pictures === undefined) return undefined;
+  return Object.hasOwn(book.pictures, name) ? book.pictures[name] : undefined;
+}
+
+/**
+ * 1つの項目の、文のページと絵のページの組を作る。
+ * @param {import('./bookFormat.js').Page} page 項目の文のページ
+ * @param {import('./pictureFormat.js').Picture|undefined} picture 項目の絵（ないときは、どちらにも付けない）
+ * @returns {[import('./bookFormat.js').Page, import('./bookFormat.js').Page]} 文のページと絵のページ
+ */
+function itemPair(page, picture) {
+  const back = { type: PAGE_KIND.PICTURE, id: page.id };
+  if (picture === undefined) return [page, back];
+  return [{ ...page, picture }, { ...back, picture }];
 }
 
 /**

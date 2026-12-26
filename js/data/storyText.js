@@ -20,6 +20,8 @@ import { ENDING, EPILOGUE, MARK } from './itemFormat.js';
  * @property {number|null} line 1から数えた行（特定の行を指せないものは null）
  * @property {{id: string|null, heading: string}|null} item 知らせる項目（項目の外のものは null）
  * @property {string} message 何が悪いかの文
+ * @property {{name: string|null, stroke: number|null}} [picture] 絵のファイルの知らせだけが持つ、絵の名前と何番目の線か
+ *   （1から。line と item は null。絵の並び全体のことは name が、線のことでなければ stroke が null）
  */
 
 /**
@@ -44,6 +46,7 @@ import { ENDING, EPILOGUE, MARK } from './itemFormat.js';
  * @property {string} heading 見出し（省いたときは空）
  * @property {number} line ■ の行
  * @property {{number: number, line: number}} [page] 固定した番号と、ページの欄の行（欄を書かない項目は持たない）
+ * @property {{name: string, line: number}} [picture] 絵の名前と、絵の欄の行（欄を書かない項目と、値が空の項目は持たない）
  * @property {Written[]} paragraphs 字下げを済ませた段落の並び（空いた1行は text が空）
  * @property {StoryChoice[]} choices 選択肢の並び
  * @property {string[]} marks 印の並び（MARK の値。同じ印は1つ）
@@ -95,6 +98,7 @@ const BOOK_FIELDS = new Map([
 const ITEM_FIELDS = new Map([
   ['印', addMarks],
   ['ページ', setPage],
+  ['絵', setPicture],
 ]);
 
 /** この字で始まる段落は、字下げしない（開く括弧と、書き手が入れた全角の空白）。 */
@@ -362,6 +366,18 @@ function setPage(item, value) {
     return [`欄「ページ」の値「${value.text}」が、1以上の整数ではない`];
   }
   item.page = { number: Number(digits), line: value.line };
+  return [];
+}
+
+/**
+ * 絵の欄の値を、絵の名前として項目に入れる。その名前の絵があるかは調べない（storyCheck.js が調べる）。
+ * @type {FieldSetter}
+ * @param {StoryItem} item 絵の名前を入れる項目
+ * @param {Written} value 欄の値と行
+ * @returns {string[]} 空の並び
+ */
+function setPicture(item, value) {
+  item.picture = { name: value.text, line: value.line };
   return [];
 }
 

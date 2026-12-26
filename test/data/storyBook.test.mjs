@@ -121,3 +121,9 @@ test('巻末の一言は、書いた種類だけを鍵に持ち、書かない�
   const one = { ...story, epilogue: { broken: { text: '破った言葉。', line: 3 } } };
   assert.deepStrictEqual(bookDataOf(one).epilogue, { broken: '破った言葉。' });
 });
+
+test('絵の欄は名前だけが項目に入り、欄のない項目は picture を持たない', () => {
+  const base = { id: 'a', heading: '', line: 1, paragraphs: [], choices: [], marks: [] };
+  assert.equal(itemOf({ ...base, picture: { name: 'village', line: 2 } }).picture, 'village');
+  assert.equal(Object.hasOwn(itemOf(base), 'picture'), false);
+});

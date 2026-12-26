@@ -481,3 +481,20 @@ test('一言の欄の名前そのものでない、括弧の入った行は、�
   ]);
   assert.equal('epilogue' in story, false);
 });
+
+test('絵の欄は、名前と行を項目に持たせる。欄のない項目は picture を持たない', () => {
+  const { story, problems } = readStory(makeText('■ a', '絵：village', '■ b', '本文。'));
+  assert.deepEqual(problems, []);
+  assert.deepStrictEqual(story.items[0].picture, { name: 'village', line: 4 });
+  assert.equal(Object.hasOwn(story.items[1], 'picture'), false);
+});
+
+test('空の絵の欄は間違いで、項目は picture を持たない', () => {
+  const story = assertOneError(makeText('■ a', '絵：'), 4, { id: 'a', heading: '' }, /値がない/);
+  assert.equal(Object.hasOwn(story.items[0], 'picture'), false);
+});
+
+test('1項目の2つ目の絵の欄は間違いで、1つ目が残る', () => {
+  const story = assertOneError(makeText('■ a', '絵：one', '絵：two'), 5, { id: 'a', heading: '' }, /2つある/);
+  assert.deepEqual(story.items[0].picture, { name: 'one', line: 4 });
+});

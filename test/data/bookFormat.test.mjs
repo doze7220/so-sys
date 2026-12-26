@@ -310,3 +310,24 @@ test('epilogue は items の本の、オブジェクトで、値は空でない�
   }
   assertRejected(makeRaw({ epilogue: { kept: '言葉' } }), /epilogue は items の本にだけ/);
 });
+
+test('pictures のない本と、読める絵のない本は、pictures を持たない', () => {
+  const items = [{ id: 'a', text: '本文', picture: 'village' }];
+  for (const pictures of [undefined, null, 3, {}, { village: 'こわれた' }]) {
+    const { book, problem } = parseBook({ id: 'test', items, pictures });
+    assert.equal(problem, null);
+    assert.equal(Object.hasOwn(book, 'pictures'), false);
+    assert.equal(book.pages.some((page) => Object.hasOwn(page, 'picture')), false);
+  }
+});
+
+test('壊れた線があっても本は読めて、残りの線の絵が残る', () => {
+  const line = { kind: 'line', points: [0, 0, 1, 1] };
+  const { book, problem } = parseBook({
+    id: 'test',
+    items: [{ id: 'a', text: '本文' }],
+    pictures: { village: { seed: 1, strokes: [line, { kind: 'unknown' }] } },
+  });
+  assert.equal(problem, null);
+  assert.deepEqual(book.pictures, { village: { seed: 1, strokes: [line] } });
+});
