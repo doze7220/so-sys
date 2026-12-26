@@ -3,17 +3,23 @@
  */
 
 import { readStored, removeStored, writeStored } from '../core/storage.js';
+import { EPILOGUE } from '../data/itemFormat.js';
 import { cleanOwnerName } from '../data/ownerName.js';
+import { startMemory } from './bookMemory.js';
 import { paperOf, totalSheets } from './sheetOrder.js';
 
 /** @typedef {import('./bookState.js').BookState} BookState */
 /** @typedef {import('./bookFolds.js').BookFolds} BookFolds */
 /** @typedef {import('./bookFolds.js').SavedFolds} SavedFolds */
+/** @typedef {import('./bookMemory.js').SavedMemory} SavedMemory */
+/** @typedef {import('../data/itemFormat.js').Item} Item */
 
 /*
- * 記録は、本1冊につき1つ。名前は 'book:<本の id>'、形は { v, page, folds, creases, explained, owner? }。
+ * 記録は、本1冊につき1つ。名前は 'book:<本の id>'、形は { v, page, folds, creases, explained, owner?, memory? }。
  * owner は本の持ち主の名前で、名前がないときは項目そのものを持たない。
+ * memory は冒険の記憶（bookMemory.js の SavedMemory の形）で、項目を持たない本の記録には書かない。
  * 版の決まり：後から項目を足すときは、版を変えず、ない項目は最初の値とする。
+ * ただし、記録があるのに memory がないときは、場面（place）を分からない（null）とする。
  * 今ある項目の意味を変えるときだけ、版を上げる。
  * 項目を足すときは、型 SavedRecord、parseRecord、save、renewedRecord に書き足す。
  */
@@ -23,16 +29,17 @@ const VERSION = 1;
 
 /**
  * 検査を通した記録。folds・creases・explained は、そのまま createBookFolds に渡せる。
- * @typedef {SavedFolds & { page: number, owner?: string }} SavedRecord
+ * @typedef {SavedFolds & { page: number, owner?: string, memory?: SavedMemory }} SavedRecord
  *   page は、次に表紙をめくると開くページ（BookState の resume）。
- *   owner は、そろえた持ち主の名前（cleanOwnerName の結果）。名前がなければ持たない
+ *   owner は、そろえた持ち主の名前（cleanOwnerName の結果）。名前がなければ持たない。
+ *   memory は、冒険の記憶。本の項目を渡さずに読んだ記録は持たない
  */
 
 /**
  * 本1冊の記録の口。
  * @typedef {object} BookRecord
  * @property {Readonly<SavedRecord>} saved 作るときに読んで検査した記録（save しても変わらない）
- * @property {(book: BookState, folds: BookFolds, owner?: string) => void} save いまの状態を記録の形にして書く
+ * @property {(book: BookState, folds: BookFolds, owner?: string, memory?: SavedMemory) => void} save いまの状態を記録の形にして書く
  * @property {() => void} remove この本の記録を消す
  */
 
@@ -41,11 +48,12 @@ const VERSION = 1;
  * id が空の本では、読まず、書かず、消さない。
  * @param {string} id 本の識別子
  * @param {number} pageCount 本のページ数
+ * @param {ReadonlyArray<Item>} [items] 本の項目。省くと（items を持たない本は undefined）、saved は memory を持たない
  * @returns {BookRecord} 記録の口
  */
-export function createBookRecord(id, pageCount) {
+export function createBookRecord(id, pageCount, items) {
   const key = id === '' ? null : `book:${id}`;
-  const saved = parseRecord(key === null ? null : readStored(key), pageCount);
+  const saved = parseRecord(key === null ? null : readStored(key), pageCount, items);
 
   return {
     saved,
@@ -55,9 +63,11 @@ export function createBookRecord(id, pageCount) {
      * @param {BookState} book この本の状態（読むだけで変えない）
      * @param {BookFolds} folds この本の折り目の状態（読むだけで変えない）
      * @param {string} [owner] そろえた持ち主の名前。記録全体を書き直すので、名前があれば毎回渡す（省くか空の文字列なら、端末の名前は消える）
+     * @param {SavedMemory} [memory] 冒険の記憶（BookMemory の snapshot）。省くと書かない。
+     *   記録全体を書き直すので、項目を持つ本では毎回渡す（省くと、端末の記憶は消える）
      * @returns {void}
      */
-    save(book, folds, owner = '') {
+    save(book, folds, owner = '', memory) {
       if (key === null) return;
       writeStored(key, {
         v: VERSION,
@@ -66,6 +76,7 @@ export function createBookRecord(id, pageCount) {
         creases: folds.creases,
         explained: folds.explained,
         ...(owner === '' ? {} : { owner }),
+        ...(memory === undefined ? {} : { memory }),
       });
     },
 
@@ -81,18 +92,20 @@ export function createBookRecord(id, pageCount) {
 
 /**
  * 持ち主の名前を違う名前にしたときの記録の値を作る。端末には書かない。
- * 名前と、説明を出したかだけを引き継ぎ、続きのページは 1、折り目とシワは空にする。
+ * 名前と、説明を出したかと、渡された記憶だけを引き継ぎ、続きのページは 1、折り目とシワは空にする。
  * @param {string} owner そろえた持ち主の名前（cleanOwnerName の結果）。空の文字列は名前なし
  * @param {boolean} explained 折り目の説明を出したか
+ * @param {SavedMemory} [memory] 引き継ぐ記憶（BookMemory の renewed()）。省くと持たない
  * @returns {Readonly<SavedRecord>} 凍結した記録
  */
-export function renewedRecord(owner, explained) {
+export function renewedRecord(owner, explained, memory) {
   return Object.freeze({
     page: 1,
     folds: Object.freeze([]),
     creases: Object.freeze([]),
     explained,
     ...(owner === '' ? {} : { owner }),
+    ...(memory === undefined ? {} : { memory }),
   });
 }
 
@@ -100,10 +113,12 @@ export function renewedRecord(owner, explained) {
  * 読んだ値を検査して、記録にする。版が違う値は、記録がないものとする。
  * @param {unknown} raw 端末から読んだ値（なければ null）
  * @param {number} pageCount 本のページ数
+ * @param {ReadonlyArray<Item>} [items] 本の項目。省くと memory を持たせない
  * @returns {Readonly<SavedRecord>} 凍結した記録（使えない値は、最初の値に置き換える）
  */
-function parseRecord(raw, pageCount) {
-  const record = typeof raw === 'object' && raw !== null && raw.v === VERSION ? raw : {};
+function parseRecord(raw, pageCount, items) {
+  const found = typeof raw === 'object' && raw !== null && raw.v === VERSION;
+  const record = found ? raw : {};
   const { page, folds, creases, explained, owner } = record;
   // そろえ直して変わる名前は、壊れた値として使わない
   const named = typeof owner === 'string' && owner !== '' && cleanOwnerName(owner) === owner;
@@ -126,5 +141,76 @@ function parseRecord(raw, pageCount) {
     creases: Object.freeze([...creased]),
     explained: explained === true,
     ...(named ? { owner } : {}),
+    ...(items === undefined ? {} : { memory: parseMemory(found, record.memory, items) }),
   });
+}
+
+/**
+ * 読んだ記憶を検査する。記録そのものがなければ、始めて開いた本の値にする。
+ * 記録はあるのに場面が使えないときは、場面を分からない（null）、破っていないとする
+ * （守って読んだ人に「破った」と言わないため）。
+ * @param {boolean} found 使える記録があったか
+ * @param {unknown} raw 記録の memory の値
+ * @param {ReadonlyArray<Item>} items 本の項目
+ * @returns {SavedMemory} 凍結した記憶
+ */
+function parseMemory(found, raw, items) {
+  const first = startMemory(items);
+  if (!found) return first;
+  const { place, broken, adventures, epilogue, visits, picks } =
+    typeof raw === 'object' && raw !== null ? raw : {};
+  const known = items.some((item) => item.id === place);
+
+  return Object.freeze({
+    place: known ? place : null,
+    broken: known && broken === true,
+    adventures: isCount(adventures) ? adventures : first.adventures,
+    epilogue: Object.values(EPILOGUE).includes(epilogue) ? epilogue : first.epilogue,
+    // 本にない ID の行も捨てない（本を直して項目が戻ったときに、累計が残るように）
+    visits: parseRows(visits,
+      ({ id, arrived, read }) => (isId(id) && isCount(arrived) && isCount(read) ? { id, arrived, read } : null),
+      ({ id }) => [id]),
+    picks: parseRows(picks,
+      ({ from, to, nth, count }) => (isId(from) && isId(to) && isCount(nth) && nth >= 1 && isCount(count)
+        ? { from, to, nth, count }
+        : null),
+      ({ from, to, nth }) => [from, to, nth]),
+  });
+}
+
+/**
+ * 累計の並びを1行ずつ検査する。使えない行は捨て、同じものを指す行は先のものを残す。
+ * @template {object} Row
+ * @param {unknown} raw 記録の並びの値
+ * @param {(row: object) => Row|null} clean 行の中身を検査し、知っている項目だけの行にする（使えなければ null）
+ * @param {(row: Row) => unknown[]} keyOf その行が何の累計かを表す値の並び
+ * @returns {ReadonlyArray<Readonly<Row>>} 凍結した並び
+ */
+function parseRows(raw, clean, keyOf) {
+  const rows = new Map();
+  for (const value of Array.isArray(raw) ? raw : []) {
+    const row = typeof value === 'object' && value !== null ? clean(value) : null;
+    if (row === null) continue;
+    const key = JSON.stringify(keyOf(row));
+    if (!rows.has(key)) rows.set(key, Object.freeze(row));
+  }
+  return Object.freeze([...rows.values()]);
+}
+
+/**
+ * 累計の ID として使える値か。
+ * @param {unknown} value 調べる値
+ * @returns {boolean} 空でない文字列なら true
+ */
+function isId(value) {
+  return typeof value === 'string' && value !== '';
+}
+
+/**
+ * 回数として使える値か。
+ * @param {unknown} value 調べる値
+ * @returns {boolean} 0 以上の安全な整数なら true
+ */
+function isCount(value) {
+  return Number.isSafeInteger(value) && value >= 0;
 }

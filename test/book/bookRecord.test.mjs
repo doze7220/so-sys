@@ -5,8 +5,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createBookFolds } from '../../js/book/bookFolds.js';
+import { createBookMemory, startMemory } from '../../js/book/bookMemory.js';
 import { createBookRecord, renewedRecord } from '../../js/book/bookRecord.js';
 import { createBookState } from '../../js/book/bookState.js';
+import { PAGE_KIND } from '../../js/core/pageKind.js';
+import { parseBook } from '../../js/data/bookFormat.js';
 
 /** 記録がないときの記録 */
 const EMPTY = { page: 1, folds: [], creases: [], explained: false };
@@ -331,4 +334,174 @@ test('名前を変えたときの記録は、説明を出したかだけを引�
     assert.deepStrictEqual(renewedRecord('たろう', explained), { ...EMPTY, explained, owner: 'たろう' });
     assert.deepStrictEqual(renewedRecord('', explained), { ...EMPTY, explained });
   }
+});
+
+/**
+ * 冒険の記憶を確かめる、作り物の小さな本を作る。start が始まり、end が結末。
+ * @returns {import('../../js/data/bookFormat.js').Book} 整えた本
+ */
+function makeItemBook() {
+  const item = (id, targets, overrides = {}) => ({
+    id, text: '本文', choices: targets.map((to) => ({ to, text: '進む' })), ...overrides,
+  });
+  const { book, problem } = parseBook({
+    id: 'kari',
+    ownerLabel: '持ち主',
+    items: [item('start', ['a'], { page: 1 }), item('a', ['end']), item('end', ['巻末'])],
+  });
+  assert.equal(problem, null);
+  return book;
+}
+
+/**
+ * 項目を持つ本の記録の口を作る。
+ * @returns {import('../../js/book/bookRecord.js').BookRecord} 記録の口
+ */
+function openItemRecord() {
+  const book = makeItemBook();
+  return createBookRecord('kari', book.pages.length, book.items);
+}
+
+/**
+ * 版 1 の記録に指定の項目を載せて置き、項目を持つ本の記録を読む。
+ * @param {object} fields 記録の項目
+ * @returns {Readonly<import('../../js/book/bookRecord.js').SavedRecord>} 読んだ記録
+ */
+function readItemRecord(fields) {
+  let saved;
+  withStorage((storage) => {
+    storage.data.set('so-sys:book:kari', JSON.stringify({ v: 1, ...fields }));
+    ({ saved } = openItemRecord());
+  });
+  return saved;
+}
+
+/**
+ * 読んだ記録をそのまま（選ばずに）書き直す。
+ * @param {import('../../js/book/bookRecord.js').BookRecord} record 記録の口
+ * @returns {void}
+ */
+function rewrite(record) {
+  const book = createBookState(makeItemBook());
+  book.goTo(record.saved.page);
+  const folds = createBookFolds(makeItemBook().pages.length, record.saved, () => {});
+  record.save(book, folds, record.saved.owner, record.saved.memory);
+}
+
+/** 場面が分からず、何も数えていない記憶 */
+const UNKNOWN = { place: null, broken: false, adventures: 0, epilogue: null, visits: [], picks: [] };
+
+/** 途中まで読んで、破った記憶 */
+const MEMORY = {
+  place: 'a',
+  broken: true,
+  adventures: 2,
+  epilogue: 'broken',
+  visits: [{ id: 'a', arrived: 2, read: 1 }, { id: 'gone', arrived: 0, read: 3 }],
+  picks: [{ from: 'start', to: 'a', nth: 1, count: 2 }, { from: 'gone', to: '巻末', nth: 2, count: 0 }],
+};
+
+test('記憶は、本にない ID の累計も含めて、書いて読むと同じになる', () => {
+  withStorage((storage) => {
+    storage.data.set('so-sys:book:kari', JSON.stringify({ v: 1, memory: MEMORY }));
+    rewrite(openItemRecord());
+    assert.deepStrictEqual(JSON.parse(storage.data.get('so-sys:book:kari')).memory, MEMORY);
+    assert.deepStrictEqual(openItemRecord().saved.memory, MEMORY);
+  });
+});
+
+test('項目を渡さない本の記録は、memory を持たず、書かない', () => {
+  withStorage((storage) => {
+    const record = saveSample('kari');
+    assert.equal('memory' in record.saved, false);
+    assert.equal('memory' in JSON.parse(storage.data.get('so-sys:book:kari')), false);
+  });
+});
+
+test('記録がないか、版が違うか、読めなければ、物語の始まりに居る', () => {
+  const start = startMemory(makeItemBook().items);
+  assert.equal(start.place, 'start');
+  withStorage((storage) => {
+    assert.deepStrictEqual(openItemRecord().saved.memory, start);
+    for (const text of [JSON.stringify({ v: 2, memory: MEMORY }), '{"v": 1', 'null']) {
+      storage.data.set('so-sys:book:kari', text);
+      assert.deepStrictEqual(openItemRecord().saved.memory, start, text);
+    }
+  });
+});
+
+test('memory のない前の記録は、名前と折り目と続きのページが残り、場面は分からないまま残る', () => {
+  withStorage((storage) => {
+    const old = { v: 1, page: 2, folds: [1], creases: [0], explained: true, owner: 'たろう' };
+    storage.data.set('so-sys:book:kari', JSON.stringify(old));
+    const record = openItemRecord();
+    const { v, ...fields } = old;
+    assert.deepStrictEqual(record.saved, { ...fields, memory: UNKNOWN });
+    rewrite(record);
+    assert.deepStrictEqual(openItemRecord().saved, { ...fields, memory: UNKNOWN });
+  });
+});
+
+test('場面が分からない記録を読んで、途中・始まり・結末のどこで選んでも、破っていない', () => {
+  const book = makeItemBook();
+  const saved = readItemRecord({ page: 2 }).memory;
+  for (const id of ['a', 'start', 'end']) {
+    const memory = createBookMemory(book.items, saved);
+    memory.choose(book.pages.find((page) => page.type === PAGE_KIND.ITEM && page.id === id), 0);
+    assert.equal(memory.snapshot.broken, false, id);
+  }
+});
+
+test('place が使えないか本にない ID なら、分からず、破っていない。ほかは残る', () => {
+  for (const place of [undefined, null, 1, '', 'gone']) {
+    assert.deepStrictEqual(readItemRecord({ memory: { ...MEMORY, place } }).memory,
+      { ...MEMORY, place: null, broken: false }, `${place}`);
+  }
+  for (const memory of [null, 1, 'a', []]) {
+    assert.deepStrictEqual(readItemRecord({ memory }).memory, UNKNOWN, JSON.stringify(memory));
+  }
+});
+
+test('記憶の壊れた値は、使えない分だけ最初の値になり、ほかは残る', () => {
+  const read = (fields) => readItemRecord({ memory: { ...MEMORY, ...fields } }).memory;
+  for (const broken of [1, 'true', null]) {
+    assert.deepStrictEqual(read({ broken }), { ...MEMORY, broken: false }, `${broken}`);
+  }
+  for (const adventures of [-1, 1.5, '2', null, 2 ** 53]) {
+    assert.deepStrictEqual(read({ adventures }), { ...MEMORY, adventures: 0 }, `${adventures}`);
+  }
+  for (const epilogue of ['other', 1, {}]) {
+    assert.deepStrictEqual(read({ epilogue }), { ...MEMORY, epilogue: null }, `${epilogue}`);
+  }
+  assert.deepStrictEqual(read({ visits: 'x', picks: {} }), { ...MEMORY, visits: [], picks: [] });
+});
+
+test('累計は使える行だけを残し、同じ項目・同じ選択肢の行は先のものを残す', () => {
+  const visit = { id: 'a', arrived: 1, read: 0 };
+  const pick = { from: 'a', to: 'end', nth: 1, count: 1 };
+  const { visits, picks } = readItemRecord({
+    memory: {
+      visits: [
+        null, 1, { ...visit, id: '' }, { ...visit, id: 1 }, { ...visit, arrived: -1 }, { ...visit, read: 0.5 },
+        visit, { ...visit, arrived: 9 },
+      ],
+      picks: [
+        null, { ...pick, from: '' }, { ...pick, to: '' }, { ...pick, nth: 0 }, { ...pick, count: -1 },
+        pick, { ...pick, count: 9 }, { ...pick, nth: 2 },
+      ],
+    },
+  }).memory;
+  assert.deepStrictEqual(visits, [visit]);
+  assert.deepStrictEqual(picks, [pick, { ...pick, nth: 2 }]);
+});
+
+test('名前を書き直した記録は、場面が始まりに戻り、一言と破ったことが消え、回数と累計が残る', () => {
+  const book = makeItemBook();
+  withStorage((storage) => {
+    storage.data.set('so-sys:book:kari', JSON.stringify({ v: 1, memory: MEMORY }));
+    const memory = createBookMemory(book.items, openItemRecord().saved.memory);
+    const renewed = renewedRecord('はなこ', true, memory.renewed());
+    assert.deepStrictEqual(renewed.memory,
+      { ...MEMORY, place: 'start', broken: false, epilogue: null });
+  });
 });
