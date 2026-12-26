@@ -7,7 +7,8 @@ import { layoutItem, longestNumberLength } from './itemLayout.js';
 
 /**
  * 項目の並びを、渡された順に1項目1ページにする。番号は、並びの最初が 1。
- * 行と、どの行がどの選択肢かは data/itemLayout.js の layoutItem が決め、ここでは数え直さない。
+ * 行と、先頭の何行が見出しか（headingLines）と、どの行がどの選択肢かは data/itemLayout.js の layoutItem が決め、
+ * ここでは数え直さない。
  * @param {import('./itemFormat.js').Item[]} items 整えた項目の並び（行き先はすべて並びの中か巻末。書き換えない）
  * @returns {import('./bookFormat.js').Page[]} ITEM のページの並び（白いページは足さない）
  */

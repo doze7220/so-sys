@@ -1,5 +1,5 @@
 /**
- * @file 項目の番号・本文・選択肢・行き先の番号と、巻末の一言を、1ページの行のどこに置くかを決める。
+ * @file 項目の番号・見出し・本文・選択肢・行き先の番号と、巻末の一言を、1ページの行のどこに置くかを決める。
  */
 
 import { toKanjiNumber } from '../core/kanjiCount.js';
@@ -12,6 +12,9 @@ const BLANK = '　';
 
 /** 項目の番号の行と、選択肢の行の、字下げの字数 */
 const INDENT = 2;
+
+/** 項目の番号と、見出しの間に空ける字数 */
+const HEADING_GAP = 1;
 
 /** 選択肢の文と、行き先の番号の間に、最低限空ける字数 */
 const GAP = 1;
@@ -71,8 +74,11 @@ function layoutChoice(choice, numberOf, numberLength) {
 
 /**
  * 項目1つを、1ページの行の並びにする。
- * 番号・本文・空いた行・選択肢・行き先の番号の置き場所と、どの行がどの選択肢かは、ここだけで決める。
+ * 番号・見出し・本文・空いた行・選択肢・行き先の番号の置き場所と、どの行がどの選択肢かは、ここだけで決める。
  * 描く側と道具は、この結果を使い、行をほかで数え直さない。
+ * 1行目は番号で、見出しがあれば1字空けて続ける。番号の行に収まらない見出しの字は切る
+ * （収まる字数は headingRoom(numberLength)）。見出しの有無と長さで、行の数と位置は変わらない。
+ * 描く側は、先頭の何行が見出しかを headingLines で知り、決め打ちしない。
  * 項目の番号はあとで本の持ち主によって変わるため、行の数と文の位置は番号で変えない。
  * そのため、行き先の番号が1行に入るかは、実際の番号ではなく numberLength で決める。
  * 1ページの行数を超えても切らずに返す（はみ出した行を数えられるようにする）。
@@ -80,11 +86,16 @@ function layoutChoice(choice, numberOf, numberLength) {
  * @param {object} numbering 番号の付け方
  * @param {(id: string) => number} numbering.numberOf 項目の ID から番号（1〜9999）を返す関数
  * @param {number} numbering.numberLength 本の番号のうち最も長い漢数字の字数（longestNumberLength の値）。実際の番号の字数より小さい値を渡してはならない（例外になることがある）
- * @returns {{lines: string[][], choices: ChoiceRows[]}} lines は上から並べた行（各行は文字の配列。空いた行は空の配列）、
+ * @returns {{lines: string[][], headingLines: number, choices: ChoiceRows[]}} lines は上から並べた行（各行は文字の配列。空いた行は空の配列）、
+ *   headingLines は lines の先頭の、番号と見出しの行の数（いまはいつも 1）、
  *   choices は item.choices の順の、選択肢ごとの行き先と行の範囲
  */
 export function layoutItem(item, { numberOf, numberLength }) {
   const heading = [...Array(INDENT).fill(BLANK), ...toKanjiNumber(numberOf(item.id))];
+  if (item.heading !== undefined) {
+    const title = Array.from(item.heading).slice(0, headingRoom(numberLength));
+    heading.push(...Array(HEADING_GAP).fill(BLANK), ...title);
+  }
   const body = item.text === '' ? [] : breakLines(item.text, PAGE_GRID.chars);
   const lines = [heading, ...body];
   const choices = item.choices.map((choice) => {
@@ -93,7 +104,18 @@ export function layoutItem(item, { numberOf, numberLength }) {
     lines.push(...layoutChoice(choice, numberOf, numberLength));
     return { to: choice.to, first, end: lines.length };
   });
-  return { lines, choices };
+  return { lines, headingLines: 1, choices };
+}
+
+/**
+ * 項目の見出しに使える字数を返す。字下げと、番号と、その後の空きを除いた、1行の残りの字数。
+ * 番号の字数で行の収まりが変わらないように、実際の番号ではなく、本でいちばん長い番号の字数で求める。
+ * 見出しを切る所（layoutItem）と、長すぎる見出しを知らせる所（storyCheck.js）は、この値を使う。
+ * @param {number} numberLength 本の番号のうち最も長い漢数字の字数（longestNumberLength の値）
+ * @returns {number} 見出しに使える字数
+ */
+export function headingRoom(numberLength) {
+  return PAGE_GRID.chars - INDENT - numberLength - HEADING_GAP;
 }
 
 /**

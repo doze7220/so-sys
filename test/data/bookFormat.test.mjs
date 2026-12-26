@@ -229,9 +229,9 @@ test('items の本は、1項目が文と絵の2ページになって通る', () 
       cover: { leather: null },
       pages: [
         { type: 'blank' },
-        { type: 'item', id: 'a', lines: [['　', '　', '一'], ['あ']], choices: [] },
+        { type: 'item', id: 'a', lines: [['　', '　', '一'], ['あ']], headingLines: 1, choices: [] },
         { type: 'picture', id: 'a' },
-        { type: 'item', id: 'b', lines: [['　', '　', '二'], ['い']], choices: [] },
+        { type: 'item', id: 'b', lines: [['　', '　', '二'], ['い']], headingLines: 1, choices: [] },
         { type: 'picture', id: 'b' },
         { type: 'blank' },
       ],

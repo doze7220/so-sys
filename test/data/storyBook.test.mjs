@@ -24,9 +24,10 @@ const STORY_ITEM = {
   marks: ['道なし'],
 };
 
-test('段落は改行でつなぎ、空いた1行は空の段落になる。見出しと行の番号は入らない', () => {
+test('段落は改行でつなぎ、空いた1行は空の段落になる。見出しは入り、行の番号は入らない', () => {
   assert.deepEqual(itemOf(STORY_ITEM), {
     id: 'gate',
+    heading: '門の前',
     text: '　門がある。\n\n「開いている」',
     choices: [
       { to: 'yard', text: '中へ入る' },
@@ -37,7 +38,7 @@ test('段落は改行でつなぎ、空いた1行は空の段落になる。見�
   });
 });
 
-test('本文のない項目は、空の本文になる', () => {
+test('本文のない項目は、空の本文になる。見出しのない項目は、heading を持たない', () => {
   const item = { id: 'a', heading: '', line: 1, paragraphs: [], choices: [], marks: [] };
   assert.deepEqual(itemOf(item), { id: 'a', text: '', choices: [], marks: [] });
 });
@@ -57,6 +58,7 @@ test('本のファイルの値は、省いた文の text を書かず、空の c
     items: [
       {
         id: 'gate',
+        heading: '門の前',
         text: '　門がある。\n\n「開いている」',
         choices: [
           { to: 'yard', text: '中へ入る' },
@@ -65,7 +67,7 @@ test('本のファイルの値は、省いた文の text を書かず、空の c
         ],
         marks: ['道なし'],
       },
-      { id: 'yard', text: '', choices: [], marks: [] },
+      { id: 'yard', heading: '庭', text: '', choices: [], marks: [] },
     ],
   });
 });
@@ -82,7 +84,7 @@ test('固定した番号は id の次の page に、持ち主の欄は title の
   assert.equal(data.ownerLabel, 'この本の持ち主');
   assert.deepEqual(Object.keys(data), ['id', 'title', 'ownerLabel', 'items']);
   assert.equal(data.items[0].page, 1);
-  assert.deepEqual(Object.keys(data.items[0]), ['id', 'page', 'text', 'choices', 'marks']);
+  assert.deepEqual(Object.keys(data.items[0]), ['id', 'page', 'heading', 'text', 'choices', 'marks']);
 });
 
 test('番号を固定しない項目と、持ち主の欄のない文章は、欄そのものを持たない', () => {

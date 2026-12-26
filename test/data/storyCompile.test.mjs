@@ -47,6 +47,7 @@ test('間違いがなければ、2字下げの JSON に改行を1つ付けた文
     {
       "id": "gate",
       "page": 1,
+      "heading": "門の前",
       "text": "　門がある。",
       "choices": [
         {
@@ -57,6 +58,7 @@ test('間違いがなければ、2字下げの JSON に改行を1つ付けた文
     },
     {
       "id": "yard",
+      "heading": "庭",
       "text": "　庭に出た。",
       "choices": [],
       "marks": [

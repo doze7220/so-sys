@@ -4,7 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutEpilogue, layoutItem, longestNumberLength } from '../../js/data/itemLayout.js';
+import { headingRoom, layoutEpilogue, layoutItem, longestNumberLength } from '../../js/data/itemLayout.js';
 
 /**
  * 全角の空白を、指定の数だけ並べる。
@@ -36,6 +36,54 @@ function layout(item, target = 14, numberLength = 2) {
 
 test('1行目は、2字下げた項目の番号になる', () => {
   assert.deepEqual(layout({}), ['　　三']);
+});
+
+test('見出しは、番号の後に1字空けて、同じ行に続ける', () => {
+  assert.deepEqual(layout({ heading: '門の前' }), ['　　三　門の前']);
+});
+
+test('番号と見出しの行の数を、headingLines で返す', () => {
+  /**
+   * どの項目にも、番号 14 を返す。
+   * @returns {number} 番号
+   */
+  const numberOf = () => 14;
+  const numbering = { numberOf, numberLength: 2 };
+  const item = { id: 'here', text: 'あ', choices: [], marks: [] };
+  assert.equal(layoutItem(item, numbering).headingLines, 1);
+  assert.equal(layoutItem({ ...item, heading: '門' }, numbering).headingLines, 1);
+});
+
+test('見出しに使える字数は、字下げと、いちばん長い番号と、空き1字を除いた残りになる', () => {
+  assert.equal(headingRoom(1), 27);
+  assert.equal(headingRoom(3), 25);
+});
+
+test('いちばん長い番号と見出しで1行ちょうどになり、超えた分は切る', () => {
+  const fit = 'あ'.repeat(headingRoom(3));
+  const full = `　　三十三　${fit}`;
+  assert.equal(Array.from(full).length, 31);
+  assert.deepEqual(layout({ heading: fit }, 14, 3), [`　　三　${fit}`]);
+  assert.deepEqual(layout({ heading: `${fit}い` }, 14, 3), [`　　三　${fit}`]);
+  /**
+   * どの項目にも、番号 33 を返す。
+   * @returns {number} 番号
+   */
+  const numberOf = () => 33;
+  const { lines } = layoutItem(
+    { id: 'here', heading: `${fit}い`, text: '', choices: [], marks: [] },
+    { numberOf, numberLength: 3 },
+  );
+  assert.deepEqual(lines.map((line) => line.join('')), [full]);
+});
+
+test('見出しがあってもなくても、行の数と、本文と選択肢の行の位置は変わらない', () => {
+  const item = { text: 'あ'.repeat(32), choices: [{ to: 'there', text: 'い' }] };
+  const plain = layout(item);
+  const headed = layout({ ...item, heading: '門の前' });
+  assert.equal(headed.length, plain.length);
+  assert.deepEqual(headed.slice(1), plain.slice(1));
+  assert.deepEqual(choiceRows({ ...item, heading: '門の前' }), choiceRows(item));
 });
 
 test('行は、文字を1字ずつ並べた配列で返る', () => {

@@ -78,6 +78,12 @@ test('ページは項目の ID と、選択肢の行き先と行の範囲を持�
   ]);
 });
 
+test('ページは見出しを番号の行に持ち、見出しの行の数を持つ', () => {
+  const pages = toItemPages([{ ...FIRST, heading: '門の前' }, SECOND]);
+  assert.equal(textLines(pages[0])[0], '　　一　門の前');
+  assert.deepEqual(pages.map((page) => page.headingLines), [1, 1]);
+});
+
 test('空の並びは、ページがない', () => {
   assert.deepEqual(toItemPages([]), []);
 });

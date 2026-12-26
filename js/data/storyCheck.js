@@ -4,7 +4,7 @@
 
 import { PAGE_GRID } from '../core/pageSpec.js';
 import { ENDING, EPILOGUE, MARK } from './itemFormat.js';
-import { layoutEpilogue, layoutItem, longestNumberLength } from './itemLayout.js';
+import { headingRoom, layoutEpilogue, layoutItem, longestNumberLength } from './itemLayout.js';
 import { itemOf } from './storyBook.js';
 import { EPILOGUE_FIELDS } from './storyText.js';
 
@@ -25,6 +25,7 @@ const REPLACEMENTS = new Map([
 export function checkStory(story, hasGlyph) {
   return [
     ...findOverflows(story.items),
+    ...findLongHeadings(story.items),
     ...findMissingTargets(story.items),
     ...findDuplicateIds(story.items),
     ...findBadPages(story.items),
@@ -54,6 +55,28 @@ function findOverflows(items) {
         item.line,
         item,
         `1ページ（${PAGE_GRID.lines}行）に収まらない（${over}行はみ出している）`,
+      ));
+    }
+  }
+  return problems;
+}
+
+/**
+ * 番号の行に収まらない見出しを見つける。収まる字数は itemLayout.js の headingRoom で求める。
+ * @param {import('./storyText.js').StoryItem[]} items 項目の並び
+ * @returns {import('./storyText.js').Problem[]} 間違いの並び
+ */
+function findLongHeadings(items) {
+  const room = headingRoom(longestNumberLength(items.length));
+  const problems = [];
+  for (const item of items) {
+    const over = Array.from(item.heading).length - room;
+    if (over > 0) {
+      problems.push(makeProblem(
+        'error',
+        item.line,
+        item,
+        `見出しが番号の行に収まらない（${room}字まで。${over}字はみ出している）`,
       ));
     }
   }
@@ -155,8 +178,7 @@ function findBadPages(items) {
 }
 
 /**
- * 題名、持ち主の欄、巻末の一言、段落、選択肢の文から、書体に字がない文字を見つける。
- * 見出しは本に載らないので調べない。
+ * 題名、持ち主の欄、巻末の一言、見出し、段落、選択肢の文から、書体に字がない文字を見つける。
  * @param {import('./storyText.js').Story} story 読み分けた文章
  * @param {(ch: string) => boolean} hasGlyph 本の書体に字があるかを返す関数
  * @returns {import('./storyText.js').Problem[]} 間違いの並び
@@ -189,6 +211,7 @@ function findMissingGlyphs(story, hasGlyph) {
     check(text, line, null);
   }
   for (const item of story.items) {
+    check(item.heading, item.line, item);
     for (const { text, line } of item.paragraphs) {
       check(text, line, item);
     }

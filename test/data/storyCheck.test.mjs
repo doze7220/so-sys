@@ -134,6 +134,29 @@ test('行の数には、項目の数から決まる番号の字数を使う', ()
   assert.equal(problems[0].message, '1ページ（13行）に収まらない（1行はみ出している）');
 });
 
+test('番号の行に収まる見出しはよく、1字超えた見出しは ■ の行で知らせる', () => {
+  // 11項目の本は番号が2字になるので、見出しは 26字まで。
+  /**
+   * 見出しの字数を指定した先頭の項目と、残りの項目を作る。
+   * @param {number} length 見出しの字数
+   * @returns {object[]} 項目の並び
+   */
+  const book = (length) => {
+    const items = [makeItem('a', 3, { heading: 'あ'.repeat(length) })];
+    for (let i = 1; i < 11; i += 1) {
+      items.push(makeItem(`b${i}`, 30 + i));
+    }
+    return items;
+  };
+  assert.deepEqual(check(book(26)), []);
+  assert.deepEqual(check(book(27)), [{
+    level: 'error',
+    line: 3,
+    item: { id: 'a', heading: 'あ'.repeat(27) },
+    message: '見出しが番号の行に収まらない（26字まで。1字はみ出している）',
+  }]);
+});
+
 test('存在しない行き先は、→ の行で知らせる。巻末と、行き先のないものは除く', () => {
   const problems = check([
     makeItem('a', 3, {
@@ -176,7 +199,7 @@ test('ID のない項目どうしは、同じ ID にしない', () => {
   assert.deepEqual(check([makeItem(null, 3), makeItem(null, 8)]), []);
 });
 
-test('題名、段落、選択肢の文の、書体にない字を知らせる。見出しは調べない', () => {
+test('題名、見出し、段落、選択肢の文の、書体にない字を知らせる', () => {
   const story = {
     title: { text: '本é', line: 1 },
     id: { text: 'é', line: 2 },
@@ -190,6 +213,7 @@ test('題名、段落、選択肢の文の、書体にない字を知らせる�
   const item = { id: 'a', heading: 'é' };
   assert.deepEqual(checkStory(story, lacking('é𠮷')), [
     { level: 'error', line: 1, item: null, message: '書体にない文字「é」（U+00E9）' },
+    { level: 'error', line: 3, item, message: '書体にない文字「é」（U+00E9）' },
     { level: 'error', line: 4, item, message: '書体にない文字「é」（U+00E9）' },
     { level: 'error', line: 5, item, message: '書体にない文字「é」（U+00E9）' },
     { level: 'error', line: 7, item, message: '書体にない文字「𠮷」（U+20BB7）' },

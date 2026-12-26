@@ -164,9 +164,20 @@ test('渡したデータは書き換えない', () => {
 
 test('知らない項目は写さない', () => {
   const { items } = parseItems([
-    makeItem('a', { heading: '見出し', choices: [{ to: 'a', text: 'b', note: 'x' }], number: 3 }),
+    makeItem('a', { title: '題', choices: [{ to: 'a', text: 'b', note: 'x' }], number: 3 }),
   ]);
   assert.deepEqual(items, [{ id: 'a', text: '本文', choices: [{ to: 'a', text: 'b' }], marks: [] }]);
+});
+
+test('heading は、空でない文字列なら持ち、ほかは持たせない', () => {
+  const { items, problem } = parseItems([makeItem('a', { heading: '門の前' })]);
+  assert.equal(problem, null);
+  assert.equal(items[0].heading, '門の前');
+  for (const heading of [undefined, null, '', 1, ['a']]) {
+    const parsed = parseItems([makeItem('a', { heading })]);
+    assert.equal(parsed.problem, null);
+    assert.equal(Object.hasOwn(parsed.items[0], 'heading'), false);
+  }
 });
 
 test('page は、1〜項目の数の整数なら、そのまま持つ', () => {
