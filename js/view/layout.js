@@ -11,8 +11,11 @@ import { PAGE_RATIO, PAGE_WIDTH } from '../core/pageSpec.js';
  * 長さの単位は CSS ピクセル。
  */
 
-/** 本の厚みを描くために小口の外に残す幅（ページの幅に対する割合。7mm 分） */
-const EDGE = 7 / PAGE_WIDTH;
+/**
+ * 本の厚みを描くために小口の外に残す幅（ページの幅に対する割合）。見せ方ごとに持つ（見開きは 9mm 分、片面は 7mm 分）。
+ * core/feel.js の sheetOffset と closedMax の上限は、この値を前提にする。
+ */
+const EDGE = Object.freeze({ spread: 9 / PAGE_WIDTH, single: 7 / PAGE_WIDTH });
 
 /** 片面で、綴じ目の右に残す幅（ページの幅に対する割合） */
 const SPINE_GAP = 0.009;
@@ -110,13 +113,13 @@ export function computeLayout(screen) {
   const snap = (value) => Math.floor(value * dpr + ROUNDING_SLACK) / dpr;
 
   // ページの幅を 1 としたときの、厚みの幅とページを合わせた全体の幅
-  const span = mode === 'spread' ? 2 * (1 + EDGE) : 1 + EDGE + SPINE_GAP;
+  const span = mode === 'spread' ? 2 * (1 + EDGE.spread) : 1 + EDGE.single + SPINE_GAP;
   const fitWidth = Math.min(width / span, Math.max(0, height - FOOT_ROOM) / PAGE_RATIO);
   const pageWidth = snap(fitWidth);
   // 高さは丸める前の幅から求める（丸めた幅から求めると、使える高さいっぱいに届かない）
   const pageHeight = snap(fitWidth * PAGE_RATIO);
   const left = (width - pageWidth * span) / 2;
-  const x = snap(left + pageWidth * EDGE);
+  const x = snap(left + pageWidth * EDGE[mode]);
   const y = snap(Math.min((height - pageHeight) / 2, height - FOOT_ROOM - pageHeight));
 
   /**
@@ -145,7 +148,7 @@ export function computeLayout(screen) {
     pageHeight,
     // 見開きの2ページの間も、片面のページの右端も、左端のページの右端が綴じ目になる
     spineX: x + pageWidth,
-    edgeWidth: snap(pageWidth * EDGE),
+    edgeWidth: snap(pageWidth * EDGE[mode]),
     slots,
   };
 }

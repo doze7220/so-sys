@@ -103,14 +103,14 @@ const NO_OUTER = Object.freeze({ offset: 0, inset: 0 });
  */
 
 /**
- * 閉じた本の厚み。feel.closedPages ページまではページ数に比例して feel.closedMin から feel.closedMax へ増える。
+ * 閉じた本の厚み。feel.closedSheets 枚までは紙の枚数に比例して feel.closedMin から feel.closedMax へ増える。
  * 閉じた本の厚みはここだけで求める。
  * @param {import('./layout.js').Layout} layout 配置
- * @param {number} pageCount 本のページ数
+ * @param {number} sheets 本の紙の総数（sheetOrder.js の totalSheets）
  * @returns {number} 厚み（CSS ピクセル）
  */
-function closedThickness({ scale }, pageCount) {
-  const rate = Math.min(1, pageCount / feel.closedPages);
+function closedThickness({ scale }, sheets) {
+  const rate = Math.min(1, sheets / feel.closedSheets);
   return (feel.closedMin + (feel.closedMax - feel.closedMin) * rate) * scale;
 }
 
@@ -229,7 +229,7 @@ export function bookPose(scene) {
   else if (board === 'back') share = fallen;
   else if (board === 'both') share = 1;
 
-  const thickness = closedThickness(base, pageCount);
+  const thickness = closedThickness(base, total);
   const closedFront = closedSpineX(base, 'front', thickness);
   const closedBack = closedSpineX(base, 'back', thickness);
   /**

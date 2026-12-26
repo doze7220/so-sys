@@ -45,10 +45,11 @@ export const FEEL_ITEMS = Object.freeze([
   { key: 'leafShadow', label: '下の紙に落ちる影の濃さ', unit: '', initial: 0.34, min: 0, max: 0.8, step: 0.02 },
   { key: 'shadowReach', label: '下の紙に落ちる影の広がり', unit: 'ページの幅の倍率', initial: 0.2, min: 0, max: 0.6, step: 0.02 },
   { key: 'leafShade', label: 'めくっている紙の陰の濃さ', unit: '', initial: 0.3, min: 0, max: 0.8, step: 0.02 },
-  // sheetOffset の max は 0.5 より大きくしない。この範囲なら、40ページの本は厚みが縮まず
-  // （ページの幅が90画素以上のとき）、400ページの本より必ず薄く、線も1枚に1本のままになる。
-  // 0.56 以上にすると、40ページの本も縮める側に入り、400ページの本と同じ厚みになる。
-  { key: 'sheetOffset', label: '紙1枚ごとのずれ幅', unit: 'ページの幅の%', initial: 0.4, min: 0.1, max: 0.5, step: 0.02 },
+  // sheetOffset の max は 0.34 より大きくしない。40項目の本（紙41枚）の見開きの厚みは、41 × 0.34% で
+  // ページの幅の 13.94%（約 8.8mm）になり、見開きの厚みに使える幅 9mm（view/layout.js の EDGE）に収まる。
+  // この範囲なら、40項目の本は厚みが縮まず（ページの幅が画面の245画素以上のとき）、400要素の本より薄く、
+  // 線も1枚に1本のままになる。0.36 以上にすると約 9.3mm になり、40項目の本も縮める側に入る。
+  { key: 'sheetOffset', label: '紙1枚ごとのずれ幅（見開き）', unit: 'ページの幅の%', initial: 0.34, min: 0.1, max: 0.34, step: 0.02 },
   { key: 'lineGap', label: 'まとめた線の間隔', unit: 'px', initial: 1.5, min: 0.5, max: 4, step: 0.1 },
   { key: 'aimSpread', label: '狙った所から、開く所がずれる範囲', unit: '枚', initial: 3, min: 0, max: 10, step: 1 },
   { key: 'edgeGrab', label: '厚みをつかめる幅の下限', unit: 'px', initial: 44, min: 16, max: 120, step: 2 },
@@ -60,9 +61,10 @@ export const FEEL_ITEMS = Object.freeze([
   { key: 'closedMin', label: '閉じた本の最低の厚み', unit: 'mm', initial: 1.5, min: 0.5, max: 3, step: 0.5 },
   // closedMax の max は 7.5 より大きくしない。片面の配置は、ページの幅の 1.12 倍（約 70.6mm）を
   // 画面の幅に収めるので、7.5mm までなら、閉じた本の全体（63mm＋厚み）がはみ出さない。
-  // view/layout.js の EDGE と SPINE_GAP を変えるときは、ここも見直す。
+  // view/layout.js の片面の EDGE（EDGE.single。7mm）と SPINE_GAP を変えるときは、ここも見直す
+  // （見開きの EDGE は、この計算に関わらない）。
   { key: 'closedMax', label: '閉じた本の最高の厚み', unit: 'mm', initial: 7, min: 3, max: 7.5, step: 0.5 },
-  { key: 'closedPages', label: '最高の厚みになるページ数', unit: 'ページ', initial: 400, min: 50, max: 1000, step: 50 },
+  { key: 'closedSheets', label: '最高の厚みになる枚数', unit: '枚', initial: 200, min: 25, max: 500, step: 25 },
   { key: 'fingerMax', label: '挟める指の本数', unit: '本', initial: 2, min: 1, max: 4, step: 1 },
   { key: 'fingerHold', label: '指の短い押しと長い押しを分ける時間', unit: '秒', initial: 0.4, min: 0.2, max: 1, step: 0.05 },
   { key: 'fingerReach', label: '挟み始められる、下の縁から内側の幅', unit: 'mm', initial: 10, min: 0, max: 20, step: 1 },

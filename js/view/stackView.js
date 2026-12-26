@@ -17,6 +17,9 @@ const LINE_ALPHA = 0.6;
 /** 紙の端の線の太さ（画素） */
 const LINE_PIXELS = 1;
 
+/** 片面の紙1枚の幅の、見開きに対する倍率（feel.sheetOffset は見開きの値） */
+const SINGLE_SHEET_RATIO = 0.6;
+
 /** 厚みの幅をいっぱいまで使ったときに、外の端で上下を短くする長さ（ページの幅に対する割合） */
 const INSET_RATIO = 0.012;
 
@@ -85,8 +88,8 @@ export function edgeColor(strength) {
 export function stackLines({ mode, dpr, pageWidth, edgeWidth }, sheets, total, widen = 1) {
   if (sheets <= 0 || total <= 0) return { sheetWidth: 0, thickness: 0, lines: [], gaps: [] };
 
-  // 片面の1ページは紙の半分なので、幅も半分にする（画面を回しても本全体の厚みが変わらない）
-  const natural = (feel.sheetOffset / 100) * pageWidth / (mode === 'spread' ? 1 : 2);
+  // 片面は厚みに使える幅が見開きより狭い（layout.js の EDGE）ので、紙1枚の幅を縮める
+  const natural = (feel.sheetOffset / 100) * pageWidth * (mode === 'spread' ? 1 : SINGLE_SHEET_RATIO);
   const shrunk = natural * total > edgeWidth;
   const sheetWidth = shrunk ? edgeWidth / total : natural;
   const group = Math.max(
