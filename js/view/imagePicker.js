@@ -5,6 +5,7 @@
 import { bundleFaces, openSheets } from '../book/sheetOrder.js';
 import { PAGE_KIND } from '../core/pageKind.js';
 import { createPageImages, imageLimit } from './pageImages.js';
+import { isPlainPaper } from './pageView.js';
 
 /** 綴じ目の側のすべて（無地の画像は、この側ごとにある） */
 const SPINE_SIDES = Object.freeze(['left', 'right']);
@@ -22,6 +23,8 @@ const FINE_COST = SMALL_PER_FRAME;
 
 /**
  * 画像1枚の指定。ページ番号（無地は null）と、綴じ目の側の組。
+ * 白い紙だけに見えるページ（pageView の isPlainPaper）は、番号を持たず無地にする。指定は pageImage と faceImages
+ * だけで作る（上限の枚数で一覧を切る前に null にしないと、白いページが枠を使う）。
  * @typedef {[number | null, 'left' | 'right']} ImageSpec
  */
 
@@ -42,33 +45,45 @@ function unique(specs) {
 }
 
 /**
+ * 画像の指定に使うページ番号。白い紙だけに見えるページは null（無地の画像を使い回す）。
+ * @param {import('../book/bookState.js').BookState} book 本の状態（読むだけ）
+ * @param {number | null} page ページ番号（無地は null）
+ * @returns {number | null} ページ番号か null
+ */
+function printedNumber(book, page) {
+  return page === null || isPlainPaper(book.pageAt(page)) ? null : page;
+}
+
+/**
  * 寝ている面の画像の指定。
  * @param {string} role 面を置く場所の役割（Slot の role）
  * @param {number | null} page ページ番号（無地は null）
+ * @param {import('../book/bookState.js').BookState} book 本の状態（読むだけ）
  * @returns {ImageSpec} 指定
  */
-function pageImage(role, page) {
-  return [page, ROLE_SPINE[role]];
+function pageImage(role, page, book) {
+  return [printedNumber(book, page), ROLE_SPINE[role]];
 }
 
 /**
  * 浮いている紙の画像の指定。表は右が、裏は左が綴じ目になる。
  * @param {import('../book/sheetOrder.js').SheetFaces} faces 紙の表と裏のページ
+ * @param {import('../book/bookState.js').BookState} book 本の状態（読むだけ）
  * @returns {ImageSpec[]} 表、裏の順の指定
  */
-function faceImages({ front, back }) {
-  return [[front, 'right'], [back, 'left']];
+function faceImages({ front, back }, book) {
+  return [[printedNumber(book, front), 'right'], [printedNumber(book, back), 'left']];
 }
 
 /**
  * first から end の手前までの紙を重ねて動かすときの、表と裏の画像の指定。
  * @param {import('./layout.js').Layout['mode']} mode 見開きか片面か
- * @param {number} pageCount 本のページ数
+ * @param {import('../book/bookState.js').BookState} book 本の状態（読むだけ）
  * @param {{ first: number, end: number }} range 紙の範囲
  * @returns {ImageSpec[]} 表、裏の順の指定
  */
-function sheetImages(mode, pageCount, { first, end }) {
-  return faceImages(bundleFaces(mode, pageCount, first, end));
+function sheetImages(mode, book, { first, end }) {
+  return faceImages(bundleFaces(mode, book.pageCount, first, end), book);
 }
 
 /**
@@ -76,27 +91,27 @@ function sheetImages(mode, pageCount, { first, end }) {
  * first と end が同じなら、そこまでめくり終えて、めくっていないときに見える面になる。
  * 面のない場所は入らない。
  * @param {import('./layout.js').Layout['mode']} mode 見開きか片面か
- * @param {number} pageCount 本のページ数
+ * @param {import('../book/bookState.js').BookState} book 本の状態（読むだけ）
  * @param {number} first 浮いている最初の紙の番号
  * @param {number} end 浮いている最後の紙の次の番号
  * @returns {ImageSpec[]} 下に見える面の指定
  */
-function openImages(mode, pageCount, first, end) {
-  return Object.entries(openSheets(mode, pageCount, first, end).pages)
-    .map(([role, page]) => pageImage(role, page));
+function openImages(mode, book, first, end) {
+  return Object.entries(openSheets(mode, book.pageCount, first, end).pages)
+    .map(([role, page]) => pageImage(role, page, book));
 }
 
 /**
  * 続けてめくる計画の、細かい絵が要る面（行き先のページと、最後に倒れる紙の表と裏）の指定。
  * @param {import('./layout.js').Layout['mode']} mode 見開きか片面か
- * @param {number} pageCount 本のページ数
+ * @param {import('../book/bookState.js').BookState} book 本の状態（読むだけ）
  * @param {Readonly<import('../book/pageTurn.js').TurnPlan>} plan steps を持つ計画
  * @returns {ImageSpec[]} 画像の指定（同じものが2度入ることがある）
  */
-function arrivalImages(mode, pageCount, { turned, steps }) {
+function arrivalImages(mode, book, { turned, steps }) {
   return [
-    ...openImages(mode, pageCount, turned, turned),
-    ...sheetImages(mode, pageCount, steps.at(-1)),
+    ...openImages(mode, book, turned, turned),
+    ...sheetImages(mode, book, steps.at(-1)),
   ];
 }
 
@@ -113,7 +128,6 @@ function arrivalImages(mode, pageCount, { turned, steps }) {
  * @returns {ImageSpec[]} 重なりのない指定
  */
 function fineNeeded(mode, book, plan) {
-  const { pageCount } = book;
   const turned = book.turned(mode);
   /**
    * その向きへ1つめくった先の、下に見える面と、めくる紙の表と裏の画像の指定。
@@ -124,21 +138,21 @@ function fineNeeded(mode, book, plan) {
     const next = book.nextTurned(mode, direction);
     if (next === null) return [];
     const range = { first: Math.min(turned, next), end: Math.max(turned, next) };
-    return [...openImages(mode, pageCount, next, next), ...sheetImages(mode, pageCount, range)];
+    return [...openImages(mode, book, next, next), ...sheetImages(mode, book, range)];
   };
 
   let ahead;
   if (plan?.steps) {
-    ahead = [...arrivalImages(mode, pageCount, plan), ...beside(1), ...beside(-1)];
+    ahead = [...arrivalImages(mode, book, plan), ...beside(1), ...beside(-1)];
   } else if (plan) {
     ahead = [
-      ...sheetImages(mode, pageCount, plan),
-      ...openImages(mode, pageCount, plan.first, plan.end),
+      ...sheetImages(mode, book, plan),
+      ...openImages(mode, book, plan.first, plan.end),
     ];
   } else {
     ahead = [...beside(1), ...beside(-1)];
   }
-  const printed = unique([...openImages(mode, pageCount, turned, turned), ...ahead])
+  const printed = unique([...openImages(mode, book, turned, turned), ...ahead])
     .filter(([number]) => number !== null);
   return [
     ...printed.slice(0, imageLimit(mode, false) - SPINE_SIDES.length),
@@ -150,14 +164,14 @@ function fineNeeded(mode, book, plan) {
  * 止まっている間に作っておく小さい絵の一覧。計画の順の、紙の表と裏で、上限の枚数で切る。
  * 無地は、細かい無地を使うので入れない。
  * @param {import('./layout.js').Layout['mode']} mode 見開きか片面か
- * @param {number} pageCount 本のページ数
+ * @param {import('../book/bookState.js').BookState} book 本の状態（読むだけ）
  * @param {ReadonlyArray<import('./screenView.js').Scene['plan']>} plans 続けてめくるかもしれない計画
  *   （null と、steps のない計画は読み飛ばす）
  * @returns {ImageSpec[]} 重なりのない指定
  */
-function smallNeeded(mode, pageCount, plans) {
+function smallNeeded(mode, book, plans) {
   const specs = plans.flatMap((plan) => plan?.steps?.flatMap(
-    (step) => sheetImages(mode, pageCount, step),
+    (step) => sheetImages(mode, book, step),
   ) ?? []);
   return unique(specs)
     .filter(([number]) => number !== null)
@@ -207,8 +221,8 @@ export function createImagePicker() {
      */
     take(scene, places, leaves) {
       const { layout: { mode }, book, plan } = scene;
-      const resting = places.map(({ slot, page }) => pageImage(slot.role, page));
-      const floating = leaves.map((leaf) => faceImages(leaf.faces));
+      const resting = places.map(({ slot, page }) => pageImage(slot.role, page, book));
+      const floating = leaves.map((leaf) => faceImages(leaf.faces, book));
       /**
        * 指定の画像を返す。まだなければ作る。
        * @param {ImageSpec} spec 画像の指定
@@ -231,7 +245,7 @@ export function createImagePicker() {
       const shown = [...resting, ...floating.flat()];
       // 覗いているだけ（scene.leaves が空）のときは、plan が steps を持っていても、見えている面は細かくする
       const arrival = scene.leaves.length > 0 && plan?.steps
-        ? arrivalImages(mode, book.pageCount, plan)
+        ? arrivalImages(mode, book, plan)
         : null;
       const arrivalKeys = arrival && new Set(arrival.map(specKey));
       /**
@@ -320,7 +334,7 @@ export function createImagePicker() {
 
       const fine = fineNeeded(mode, book, plan)
         .filter(([number, spineSide]) => !images.keep(scene, number, spineSide));
-      const small = smallNeeded(mode, book.pageCount, [plan, ...upcoming])
+      const small = smallNeeded(mode, book, [plan, ...upcoming])
         .filter(([number, spineSide]) => !images.keep(scene, number, spineSide, true));
       if (fine.length > 0) {
         const hasBlank = SPINE_SIDES.some((side) => images.keep(scene, null, side));

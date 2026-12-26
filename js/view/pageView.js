@@ -46,6 +46,17 @@ function drawText(ctx, slot, scale, rows, grid) {
 }
 
 /**
+ * ページが、白い紙だけに見えるかを答える。白い紙だけのページは、ページごとの画像を作らず、
+ * 無地の画像（綴じ目の側ごとに1枚）で代えられる。描き分け（createPageView の draw）で紙のほかに何かを描く種類は、
+ * ここに入れない。
+ * @param {Readonly<import('../book/bookState.js').Page>} page ページ
+ * @returns {boolean} 白いページと、絵のページ（絵はまだ描いていない）なら true
+ */
+export function isPlainPaper(page) {
+  return page.type === PAGE_KIND.BLANK || page.type === PAGE_KIND.PICTURE;
+}
+
+/**
  * ページの描画を作る。紙の絵は使い回すため、1度作ったものを使い続ける。
  * @returns {{
  *   draw: (ctx: CanvasRenderingContext2D, target: {

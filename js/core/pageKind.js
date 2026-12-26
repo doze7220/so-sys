@@ -7,7 +7,7 @@
  * - data/bookFormat.js の検査（本のファイルの pages に書ける種類のとき）
  * - data/itemPages.js（pages には書かず、本のファイルの items から作る種類のとき）
  * - data/bookPages.js（pages には書かず、扉、絵、巻末のページとしてエンジンが足す種類のとき）
- * - view/pageView.js の描き分け
+ * - view/pageView.js の描き分けと、isPlainPaper（白い紙だけに見える種類のとき）
  */
 
 /**
