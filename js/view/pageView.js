@@ -2,15 +2,17 @@
  * @file 1ページ分を、ページの種類ごとに描き分ける。
  */
 
+import { feel } from '../core/feel.js';
 import { toKanjiDigits } from '../core/kanjiNumber.js';
 import { breakLines } from '../core/lineBreak.js';
 import { PAGE_KIND } from '../core/pageKind.js';
 import { NUMBER_EM } from '../core/pageSpec.js';
 import { drawCover } from './coverView.js';
-import { INK } from './inkColor.js';
+import { INK, PAPER_HALO } from './inkColor.js';
+import { FACE, faceLook } from './itemFace.js';
 import { createPaperView } from './paperView.js';
 import { PICTURE_BOX } from './pictureImages.js';
-import { picturePagePlace } from './picturePlace.js';
+import { picturePagePlace, textPagePicturePlace } from './picturePlace.js';
 import { textFrame } from './textPlace.js';
 import { drawTitlePage } from './titlePageView.js';
 import { drawGlyph, drawVerticalLines } from './verticalText.js';
@@ -41,10 +43,11 @@ function drawNumber(ctx, slot, scale, number) {
  * @param {number} scale 紙面の 1mm あたりの CSS ピクセル
  * @param {ReadonlyArray<ReadonlyArray<string>>} rows 右から並べる行。各行は上から並べる文字の配列
  * @param {{ chars: number, lines: number }} grid 字数・行数
+ * @param {string | null} [halo] 字の後ろの縁取りの色（省くと、付けない）
  * @returns {void}
  */
-function drawText(ctx, slot, scale, rows, grid) {
-  drawVerticalLines(ctx, rows, textFrame(slot, scale, grid));
+function drawText(ctx, slot, scale, rows, grid, halo = null) {
+  drawVerticalLines(ctx, rows, textFrame(slot, scale, grid), undefined, halo);
 }
 
 /**
@@ -62,17 +65,21 @@ function drawPictureImage(ctx, image, { x, y, size }) {
 /**
  * ページに描く絵と、その置き場所を答える。draw に渡す pictureImage は、この絵をこの大きさで加工したもの。
  * 絵を描くページの種類と、その位置は、ここだけで決める。
+ * 見開きの絵のページと、絵を描く姿（itemFace.js の faceLook）の項目のページに描く。
  * @param {Readonly<import('../book/bookState.js').Page>} page ページ
  * @param {import('./layout.js').Slot} slot ページを置く場所
  * @param {number} scale 紙面の 1mm あたりの CSS ピクセル
+ * @param {string} [face] 項目のページの姿（itemFace.js の FACE の値。省くと PLAIN）
  * @returns {{
  *   picture: import('../data/pictureFormat.js').Picture,
  *   place: import('./picturePlace.js').PicturePlace
  * } | null} 絵を描かないページは null
  */
-export function pagePicture(page, slot, scale) {
-  if (page.type !== PAGE_KIND.PICTURE || !page.picture) return null;
-  return { picture: page.picture, place: picturePagePlace(slot, scale) };
+export function pagePicture(page, slot, scale, face = FACE.PLAIN) {
+  if (!page.picture) return null;
+  if (page.type === PAGE_KIND.PICTURE) return { picture: page.picture, place: picturePagePlace(slot, scale) };
+  if (page.type !== PAGE_KIND.ITEM || !faceLook(face).picture) return null;
+  return { picture: page.picture, place: textPagePicturePlace(slot) };
 }
 
 /**
@@ -96,7 +103,8 @@ export function isPlainPaper(page) {
  *     grid: { chars: number, lines: number },
  *     writing: boolean,
  *     epilogue?: string | null,
- *     pictureImage?: HTMLCanvasElement | null
+ *     pictureImage?: HTMLCanvasElement | null,
+ *     face?: string
  *   }) => void
  * }} draw は1ページ分を slot の場所に描く
  */
@@ -118,9 +126,13 @@ export function createPageView() {
      *   省くか null、またはその種類の行がないページは、白い紙だけを描く
      * @param {HTMLCanvasElement | null} [target.pictureImage] ページに描く、加工の済んだ絵（pagePicture が
      *   答える絵）。省くか null なら、絵を描かない
+     * @param {string} [target.face] 項目のページの姿（itemFace.js の FACE の値。省くと PLAIN）。
+     *   項目のほかのページでは使わない
      * @returns {void}
      */
-    draw(ctx, { slot, layout, page, grid, writing, epilogue = null, pictureImage = null }) {
+    draw(ctx, {
+      slot, layout, page, grid, writing, epilogue = null, pictureImage = null, face = FACE.PLAIN,
+    }) {
       if (page.type === PAGE_KIND.COVER) {
         drawCover(ctx, { slot, layout, page });
         return;
@@ -130,8 +142,13 @@ export function createPageView() {
         return;
       }
       paper.drawPaper(ctx, slot, layout);
-      const art = pictureImage && pagePicture(page, slot, layout.scale);
-      if (art) drawPictureImage(ctx, pictureImage, art.place);
+      const art = pictureImage && pagePicture(page, slot, layout.scale, face);
+      if (art) {
+        ctx.save();
+        if (page.type === PAGE_KIND.ITEM && faceLook(face).picture === 'dim') ctx.globalAlpha = feel.pictureDim;
+        drawPictureImage(ctx, pictureImage, art.place);
+        ctx.restore();
+      }
 
       ctx.save();
       ctx.fillStyle = INK;
@@ -140,7 +157,10 @@ export function createPageView() {
       } else if (page.type === PAGE_KIND.TEXT) {
         drawText(ctx, slot, layout.scale, breakLines(page.text, grid.chars), grid);
       } else if (page.type === PAGE_KIND.ITEM) {
-        drawText(ctx, slot, layout.scale, page.lines, grid);
+        const rows = faceLook(face).text ? page.lines : page.lines.slice(0, page.headingLines ?? 1);
+        // 縁取りは、絵が字の後ろに来る見せ方（片面の、絵のある項目）だけに付ける。どの姿でも同じ字の太さにする
+        const halo = layout.mode === 'single' && page.picture ? PAPER_HALO : null;
+        drawText(ctx, slot, layout.scale, rows, grid, halo);
       } else if (page.type === PAGE_KIND.TITLE) {
         drawTitlePage(ctx, { slot, layout, page, writing });
       } else if (page.type === PAGE_KIND.EPILOGUE) {

@@ -103,6 +103,9 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
  *   描くたびに巻末のページの画像を捨てて作り直すことになる）
  * @property {Readonly<import('./epilogueFade.js').RisingEpilogue> | null} [rising] 浮かび上がる途中の巻末の一言
  *   （EpilogueFade の rising）。省くか null なら、何も重ねない。画像には入らないので、prepare は使わない
+ * @property {string} [textFace] いま開いているページの姿（itemFace.js の FACE の値）。省くと READ（薄い絵と文）。
+ *   片面の、絵のある項目のページだけに効く
+ * @property {(id: string) => boolean} [seen] その項目の文を表示したことがあるかを答える。省くと、どれもある
  * @property {Readonly<import('../book/pageTurn.js').TurnPlan> | null} plan これから引き始めるかもしれない紙（なければ null）。
  *   画像を先に作るためと、描く画像の細かさの判断に使う。続けてめくれている間は、その計画（PageTurn の riffling）を
  *   入れる。いま読んでいるページと layout の mode で作ったものだけを渡す
@@ -213,7 +216,8 @@ export function createScreenView(canvas) {
      * 浮いている紙（BookPose の leaves の順に、紙ごとの影、紙、その紙の表に乗っている指）、
      * 説明のメモ、折り目の一覧。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
-     * @returns {boolean} 作りきれない画像か、絵の加工を待つ画像を、小さい絵か無地で代えたら true（次のコマで描き直す）
+     * @returns {boolean} 作りきれない画像か、絵の加工を待つ画像を、小さい絵か代わりの姿か無地で代えたら true
+     *   （次のコマで描き直す。姿が HEADING のページの絵を待つ間も true）
      */
     draw(scene) {
       const { layout, book } = scene;

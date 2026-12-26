@@ -2,7 +2,9 @@
  * @file ページ1枚分の画像（紙と中身。細かい絵と小さい絵）を作り、枚数を限って使い回す。
  */
 
+import { feel } from '../core/feel.js';
 import { PAGE_KIND } from '../core/pageKind.js';
+import { FACE } from './itemFace.js';
 import { createPageView, pagePicture } from './pageView.js';
 import { createPictureImages } from './pictureImages.js';
 import { createSharpSheet } from './texture.js';
@@ -12,20 +14,22 @@ const SMALL_WIDTH = 360;
 
 /*
  * 持っておく画像の枚数の上限。記憶の量は1画素4バイトで、ページの幅 368px・画素密度 3 の画面の値。
- * - 細かい絵（片面）：1枚 約6.9MB。8枚で約55MB
+ * - 細かい絵（片面）：1枚 約6.9MB。10枚で約69MB（Pixel 10 Pro XL 相当では、1枚 約9.3MB で約93MB）
  * - 細かい絵（見開き。横持ち）：1枚 約3.5MB。11枚で約38MB
  * - 小さい絵：360 × 508 画素で1枚 約0.73MB。96枚で約70MB（40項目の本の全部では、見開きで左の絵のページも
  *   数えて約82枚・約60MB）
  * このほかに、ページの画像に写す前の加工の済んだ絵を pictureImages が持つ（3枚と、残さない1枚まで。1枚 約4.2MB以下）。
+ * さらに、かすれの型そのもの（1024×1024 で約4.2MB）を pictureFade が持ち続ける。
  * 白い紙だけのページ（pageView の isPlainPaper）は、綴じ目の側ごとに1枚の無地を使い回すので、枚数が増えない。
  */
 
 /**
- * 細かい絵の上限。片面は今・次・前の3枚と、行き先と最後に倒れる紙の2枚に、無地の2枚を足した数が入る。
+ * 細かい絵の上限。片面は今の2姿（絵だけと、薄い絵と文）、次、前、行き先の2姿、最後に倒れる紙の1枚に、
+ * 無地の2枚を足した9枚と、余裕の1枚。代わりの姿の画像は、先に作っておく一覧に入れないので、数えない。
  * 見開きは、今・次・前の左右のページ（左の絵のページと右の文のページ）の6枚と、行き先の左右の2枚と、
  * 最後に倒れる紙のうち行き先に見えない側の1枚に、無地の2枚を足した数が入る。
  */
-const MAX_FINE = Object.freeze({ single: 8, spread: 11 });
+const MAX_FINE = Object.freeze({ single: 10, spread: 11 });
 
 /** 小さい絵の上限。続けてめくる1回の動きの最大（45回分の紙の、表と裏）が入る数 */
 const MAX_SMALL = 96;
@@ -61,7 +65,8 @@ const BLANK_PAGE = Object.freeze({ type: PAGE_KIND.BLANK });
  */
 
 /**
- * ページの種類ごとの、その種類の画像だけの条件。扉は名前の書体と書いている間かどうか、巻末のページは一言の種類。
+ * ページの種類ごとの、その種類の画像だけの条件。扉は名前の書体と書いている間かどうか、巻末のページは一言の種類、
+ * 項目のページは文を重ねたときの絵の濃さ。
  * 特定の種類のページだけに効く条件を足すときは、KIND_CONDITIONS、ImageSource の型、screenView.js の型 Scene、
  * main.js の scene() に足し、描き方にも使う値なら pageView.js の draw に渡す引数にも足す。
  * @type {Readonly<{[type: string]: (source: ImageSource) => string}>}
@@ -69,6 +74,7 @@ const BLANK_PAGE = Object.freeze({ type: PAGE_KIND.BLANK });
 const KIND_CONDITIONS = Object.freeze({
   [PAGE_KIND.TITLE]: ({ nameFontLoaded, writing }) => `${nameFontLoaded}:${writing}`,
   [PAGE_KIND.EPILOGUE]: ({ epilogue }) => `${epilogue ?? null}`,
+  [PAGE_KIND.ITEM]: () => `${feel.pictureDim}`,
 });
 
 /**
@@ -96,13 +102,14 @@ function sheetSlot({ pageWidth: width, pageHeight: height }, spineSide) {
  * @param {ImageSource} source 画像を作る条件
  * @param {number | null} number ページ番号（無地は null）
  * @param {boolean} small 小さい絵なら true
+ * @param {string} face 項目のページの姿（itemFace.js の FACE の値）
  * @returns {{ picture: import('../data/pictureFormat.js').Picture, size: number } | null}
  *   絵と、pictureImages に渡す大きさ（画像の画素数での、座標の 100 に当たる長さ）。絵のないページは null
  */
-function neededPicture({ layout, book }, number, small) {
+function neededPicture({ layout, book }, number, small, face) {
   if (number === null) return null;
   // 絵の位置は綴じ目の側で変わらないので、どちらの側でもよい
-  const art = pagePicture(book.pageAt(number), sheetSlot(layout, 'left'), layout.scale);
+  const art = pagePicture(book.pageAt(number), sheetSlot(layout, 'left'), layout.scale, face);
   return art && { picture: art.picture, size: art.place.size * sheetDpr(layout, small) };
 }
 
@@ -113,13 +120,14 @@ function neededPicture({ layout, book }, number, small) {
  * 受け取った画像は、あとの呼び出しで画像を作ると捨てられる（幅が 0 になる）ことがあるので、持ち続けずにすぐ描く。
  * 絵のあるページの画像は、絵の加工が済んでから作る。まだない画像を get で作る前に drawable で確かめ、
  * false なら work で加工を進める（済んでいないのに作ると、絵のない画像が残ってしまう）。
+ * face は項目のページの姿（itemFace.js の FACE の値。省くと PLAIN）で、同じページでも姿ごとに別の画像になる。
  * @returns {{
  *   get: (source: ImageSource, number: number | null, spineSide: 'left' | 'right',
- *     small?: boolean) => HTMLCanvasElement,
+ *     small?: boolean, face?: string) => HTMLCanvasElement,
  *   keep: (source: ImageSource, number: number | null, spineSide: 'left' | 'right',
- *     small?: boolean) => boolean,
- *   drawable: (source: ImageSource, number: number | null, small?: boolean) => boolean,
- *   work: (source: ImageSource, number: number | null, small?: boolean) => void
+ *     small?: boolean, face?: string) => boolean,
+ *   drawable: (source: ImageSource, number: number | null, small?: boolean, face?: string) => boolean,
+ *   work: (source: ImageSource, number: number | null, small?: boolean, face?: string) => void
  * }} get は画像を返す（なければ作る）。keep は画像があるかを答える（作らない）。drawable は画像をすぐ作れるかを答え、
  *   work はそのための仕事を1つ進める
  */
@@ -202,9 +210,10 @@ export function createPageImages() {
    * 画像の鍵。
    * @param {number | null} number ページ番号（無地は null）
    * @param {'left' | 'right'} spineSide 綴じ目の側
+   * @param {string} face 姿
    * @returns {string} 鍵
    */
-  const keyOf = (number, spineSide) => `${number ?? 'blank'}:${spineSide}`;
+  const keyOf = (number, spineSide, face) => `${number ?? 'blank'}:${spineSide}:${face}`;
 
   return {
     /**
@@ -214,11 +223,12 @@ export function createPageImages() {
      * @param {number | null} number ページ番号（無地は null）
      * @param {'left' | 'right'} spineSide ページのどちら側が綴じ目か
      * @param {boolean} [small] 小さい絵なら true
+     * @param {string} [face] 姿
      * @returns {HTMLCanvasElement} 画像
      */
-    get(source, number, spineSide, small = false) {
+    get(source, number, spineSide, small = false, face = FACE.PLAIN) {
       const store = small ? smalls : fine;
-      const key = keyOf(number, spineSide);
+      const key = keyOf(number, spineSide, face);
       const found = use(source, store, key);
       if (found) return found;
 
@@ -226,7 +236,7 @@ export function createPageImages() {
       const { pageWidth: width, pageHeight: height, mode } = layout;
       const { canvas, ctx } = createSharpSheet(width, height, sheetDpr(layout, small));
       const page = number === null ? BLANK_PAGE : book.pageAt(number);
-      const art = neededPicture(source, number, small);
+      const art = neededPicture(source, number, small, face);
       pages.draw(ctx, {
         slot: sheetSlot(layout, spineSide),
         layout,
@@ -235,6 +245,7 @@ export function createPageImages() {
         writing,
         epilogue,
         pictureImage: art && pictures.get(art.picture, art.size),
+        face,
       });
       // 小さい絵のためだけに加工した絵は、写し終えたら残さない
       if (art && small) pictures.release(art.picture, art.size);
@@ -252,10 +263,11 @@ export function createPageImages() {
      * @param {number | null} number ページ番号（無地は null）
      * @param {'left' | 'right'} spineSide ページのどちら側が綴じ目か
      * @param {boolean} [small] 小さい絵なら true
+     * @param {string} [face] 姿
      * @returns {boolean} 画像があれば true
      */
-    keep(source, number, spineSide, small = false) {
-      return use(source, small ? smalls : fine, keyOf(number, spineSide)) !== undefined;
+    keep(source, number, spineSide, small = false, face = FACE.PLAIN) {
+      return use(source, small ? smalls : fine, keyOf(number, spineSide, face)) !== undefined;
     },
 
     /**
@@ -263,10 +275,11 @@ export function createPageImages() {
      * @param {ImageSource} source 画像を作る条件
      * @param {number | null} number ページ番号（無地は null）
      * @param {boolean} [small] 小さい絵なら true
-     * @returns {boolean} 絵のないページか、絵の加工が済んでいれば true
+     * @param {string} [face] 姿
+     * @returns {boolean} 絵のないページと姿か、絵の加工が済んでいれば true
      */
-    drawable(source, number, small = false) {
-      const art = neededPicture(source, number, small);
+    drawable(source, number, small = false, face = FACE.PLAIN) {
+      const art = neededPicture(source, number, small, face);
       return art === null || pictures.ready(art.picture, art.size);
     },
 
@@ -276,10 +289,11 @@ export function createPageImages() {
      * @param {ImageSource} source 画像を作る条件
      * @param {number | null} number ページ番号（無地は null）
      * @param {boolean} [small] 小さい絵のためなら true
+     * @param {string} [face] 姿
      * @returns {void}
      */
-    work(source, number, small = false) {
-      const art = neededPicture(source, number, small);
+    work(source, number, small = false, face = FACE.PLAIN) {
+      const art = neededPicture(source, number, small, face);
       if (art) pictures.work(art.picture, art.size, !small);
     },
   };
