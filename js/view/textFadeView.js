@@ -11,7 +11,9 @@ import { drawVerticalLines } from './verticalText.js';
 
 /*
  * 重ねた結果は、pageView.js が描く項目のページと同じ見え方にする（amount が 0 なら重ねる前の姿、1 なら重ね終えた姿の
- * 画像と同じ）。番号・見出しの行の数（headingLines）、字の色、縁取りの付け方を pageView.js で変えるときは、ここもそろえる。
+ * 画像と同じ）。ただし、drawing のほかの段階は番号・見出しを上に描き直すので、amount が 0 のとき、番号・見出しの字の端と
+ * 縁取りだけは、重ねる前の画像とわずかに違う。
+ * 番号・見出しの行の数（headingLines）、字の色、縁取りの付け方を pageView.js で変えるときは、ここもそろえる。
  */
 
 /**
@@ -128,7 +130,8 @@ export function createTextFadeView() {
     /**
      * 途中の姿を、面の画像の上に重ねる。画素の座標で呼び、ctx の状態は元に戻す。
      * drawing は、絵だけの姿の画像を amount の濃さで重ねる。ほかの段階は、順に、無地の画像で絵を薄くし、
-     * 番号・見出しを描き直し、文と選択肢の層を amount の濃さで lift だけ上へずらして重ねる。
+     * 番号・見出しを描き直し、文と選択肢の層を amount の濃さで lift だけ上へずらして重ねる（ページの範囲の外へは
+     * はみ出させない）。
      * @param {CanvasRenderingContext2D} ctx 画面の描き先
      * @param {object} target 描くものと場所
      * @param {import('../book/bookState.js').BookState} target.book 本の状態（読むだけ）
@@ -169,6 +172,10 @@ export function createTextFadeView() {
 
       const body = layerOf({ book, number, layout, spineSide, grid, fontLoaded });
       ctx.setTransform(1, 0, 0, 1, 0, 0);
+      // 上へずらした文が、ページの上の端を越えて机の上に出ないようにする
+      ctx.beginPath();
+      ctx.rect(x, y, width, height);
+      ctx.clip();
       ctx.globalAlpha = motion.amount;
       ctx.drawImage(body, x, y - Math.round(motion.lift * scale * dpr));
       ctx.restore();

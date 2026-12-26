@@ -1,5 +1,5 @@
 /**
- * @file 指とマウスの操作を受け取り、紙をめくる操作と本をずらす操作に訳し、ほかの操作（指しおり、角、選択肢、折り目の一覧、説明のメモ、名前を書く）は、それぞれの担当のファイルに任せる。
+ * @file 指とマウスの操作を受け取り、紙をめくる操作と本をずらす操作に訳し、ほかの操作（指しおり、角、選択肢、折り目の一覧、説明のメモ、名前を書く、文を消す・出す）は、それぞれの担当のファイルに任せる。
  */
 
 import { feel } from '../core/feel.js';
@@ -22,6 +22,7 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
 /** @typedef {import('./foldListInput.js').FoldListInput} FoldListInput */
 /** @typedef {import('./foldNoteInput.js').FoldNoteInput} FoldNoteInput */
 /** @typedef {import('./nameInput.js').NameInput} NameInput */
+/** @typedef {import('./textInput.js').TextInput} TextInput */
 
 /**
  * 引いている紙と、引き具合を求めるための値。
@@ -40,6 +41,7 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * @property {Layout} layout 触れたときの配置
  * @property {BookHit | null} hit 触れた所にあるもの（本がなければ null）
  * @property {boolean} shifted 触れたときに本をずらしていたら true
+ * @property {boolean} revealed 触れたことで項目の文が出たなら true（この指では、文を消さない）
  * @property {boolean} moving 触れる前に紙がめくれていたか、本がずれていたら true（動きを終わらせる前の値。
  *   true の指では、名前を書き始めず、選択肢も選ばない）
  * @property {Readonly<TurnPlan> | null} plan 厚みをつかんで決めた、まだ引き始めていない紙。
@@ -48,7 +50,8 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * @property {number} y0 触れた所の縦の位置（px）
  * @property {Array<{ time: number, x: number }>} points 指が通った点（時刻はイベントの timeStamp）
  * @property {Pull | null} pull 引き始めるまでは null
- * @property {FingerGrip | null} grip 指しおり、折り目の一覧、説明のメモの操作を任せているときの口（ほかは null）
+ * @property {FingerGrip | null} grip 指しおり、折り目の一覧、説明のメモ、文を消す・出す操作を任せているときの口
+ *   （ほかは null）
  * @property {CornerGrip | null} corner 角の操作を任せているときの口（ほかは null）
  * @property {ChoiceGrip | null} choice 選択肢の操作を任せているときの口（ほかは null）
  */
@@ -73,7 +76,12 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * - 挟んである指に触れたとき（折り目の一覧と説明のメモの次に優先する）。ただし、本をずらしている間は任せない
  *   （タップは本を元の位置へ戻すだけで、ドラッグは無視する）。
  * - 指を挟み始められる所（BookHit.entry）から、上へ（縦が横より大きく）ドラッグしたとき。
- *   ドラッグとみなしたときに1回だけ決め、途中で変えない。挟めない所なら、離すまで無視する。
+ *   ドラッグとみなしたときに1回だけ決め、途中で変えない。挟み始めないときは、離すまで無視する。
+ * ほかの、縦が横より大きいドラッグは、文を消す・出す操作として textInput.js に任せ、離すまでその指では紙も
+ * 本のずらしも動かさない。任せられない所（textInput.js が決める）なら、離すまで無視する。これも、ドラッグと
+ * みなしたときに1回だけ決める。
+ * 文が出ていないページの短いタップは、textInput.js が文を出し、そのタップではほかのことをしない
+ * （本をずらしている間のタップは、本を元の位置へ戻すだけにする）。
  * 折り目の一覧が開いている間に触れたとき（BookHit.kind が 'list'）は、foldListInput.js に任せ、
  * 同じく、離すまでその指では紙も本のずらしも動かさない。
  * 説明のメモに触れたとき（BookHit.kind が 'note'）は、foldNoteInput.js に任せ、同じく、離すまでその指では
@@ -109,6 +117,7 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * @param {FoldListInput} options.foldListInput 折り目の一覧の操作
  * @param {FoldNoteInput} options.foldNoteInput 説明のメモの操作
  * @param {NameInput} options.nameInput 名前を書く操作
+ * @param {TextInput} options.textInput 文を消す・出す操作
  * @param {() => void} options.revealEpilogue 間を置いている途中と、浮かび上がる途中の巻末の一言を、すぐ全部見せる
  * @param {() => boolean} options.revealText 開いている項目の、出きる前の文をすぐ見せる（出したら true。
  *   紙が動いている間は何もせず false）
@@ -123,7 +132,7 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  */
 export function attachTurnInput({
   canvas, getScene, getTurn, requestDraw, requestPrepare, shift, finishMotion, fingerInput,
-  cornerInput, choiceInput, foldListInput, foldNoteInput, nameInput, revealEpilogue, revealText,
+  cornerInput, choiceInput, foldListInput, foldNoteInput, nameInput, textInput, revealEpilogue, revealText,
 }) {
   /** @type {Finger | null} */
   let finger = null;
@@ -243,24 +252,26 @@ export function attachTurnInput({
 
   /**
    * ドラッグとみなす距離を超えた指を、何の操作にするかを1回だけ決める。指を挟み始められる所から
-   * 上へ動いたら指を挟み、ほかは紙を引く。
+   * 上へ動いたら指を挟み、ほかの縦のドラッグは文を消す・出す操作にし、残りは紙を引く。
    * @param {Finger} active いまの指
    * @param {number} dx 触れた所から横に動いた距離（px）
    * @param {number} dy 触れた所から縦に動いた距離（px）
    * @returns {void}
    */
   function startDrag(active, dx, dy) {
-    const { hit, x0 } = active;
-    if (!hit.entry || dy >= 0 || Math.abs(dy) <= Math.abs(dx)) {
+    const { hit, x0, revealed } = active;
+    if (Math.abs(dy) <= Math.abs(dx)) {
       startPull(active, dx, dy);
       return;
     }
-    active.grip = fingerInput.enter(getScene(), hit, x0);
+    active.grip = hit.entry && dy < 0
+      ? fingerInput.enter(getScene(), hit, x0)
+      : textInput.enter(getScene(), hit, revealed);
     if (!active.grip) ignore(active);
   }
 
   /**
-   * タップを、名前を書き始める操作か、本をずらす操作に訳す。何もしないタップもある。
+   * タップを、名前を書き始める操作か、文を出す操作か、本をずらす操作に訳す。何もしないタップもある。
    * @param {Finger} active タップした指（ignored でなく、引き始めていないもの）
    * @returns {void}
    */
@@ -275,7 +286,7 @@ export function attachTurnInput({
       if (plan) return;
       shift.close();
     } else {
-      if (mode !== 'single') return;
+      if (mode !== 'single' || textInput.tap(getScene(), hit)) return;
       let side = null;
       if (plan) {
         side = 'ahead';
@@ -329,6 +340,7 @@ export function attachTurnInput({
       layout: getScene().layout,
       hit: null,
       shifted: false,
+      revealed: false,
       moving: false,
       plan: null,
       x0: x,
@@ -402,6 +414,7 @@ export function attachTurnInput({
       layout,
       hit,
       shifted,
+      revealed,
       moving,
       plan,
       x0: x,

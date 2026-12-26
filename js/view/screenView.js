@@ -125,8 +125,8 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
  *   prepare: (scene: Scene,
  *     upcoming?: ReadonlyArray<Readonly<import('../book/pageTurn.js').TurnPlan>>) => boolean,
  *   pictureReady: (scene: Scene) => boolean
- * }} draw は画面全体を描き直す（描き残しがあれば true）。prepare は次に使うページの画像の仕事を1つ進める。
- *   pictureReady はいま開いているページの絵の姿の画像があるかを答える
+ * }} draw は画面全体を描き直す（描き残しがあれば true）。prepare は、文の出方の透明な層を作るか、次に使う
+ *   ページの画像の仕事を、1つ進める。pictureReady はいま開いているページの絵の姿の画像があるかを答える
  */
 export function createScreenView(canvas) {
   const ctx = canvas.getContext('2d');

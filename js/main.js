@@ -24,6 +24,7 @@ import { createFingerInput } from './input/fingerInput.js';
 import { createFoldListInput } from './input/foldListInput.js';
 import { createFoldNoteInput } from './input/foldNoteInput.js';
 import { createNameInput } from './input/nameInput.js';
+import { createTextInput } from './input/textInput.js';
 import { attachTurnInput } from './input/turnInput.js';
 import { loadBookFont } from './view/bookFont.js';
 import { createBookShift } from './view/bookShift.js';
@@ -241,6 +242,31 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
   }
 
   /**
+   * 下へ払ったときと、文を出すタップのときに、開いている項目の文を出す。紙が動いている間は何もしない。
+   * @returns {boolean} 文の出方の段階が変わったら true
+   */
+  function showText() {
+    if (turn?.active || !textFade.show()) return false;
+    // このあとすぐ紙を引き始めると step では足せないので、ここで足す
+    addShown();
+    loop.request();
+    return true;
+  }
+
+  /**
+   * 上へ払ったときに、開いている項目の文を消し始める。紙が動いている間は何もしない。
+   * @returns {boolean} 文の出方の段階が変わったら true
+   */
+  function hideText() {
+    if (turn?.active || !textFade.hide()) return false;
+    // 別のポインタを載せたマウスの薄い線は、押している間は調べ直されず、線の描画は文の有無を見ないので、
+    // ここで消す。文が出きって紙面が止まれば、step の refresh で戻る
+    choiceInput.reset();
+    loop.request();
+    return true;
+  }
+
+  /**
    * 開いている項目の文が見え始めていて、浮いている紙がなければ、その項目を、文を表示した項目に足す。
    * 見開きの文はいつも見えていて、右（文）と左（絵）のどちらを読んでいることになっていても、同じ項目を開いている。
    * 紙が止まるたび（step と finishMotion）と、触れて文を出したときに呼ぶ。紙が止まったときは、arriveText の
@@ -385,6 +411,8 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     wait: loop.wait,
   });
 
+  const textInput = createTextInput({ showText, hideText });
+
   const input = attachTurnInput({
     canvas,
     getScene: scene,
@@ -399,6 +427,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     foldListInput,
     foldNoteInput,
     nameInput,
+    textInput,
     revealEpilogue,
     revealText,
   });

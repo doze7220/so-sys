@@ -100,6 +100,10 @@ export const FEEL_ITEMS = Object.freeze([
   { key: 'textTime', label: '文が浮かび上がる秒数（0ですぐ）', unit: '秒', initial: 0.4, min: 0, max: 2, step: 0.05 },
   { key: 'pictureDim', label: '文を重ねたときの、絵の濃さ', unit: '', initial: 0.5, min: 0, max: 1, step: 0.05 },
   { key: 'pictureTime', label: '絵が紙に見えてくるまでの秒数（0なら、めくれてくるときから見える）', unit: '秒', initial: 0, min: 0, max: 2, step: 0.1 },
+  // mm は紙面の長さ
+  { key: 'swipeShift', label: '払ったときに、文が動く大きさ', unit: 'mm', initial: 4, min: 0, max: 20, step: 1 },
+  { key: 'swipeTime', label: '払ったときに、文が消える・現れる秒数', unit: '秒', initial: 0.2, min: 0, max: 1, step: 0.05 },
+  { key: 'swipeStart', label: '上下に払ったとみなす距離', unit: 'px', initial: 30, min: 10, max: 100, step: 5 },
   { key: 'riffleNear', label: '選択肢と、名前を書いたあとに、隣へ1枚めくる秒数', unit: '秒', initial: 0.52, min: 0.2, max: 1.5, step: 0.02 },
   { key: 'riffleFull', label: '選択肢と、名前を書いたあとに、いちばん遠くへめくる秒数', unit: '秒', initial: 1.3, min: 0.5, max: 3, step: 0.05 },
   { key: 'riffleFar', label: 'いちばん長い秒数になる距離', unit: '枚', initial: 30, min: 5, max: 100, step: 5 },
