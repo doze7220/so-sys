@@ -8,6 +8,7 @@ import { createBookMemory } from './book/bookMemory.js';
 import { createBookRecord, renewedRecord } from './book/bookRecord.js';
 import { createBookState } from './book/bookState.js';
 import { createPageTurn } from './book/pageTurn.js';
+import { createShownItems } from './book/shownItems.js';
 import { feel } from './core/feel.js';
 import { createLoop } from './core/loop.js';
 import { PAGE_KIND } from './core/pageKind.js';
@@ -15,6 +16,7 @@ import { PAGE_GRID } from './core/pageSpec.js';
 import { createFreshRng } from './core/rng.js';
 import { loadBook } from './data/bookLoader.js';
 import { bindBook, numberOfItem, pageOfNumber, pageOfTarget } from './data/bookPages.js';
+import { storyStart } from './data/itemFormat.js';
 import { cleanOwnerName } from './data/ownerName.js';
 import { createChoiceInput } from './input/choiceInput.js';
 import { createCornerInput } from './input/cornerInput.js';
@@ -79,6 +81,8 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
   let folds = null;
   /** いまの本の冒険の記憶。book と組で作り替える（本を読み込む前は null） */
   let memory = null;
+  /** いまの本の、今回の冒険で文を表示した項目。book と組で作り替える（本を読み込む前は null） */
+  let shownItems = null;
   /**
    * いまの本の、読み込んだままのデータ、持ち主の名前の並びの本（bindBook の結果。book と組で作り替える）、
    * 端末の記録の口、持ち主の名前（本を読み込む前は null）。
@@ -184,6 +188,18 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
   }
 
   /**
+   * 見開きで項目を開いていて、浮いている紙がなければ、その項目を、文を表示した項目に足す。
+   * 見開きの右（文）と左（絵）のどちらを読んでいることになっていても、同じ項目を開いている。
+   * 紙が止まるたび（step と finishMotion）に呼ぶ。
+   * @returns {void}
+   */
+  function addShown() {
+    if (!book || book.closed !== null || turn.active || layout.mode !== 'spread') return;
+    const page = book.pageAt(book.current);
+    if (page.type === PAGE_KIND.ITEM || page.type === PAGE_KIND.PICTURE) shownItems.add(page.id);
+  }
+
+  /**
    * 紙と本と指と角と折り目の一覧と説明のメモと巻末の一言の動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
    * （めくり終えた紙の位置は、ずらしていないときの位置と同じなので、絵は飛ばない）。
    * @param {number} dt 進める秒数
@@ -196,6 +212,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     const turning = turn?.advance(dt) ?? false;
     if (book?.current !== page) shift.reset();
     requestNameFont();
+    addShown();
     arriveEpilogue();
     const shifting = shift.advance(dt);
     const sliding = slide.advance(dt);
@@ -274,6 +291,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     // 記憶が変わると、その onChange がその場で記録に書く
     onChoose: (page, index) => {
       const renewed = memory.choose(book.pageAt(page), index);
+      if (renewed) shownItems.restart(storyStart(current.data.items));
       reportMemory();
       if (epilogue.decide(memory.snapshot.epilogue, renewed)) loop.request();
     },
@@ -329,6 +347,8 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     nameInput.hurry();
     const page = book?.current;
     const finished = turn?.finish() ?? false;
+    // このあとすぐ紙を引き始めると step では足せないので、止まったここで足す
+    addShown();
     const shifted = book?.current !== page ? shift.reset() : shift.finish();
     const slid = slide.finish();
     const peeked = peek.finish();
@@ -376,19 +396,28 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     const source = saved ?? record.saved;
     const owner = source.owner ?? '';
     /**
-     * この回に作った本の状態と持ち主の名前と冒険の記憶を、記録に書く。項目を持たない本の記録には、記憶を書かない。
+     * この回に作った本の状態と持ち主の名前と冒険の記憶と文を表示した項目を、記録に書く。
+     * 項目を持たない本の記録には、記憶も文を表示した項目も書かない。
      * main.js の変数を後から読むと、本を切り替えたときに別の本の状態を書くので、この回に作った組を渡す。
      * @returns {void}
      */
-    const save = () => record.save(nextBook, nextFolds, owner, data.items && nextMemory.snapshot);
+    const save = () => record.save(
+      nextBook,
+      nextFolds,
+      owner,
+      data.items && nextMemory.snapshot,
+      data.items && nextShown.snapshot,
+    );
     const bound = bindBook(data, owner);
     const nextBook = createBookState(bound, { resume: source.page, onChange: save });
     const nextFolds = createBookFolds(nextBook.pageCount, source, save);
     const nextMemory = createBookMemory(data.items, source.memory, save);
+    const nextShown = createShownItems(source.shown, save);
     current = { data, bound, record, owner };
     book = nextBook;
     folds = nextFolds;
     memory = nextMemory;
+    shownItems = nextShown;
     epilogue.reset(nextMemory.snapshot.epilogue);
     fingers = createBookFingers(book);
     turn = createPageTurn(book, fingers, createFreshRng());

@@ -15,9 +15,10 @@ import { paperOf, totalSheets } from './sheetOrder.js';
 /** @typedef {import('../data/itemFormat.js').Item} Item */
 
 /*
- * 記録は、本1冊につき1つ。名前は 'book:<本の id>'、形は { v, page, folds, creases, explained, owner?, memory? }。
+ * 記録は、本1冊につき1つ。名前は 'book:<本の id>'、形は { v, page, folds, creases, explained, owner?, memory?, shown? }。
  * owner は本の持ち主の名前で、名前がないときは項目そのものを持たない。
  * memory は冒険の記憶（bookMemory.js の SavedMemory の形）で、項目を持たない本の記録には書かない。
+ * shown は今回の冒険で文を表示した項目の ID の並び（shownItems.js）で、1つもないときと、項目を持たない本の記録には書かない。
  * 版の決まり：後から項目を足すときは、版を変えず、ない項目は最初の値とする。
  * ただし、記録があるのに memory がないときは、場面（place）を分からない（null）とする。
  * 今ある項目の意味を変えるときだけ、版を上げる。
@@ -36,18 +37,21 @@ const FIRST_VERSION = 1;
 
 /**
  * 検査を通した記録。folds・creases・explained は、そのまま createBookFolds に渡せる。
- * @typedef {SavedFolds & { page: number | null, owner?: string, memory?: SavedMemory }} SavedRecord
+ * @typedef {SavedFolds & { page: number | null, owner?: string, memory?: SavedMemory,
+ *   shown?: ReadonlyArray<string> }} SavedRecord
  *   page は、次に表紙をめくると開くページ（BookState の resume）。続きのページがなければ null
  *   （最初に開くページは、本によって違うので bookState.js が決める）。
  *   owner は、そろえた持ち主の名前（cleanOwnerName の結果）。名前がなければ持たない。
- *   memory は、冒険の記憶。本の項目を渡さずに読んだ記録は持たない
+ *   memory は、冒険の記憶。本の項目を渡さずに読んだ記録は持たない。
+ *   shown は、今回の冒険で文を表示した、本にある項目の ID（重なりなし）。1つもなければ持たない
  */
 
 /**
  * 本1冊の記録の口。
  * @typedef {object} BookRecord
  * @property {Readonly<SavedRecord>} saved 作るときに読んで検査した記録（save しても変わらない）
- * @property {(book: BookState, folds: BookFolds, owner?: string, memory?: SavedMemory) => void} save いまの状態を記録の形にして書く
+ * @property {(book: BookState, folds: BookFolds, owner?: string, memory?: SavedMemory,
+ *   shown?: ReadonlyArray<string>) => void} save いまの状態を記録の形にして書く
  * @property {() => void} remove この本の記録を消す
  */
 
@@ -56,7 +60,7 @@ const FIRST_VERSION = 1;
  * id が空の本では、読まず、書かず、消さない。
  * @param {string} id 本の識別子
  * @param {number} pageCount 本のページ数
- * @param {ReadonlyArray<Item>} [items] 本の項目。省くと（items を持たない本は undefined）、saved は memory を持たない
+ * @param {ReadonlyArray<Item>} [items] 本の項目。省くと（items を持たない本は undefined）、saved は memory と shown を持たない
  * @returns {BookRecord} 記録の口
  */
 export function createBookRecord(id, pageCount, items) {
@@ -73,9 +77,11 @@ export function createBookRecord(id, pageCount, items) {
      * @param {string} [owner] そろえた持ち主の名前。記録全体を書き直すので、名前があれば毎回渡す（省くか空の文字列なら、端末の名前は消える）
      * @param {SavedMemory} [memory] 冒険の記憶（BookMemory の snapshot）。省くと書かない。
      *   記録全体を書き直すので、項目を持つ本では毎回渡す（省くと、端末の記憶は消える）
+     * @param {ReadonlyArray<string>} [shown] 今回の冒険で文を表示した項目の ID（ShownItems の snapshot）。
+     *   省くか空なら書かない。記録全体を書き直すので、項目を持つ本では毎回渡す
      * @returns {void}
      */
-    save(book, folds, owner = '', memory) {
+    save(book, folds, owner = '', memory, shown = []) {
       if (key === null) return;
       writeStored(key, {
         v: VERSION,
@@ -85,6 +91,7 @@ export function createBookRecord(id, pageCount, items) {
         explained: folds.explained,
         ...(owner === '' ? {} : { owner }),
         ...(memory === undefined ? {} : { memory }),
+        ...(shown.length === 0 ? {} : { shown }),
       });
     },
 
@@ -101,6 +108,7 @@ export function createBookRecord(id, pageCount, items) {
 /**
  * 持ち主の名前を違う名前にしたときの記録の値を作る。端末には書かない。
  * 名前と、説明を出したかと、渡された記憶だけを引き継ぎ、続きのページはなし（null）、折り目とシワは空にする。
+ * 文を表示した項目（shown）は引き継がない。
  * @param {string} owner そろえた持ち主の名前（cleanOwnerName の結果）。空の文字列は名前なし
  * @param {boolean} explained 折り目の説明を出したか
  * @param {SavedMemory} [memory] 引き継ぐ記憶（BookMemory の renewed()）。省くと持たない
@@ -122,7 +130,7 @@ export function renewedRecord(owner, explained, memory) {
  * ほかの版の値は、記録がないものとする。
  * @param {unknown} raw 端末から読んだ値（なければ null）
  * @param {number} pageCount 本のページ数
- * @param {ReadonlyArray<Item>} [items] 本の項目。省くと memory を持たせない
+ * @param {ReadonlyArray<Item>} [items] 本の項目。省くと memory と shown を持たせない
  * @returns {Readonly<SavedRecord>} 凍結した記録（使えない値は、最初の値に置き換える）
  */
 function parseRecord(raw, pageCount, items) {
@@ -132,6 +140,8 @@ function parseRecord(raw, pageCount, items) {
   const { explained, owner } = record;
   // ページ番号を持つ項目は、番号の意味が同じ版からだけ読む
   const { page, folds, creases } = version === VERSION ? record : {};
+  // shown は版 2 で足した項目なので、版 1 の記録からは読まない
+  const shown = parseShown(version === VERSION ? record.shown : undefined, items);
   // そろえ直して変わる名前は、壊れた値として使わない
   const named = typeof owner === 'string' && owner !== '' && cleanOwnerName(owner) === owner;
 
@@ -154,7 +164,20 @@ function parseRecord(raw, pageCount, items) {
     explained: explained === true,
     ...(named ? { owner } : {}),
     ...(items === undefined ? {} : { memory: parseMemory(found, record.memory, items) }),
+    ...(shown.length === 0 ? {} : { shown }),
   });
+}
+
+/**
+ * 読んだ、文を表示した項目の並びを検査する。本にない ID、文字列でない値、重なりは捨てる。
+ * @param {unknown} raw 記録の shown の値
+ * @param {ReadonlyArray<Item>} [items] 本の項目。省くと、何も残さない
+ * @returns {ReadonlyArray<string>} 凍結した並び（並びでない値は空）
+ */
+function parseShown(raw, items = []) {
+  const known = new Set(items.map((item) => item.id));
+  const ids = Array.isArray(raw) ? raw.filter((id) => known.has(id)) : [];
+  return Object.freeze([...new Set(ids)]);
 }
 
 /**

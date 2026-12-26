@@ -552,3 +552,67 @@ test('版 1 を読んでも書き換えず、状態を変えて書いたあと�
     });
   });
 });
+
+/**
+ * 版を指定した記録に指定の項目を載せて置き、項目を持つ本の記録を読む。
+ * @param {object} fields 記録の項目（版 v を含む）
+ * @returns {Readonly<import('../../js/book/bookRecord.js').SavedRecord>} 読んだ記録
+ */
+function readShownRecord(fields) {
+  let saved;
+  withStorage((storage) => {
+    storage.data.set('so-sys:book:kari', JSON.stringify(fields));
+    ({ saved } = openItemRecord());
+  });
+  return saved;
+}
+
+test('文を表示した項目は、書いて読むと同じになる', () => {
+  withStorage((storage) => {
+    const record = openItemRecord();
+    const book = createBookState(makeItemBook());
+    const folds = createBookFolds(makeItemBook().pages.length, record.saved, () => {});
+    record.save(book, folds, '', record.saved.memory, ['a', 'start']);
+    assert.deepStrictEqual(JSON.parse(storage.data.get('so-sys:book:kari')).shown, ['a', 'start']);
+    assert.deepStrictEqual(openItemRecord().saved.shown, ['a', 'start']);
+  });
+});
+
+test('文を表示した項目が1つもなければ、書く形にも読んだ記録にも shown がない', () => {
+  withStorage((storage) => {
+    const record = openItemRecord();
+    const book = createBookState(makeItemBook());
+    const folds = createBookFolds(makeItemBook().pages.length, record.saved, () => {});
+    record.save(book, folds, '', record.saved.memory, []);
+    assert.equal('shown' in JSON.parse(storage.data.get('so-sys:book:kari')), false);
+    assert.equal('shown' in openItemRecord().saved, false);
+  });
+});
+
+test('shown のない古い記録は、版 1 でも版 2 でも、shown がない', () => {
+  for (const v of [1, 2]) {
+    assert.equal('shown' in readShownRecord({ v, explained: true }), false, `${v}`);
+  }
+});
+
+test('shown は、本にある ID の文字列だけを、重なりなしで読む', () => {
+  const read = (shown) => readShownRecord({ v: 2, shown });
+  assert.deepStrictEqual(read(['a', 'nai', 1, null, {}, ['end'], '', 'a', 'end']).shown, ['a', 'end']);
+  for (const shown of [null, 'a', 1, {}, [], ['nai'], [1]]) {
+    assert.equal('shown' in read(shown), false, JSON.stringify(shown));
+  }
+});
+
+test('名前を変えたときの記録には、shown がない', () => {
+  assert.equal('shown' in renewedRecord('たろう', true, UNKNOWN), false);
+});
+
+test('項目のない本には、shown を書かず、読まない', () => {
+  withStorage((storage) => {
+    storage.data.set('so-sys:book:kari', JSON.stringify({ v: 2, shown: ['a'] }));
+    const record = createBookRecord('kari', 6);
+    assert.equal('shown' in record.saved, false);
+    record.save(createBookState(makeBook(6)), createBookFolds(6, record.saved, () => {}));
+    assert.equal('shown' in JSON.parse(storage.data.get('so-sys:book:kari')), false);
+  });
+});
