@@ -10,6 +10,7 @@
 import { startBook } from '../js/main.js';
 import { createBenchPanel } from './benchPanel.js';
 import { createFeelPanel } from './feelPanel.js';
+import { createMemoryPanel } from './memoryPanel.js';
 import { createSlowestFrame } from './slowestFrame.js';
 
 /** 切り替えられる本（場所は bench.html から見た相対パス）。先頭の本を最初に開く */
@@ -29,6 +30,9 @@ const slowestFrameOutput = document.createElement('output');
 slowestFrameOutput.textContent = 'まだ';
 
 const slowestFrame = createSlowestFrame();
+
+/** 冒険の記憶の表示。本を読み込むと onMemory で書き換わるので、描いた回数と同じく起動の前に用意する */
+const memoryPanel = createMemoryPanel();
 
 /**
  * 選ぶ欄を作る。
@@ -117,6 +121,16 @@ const ITEMS = [
     },
   },
   {
+    label: '冒険の記憶',
+    /**
+     * 冒険の記憶の表示を返す。文字は onMemory で書き換わる。
+     * @returns {HTMLElement} 記憶の表示
+     */
+    build() {
+      return memoryPanel.element;
+    },
+  },
+  {
     label: '描いた回数',
     /**
      * 描いた回数の表示を返す。文字は onDraw で書き換わる。
@@ -159,6 +173,7 @@ const engine = startBook({
       slowestFrameOutput.textContent = `${slowestFrame.length.toFixed(1)} ミリ秒`;
     }
   },
+  onMemory: memoryPanel.show,
 });
 
 const panel = createBenchPanel();

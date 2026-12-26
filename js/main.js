@@ -13,7 +13,7 @@ import { PAGE_KIND } from './core/pageKind.js';
 import { PAGE_GRID } from './core/pageSpec.js';
 import { createFreshRng } from './core/rng.js';
 import { loadBook } from './data/bookLoader.js';
-import { bindBook, pageOfNumber, pageOfTarget } from './data/bookPages.js';
+import { bindBook, numberOfItem, pageOfNumber, pageOfTarget } from './data/bookPages.js';
 import { cleanOwnerName } from './data/ownerName.js';
 import { createChoiceInput } from './input/choiceInput.js';
 import { createCornerInput } from './input/cornerInput.js';
@@ -60,9 +60,13 @@ import { createScreenView } from './view/screenView.js';
  * @param {string} options.bookDir 本のフォルダの場所（末尾の '/' はあってもなくてもよい。HTML から見た相対パスでよい）
  * @param {(count: number, frame: DrawnFrame) => void} [options.onDraw] 1回描き終えるたびに、
  *   描いた回数の累計と、そのコマの情報を渡して呼ぶ
+ * @param {(memory: import('./book/bookMemory.js').SavedMemory,
+ *   numberOf: (id: string) => number | null) => void} [options.onMemory] 本の状態を作り直したあと
+ *   （本の切り替え、名前の書き直し、記録を消したとき）と、選択肢を選んだあとに毎回呼ぶ。
+ *   冒険の記憶と、いまの並びでの項目の番号を返す関数（本にない ID は null）を渡す
  * @returns {Engine} 操作の口
  */
-export function startBook({ canvas, bookDir, onDraw }) {
+export function startBook({ canvas, bookDir, onDraw, onMemory }) {
   let layout = computeLayout(readScreen());
   let book = null;
   /** いまの本のめくりの状態。book と組で作り替える（本を読み込む前は null） */
@@ -177,6 +181,15 @@ export function startBook({ canvas, bookDir, onDraw }) {
     onDraw?.(count, { length, turnId: frameTurnId });
   }
 
+  /**
+   * いまの本の冒険の記憶を、外へ渡す。
+   * @returns {void}
+   */
+  function reportMemory() {
+    const { bound } = current;
+    onMemory?.(memory.snapshot, (id) => numberOfItem(bound, id));
+  }
+
   const loop = createLoop({
     step,
     draw: () => screen.draw(scene()),
@@ -222,6 +235,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
     // 記憶が変わると、その onChange がその場で記録に書く
     onChoose: (page, index) => {
       memory.choose(book.pageAt(page), index);
+      reportMemory();
     },
     mark,
     isPressing: () => input.isPressing(),
@@ -333,6 +347,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
     memory = nextMemory;
     fingers = createBookFingers(book);
     turn = createPageTurn(book, fingers, createFreshRng());
+    reportMemory();
   }
 
   /**
