@@ -19,6 +19,8 @@ import { isPlainObject } from './plainObject.js';
  * @property {string|null} [title] 表紙と扉に書く題名（COVER と TITLE のページだけ。裏表紙と、題名がない本では null）
  * @property {string} [ownerLabel] 名前の欄に添える言葉（TITLE のページだけ）
  * @property {string} [owner] 持ち主の名前（TITLE のページだけ。名前がなければ空の文字列）
+ * @property {{[kind: string]: string[][]}} [epilogue] 巻末の一言の、種類（EPILOGUE の値）ごとの行。書いた種類の鍵だけを持つ
+ *   （EPILOGUE のページだけ。data/itemLayout.js が決める）
  * @property {string|null} [leather] 革の色 '#rrggbb'（COVER のページだけ。null は標準の色）
  */
 

@@ -13,7 +13,7 @@
 /**
  * ページの種類の名前。
  * 本のファイルの pages に書けるのは NUMBER と TEXT の2つ。ITEM は pages には書けず、本のファイルの items から作る。
- * TITLE と BLANK と ENDPAPER と COVER はエンジンの中だけで使う
+ * TITLE と EPILOGUE と BLANK と ENDPAPER と COVER はエンジンの中だけで使う
  * （本のファイルの pages に "type": "item" や "type": "cover" と書いても、知らない種類とする）。
  * @readonly
  * @enum {string}
@@ -27,6 +27,8 @@ export const PAGE_KIND = Object.freeze({
   ITEM: 'item',
   /** 扉（題名と、持ち主の名前の欄） */
   TITLE: 'title',
+  /** 巻末の裏（巻末の一言を持つページ） */
+  EPILOGUE: 'epilogue',
   /** 白いページ */
   BLANK: 'blank',
   /** 見返し */

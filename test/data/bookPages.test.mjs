@@ -5,8 +5,9 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { bindBook, pageOfNumber, pageOfTarget } from '../../js/data/bookPages.js';
+import { bindBook, numberOfItem, pageOfNumber, pageOfTarget } from '../../js/data/bookPages.js';
 import { parseBook } from '../../js/data/bookFormat.js';
+import { layoutEpilogue } from '../../js/data/itemLayout.js';
 import { spreadOf } from '../../js/data/pageOrder.js';
 import { toKanjiNumber } from '../../js/core/kanjiCount.js';
 
@@ -197,4 +198,60 @@ test('『消えない火の洞窟』は、選択肢だけをたどって、結�
     assert.ok(reached.has(death), `death に着かない（名前: ${owner}）`);
     assert.ok(nextPages(death).includes(pageOfTarget(bound, 'start')), `death から戻れない（名前: ${owner}）`);
   }
+});
+
+/** 作り物の巻末の一言 */
+const EPILOGUES = { kept: '守った人への一言', broken: '破った人への\n一言' };
+
+test('一言のある本の巻末の紙は、白と、一言の行を持つ裏のページになる', () => {
+  const book = makeBook(3, { ...OWNED, epilogue: EPILOGUES });
+  assert.deepEqual(types(book).slice(-2), ['blank', 'epilogue']);
+  const expected = { kept: layoutEpilogue(EPILOGUES.kept), broken: layoutEpilogue(EPILOGUES.broken) };
+  assert.deepEqual(book.pages.at(-1).epilogue, expected);
+  assert.deepEqual(bindBook(book, 'あかり').pages.at(-1).epilogue, expected);
+  assert.equal(pageOfTarget(book, '巻末'), book.pages.length);
+});
+
+test('一言が片方だけの本は、書いた種類の行だけを持つ', () => {
+  for (const [kind, text] of Object.entries(EPILOGUES)) {
+    const book = makeBook(2, { ...OWNED, epilogue: { [kind]: text } });
+    assert.deepEqual(book.pages.at(-1), { type: 'epilogue', epilogue: { [kind]: layoutEpilogue(text) } });
+  }
+});
+
+test('持ち主の欄のない本は、一言があっても、項目（奇数なら白）だけになる', () => {
+  for (const count of [0, 2, 3]) {
+    assert.deepEqual(makeBook(count, { epilogue: EPILOGUES }).pages, makeBook(count).pages);
+  }
+});
+
+test('紙の枚数と、巻末の裏より前の並びは、一言の有無で変わらない', () => {
+  for (const count of [0, 2, 3, 12]) {
+    for (const owner of ['', 'あかり']) {
+      const plain = bindBook(makeBook(count, OWNED), owner);
+      const written = bindBook(makeBook(count, { ...OWNED, epilogue: EPILOGUES }), owner);
+      assert.equal(written.pages.length, plain.pages.length);
+      assert.deepEqual(written.pages.slice(0, -1), plain.pages.slice(0, -1));
+    }
+  }
+});
+
+test('項目の番号は、どの名前の並びでも、その番号のページの項目と合う', () => {
+  for (const overrides of [{}, OWNED]) {
+    const book = makeBook(12, overrides);
+    for (const owner of ['', 'あかり', '山田太郎', 'Alice']) {
+      const bound = bindBook(book, owner);
+      for (const { id } of book.items) {
+        const page = pageOfNumber(bound, numberOfItem(bound, id));
+        assert.equal(bound.pages[page - 1].id, id, `名前: ${owner}`);
+      }
+    }
+  }
+});
+
+test('ない ID と、項目のない本の項目の番号は null になる', () => {
+  assert.equal(numberOfItem(makeBook(3, OWNED), 'unknown'), null);
+  assert.equal(numberOfItem(makeBook(0, OWNED), 'item0'), null);
+  const { book } = parseBook({ id: 'test', pages: [] });
+  assert.equal(numberOfItem(book, 'item0'), null);
 });
