@@ -4,6 +4,7 @@
 
 import { createBookFingers } from './book/bookFingers.js';
 import { createBookFolds } from './book/bookFolds.js';
+import { createBookMemory } from './book/bookMemory.js';
 import { createBookRecord, renewedRecord } from './book/bookRecord.js';
 import { createBookState } from './book/bookState.js';
 import { createPageTurn } from './book/pageTurn.js';
@@ -70,6 +71,8 @@ export function startBook({ canvas, bookDir, onDraw }) {
   let fingers = null;
   /** いまの本の折り目とシワ。book と組で作り替える（本を読み込む前は null） */
   let folds = null;
+  /** いまの本の冒険の記憶。book と組で作り替える（本を読み込む前は null） */
+  let memory = null;
   /**
    * いまの本の、読み込んだままのデータ、持ち主の名前の並びの本（bindBook の結果。book と組で作り替える）、
    * 端末の記録の口、持ち主の名前（本を読み込む前は null）。
@@ -216,6 +219,10 @@ export function startBook({ canvas, bookDir, onDraw }) {
     getBook: () => book,
     getTurn: () => turn,
     pageOf: (to) => (current ? pageOfTarget(current.bound, to) : null),
+    // 記憶が変わると、その onChange がその場で記録に書く
+    onChoose: (page, index) => {
+      memory.choose(book.pageAt(page), index);
+    },
     mark,
     isPressing: () => input.isPressing(),
     requestDraw: loop.request,
@@ -307,28 +314,30 @@ export function startBook({ canvas, bookDir, onDraw }) {
   function setBook(data, saved) {
     nameInput.reset();
     foldNoteInput.reset();
-    const record = createBookRecord(data.id, data.pages.length);
+    const record = createBookRecord(data.id, data.pages.length, data.items);
     const source = saved ?? record.saved;
     const owner = source.owner ?? '';
     /**
-     * この回に作った本の状態と持ち主の名前を、記録に書く。
+     * この回に作った本の状態と持ち主の名前と冒険の記憶を、記録に書く。項目を持たない本の記録には、記憶を書かない。
      * main.js の変数を後から読むと、本を切り替えたときに別の本の状態を書くので、この回に作った組を渡す。
      * @returns {void}
      */
-    const save = () => record.save(nextBook, nextFolds, owner);
+    const save = () => record.save(nextBook, nextFolds, owner, data.items && nextMemory.snapshot);
     const bound = bindBook(data, owner);
     const nextBook = createBookState(bound, { resume: source.page, onChange: save });
     const nextFolds = createBookFolds(nextBook.pageCount, source, save);
+    const nextMemory = createBookMemory(data.items, source.memory, save);
     current = { data, bound, record, owner };
     book = nextBook;
     folds = nextFolds;
+    memory = nextMemory;
     fingers = createBookFingers(book);
     turn = createPageTurn(book, fingers, createFreshRng());
   }
 
   /**
    * 書かれた字を持ち主の名前にそろえ、違う名前なら、その名前の本に作り直して、読んでいたページ（扉）を開く。
-   * 折り目、シワ、指はなくなる。名前は、扉を開いたときの記録に残る。
+   * 折り目、シワ、指はなくなり、冒険の記憶は BookMemory の renewed() の値になる。名前は、扉を開いたときの記録に残る。
    * @param {string} text 入力欄に書かれた字
    * @returns {number | null} 最初の項目のページ番号。そろえた名前が空か、いまと同じで、何も変えなければ null
    */
@@ -339,7 +348,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
     const { data } = current;
     endTurn();
     const reading = book.current;
-    setBook(data, renewedRecord(owner, folds.explained));
+    setBook(data, renewedRecord(owner, folds.explained, memory.renewed()));
     book.goTo(reading);
     return pageOfNumber(data, 1);
   }
@@ -398,7 +407,7 @@ export function startBook({ canvas, bookDir, onDraw }) {
 
     /**
      * いまの本の端末の記録を消し、同じ本のデータから状態を作り直す。指はすべて抜け、折り目とシワが
-     * なくなり、閉じた表紙に戻る。本を読み込む前は何もしない。
+     * なくなり、冒険の記憶は最初の値になり、閉じた表紙に戻る。本を読み込む前は何もしない。
      * 順は、endTurn、記録を消す、setBook にする。先に消すと、途中のめくりを終わらせたときに書き戻される。
      * 消したあとも前の状態が変われば書くので、setBook で必ず作り直す。
      * @returns {void}

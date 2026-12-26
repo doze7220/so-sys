@@ -1,5 +1,5 @@
 /**
- * @file 選択肢の操作（押す・マウスを載せる・選ぶ）を、薄い線の変更と、行き先までのめくりに訳す。
+ * @file 選択肢の操作（押す・マウスを載せる・選ぶ）を、薄い線の変更、行き先までのめくり、選んだ知らせに訳す。
  */
 
 import { openSheets } from '../book/sheetOrder.js';
@@ -42,6 +42,8 @@ import { hitBook } from '../view/bookHit.js';
  * @param {() => BookState | null} options.getBook いまの本の状態を返す（本がない間は null）
  * @param {() => PageTurn | null} options.getTurn いまの本のめくりの状態を返す（本がない間は null）
  * @param {(to: string) => number | null} options.pageOf 選択肢の行き先のページ番号を返す（行き先がなければ null）
+ * @param {(page: number, index: number) => void} options.onChoose 選択肢を選んだときに1回呼ぶ。page は選択肢のある
+ *   ページ番号、index はそのページの何番目か。行き先へ移れるときだけ呼び、紙が動くかどうかは問わない
  * @param {ChoiceMark} options.mark 薄い線の状態（ここから出し消しする）
  * @param {() => boolean} options.isPressing キャンバスに指かマウスのボタンを置いていれば true を返す
  * @param {() => void} options.requestDraw 描き直しを頼む（紙かページか線が変わったときに呼ぶ）
@@ -49,7 +51,7 @@ import { hitBook } from '../view/bookHit.js';
  * @returns {ChoiceInput} 操作の口
  */
 export function createChoiceInput({
-  getScene, getBook, getTurn, pageOf, mark, isPressing, requestDraw, requestPrepare,
+  getScene, getBook, getTurn, pageOf, onChoose, mark, isPressing, requestDraw, requestPrepare,
 }) {
   /** @type {Readonly<TurnPlan> | null} 線を出している選択肢の行き先までの計画 */
   let plan = null;
@@ -104,20 +106,18 @@ export function createChoiceInput({
 
   /**
    * 選択肢を選ぶ。行き先まで続けてめくる。行き先がいま開いている所にあれば、紙は動かさず、
-   * 読んでいるページだけを移す。行き先がなければ何もしない。
-   * @param {string} to 行き先の項目の ID か、ENDING
+   * 読んでいるページだけを移す。順は、行き先があるかを調べる、めくりを始める、onChoose を呼ぶ、ページを移す。
+   * 行き先がないときと、めくりを始められないときは、何もしない（選んだことにしない）。
+   * @param {ChoiceHit} choice 選んだ選択肢
    * @param {Readonly<TurnPlan> | null} next 触れたときに決めた、行き先までの計画
    * @returns {void}
    */
-  function choose(to, next) {
-    let changed = false;
-    if (next) {
-      changed = getTurn().riffle(next);
-    } else {
-      const page = pageOf(to);
-      if (page !== null) changed = Boolean(getBook()?.goTo(page));
-    }
-    if (changed) requestDraw();
+  function choose({ page, index, to }, next) {
+    const target = pageOf(to);
+    if (target === null) return;
+    if (next && !getTurn().riffle(next)) return;
+    onChoose(page, index);
+    if (next || getBook()?.goTo(target)) requestDraw();
   }
 
   return {
@@ -154,7 +154,7 @@ export function createChoiceInput({
         release(moved) {
           const next = plan;
           if (clear()) requestDraw();
-          if (moved <= feel.dragStart) choose(choice.to, next);
+          if (moved <= feel.dragStart) choose(choice, next);
         },
 
         /**
