@@ -1,5 +1,5 @@
 /**
- * @file 項目の番号・本文・選択肢・行き先の番号を、1ページの行のどこに置くかを決める。
+ * @file 項目の番号・本文・選択肢・行き先の番号と、巻末の一言を、1ページの行のどこに置くかを決める。
  */
 
 import { toKanjiNumber } from '../core/kanjiCount.js';
@@ -94,6 +94,26 @@ export function layoutItem(item, { numberOf, numberLength }) {
     return { to: choice.to, first, end: lines.length };
   });
   return { lines, choices };
+}
+
+/**
+ * 巻末の一言を、ページの中ほどに置いた行の並びにする。一言の置き場所は、ここだけで決める。
+ * 1行の字数で行に分け、行の並びの前に空いた行を入れ、空でない行の頭に、どの行にも同じ数の全角の空白を入れる
+ * （空白の数は、いちばん長い行で決める）。
+ * 描く側と道具は、この結果を使い、行をほかで数え直さない。
+ * 1ページの行数を超えても切らずに返す（はみ出した行を数えられるようにする）。
+ * @param {string} text 一言の文字列（改行文字は段落の区切り）
+ * @returns {string[][]} 上から並べた行（各行は文字の配列。空いた行は空の配列）
+ */
+export function layoutEpilogue(text) {
+  const lines = breakLines(text, PAGE_GRID.chars);
+  const top = Math.max(0, Math.floor((PAGE_GRID.lines - lines.length) / 2));
+  const longest = Math.max(...lines.map((line) => line.length));
+  const indent = Math.max(0, Math.floor((PAGE_GRID.chars - longest) / 2));
+  return [
+    ...Array.from({ length: top }, () => []),
+    ...lines.map((line) => (line.length === 0 ? [] : [...Array(indent).fill(BLANK), ...line])),
+  ];
 }
 
 /**

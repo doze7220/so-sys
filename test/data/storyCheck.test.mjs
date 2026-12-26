@@ -301,3 +301,94 @@ test('持ち主の欄の、書体にない字を、題名と同じように知�
     { level: 'error', line: 3, item: null, message: '書体にない文字「é」（U+00E9）' },
   ]);
 });
+
+/**
+ * 行き先が巻末の選択肢を持つ、1に固定した項目が1つの文章を検査する。
+ * @param {object} [fields] 本の全体の欄（ownerLabel と epilogue）
+ * @param {string} [to] 選択肢の行き先
+ * @param {(ch: string) => boolean} [hasGlyph] 書体に字があるかを返す関数
+ * @returns {object[]} 知らせの並び
+ */
+function checkEpilogue(fields = {}, to = '巻末', hasGlyph = hasAll) {
+  const items = [makeItem('a', 5, {
+    page: { number: 1, line: 6 },
+    choices: [{ to, text: '閉じる', line: 7 }],
+  })];
+  const story = { title: { text: '題', line: 1 }, id: { text: 'trial', line: 2 }, ...fields, items };
+  return checkStory(story, hasGlyph);
+}
+
+/** 作り物の持ち主の欄 */
+const OWNER = { text: '持ち主', line: 3 };
+
+/**
+ * 書いていない一言の欄の知らせを作る。
+ * @param {string} name 欄の名前
+ * @returns {object} 知らせ
+ */
+function noEpilogue(name) {
+  return {
+    level: 'error',
+    line: null,
+    item: null,
+    message: `欄「${name}」がない（持ち主の欄と、行き先が「巻末」の選択肢がある本では要る）`,
+  };
+}
+
+test('持ち主の欄と巻末への選択肢がある本では、書いていない一言の欄を種類ごとに知らせる', () => {
+  assert.deepEqual(
+    checkEpilogue({ ownerLabel: OWNER }),
+    [noEpilogue('巻末（守った）'), noEpilogue('巻末（破った）')],
+  );
+  assert.deepEqual(
+    checkEpilogue({ ownerLabel: OWNER, epilogue: { kept: { text: 'よい', line: 4 } } }),
+    [noEpilogue('巻末（破った）')],
+  );
+  assert.deepEqual(checkEpilogue({
+    ownerLabel: OWNER,
+    epilogue: { kept: { text: 'よい', line: 4 }, broken: { text: 'だめ', line: 5 } },
+  }), []);
+});
+
+test('持ち主の欄か、巻末への選択肢がなければ、一言の欄は要らない', () => {
+  assert.deepEqual(checkEpilogue(), []);
+  assert.deepEqual(checkEpilogue({ ownerLabel: OWNER }, 'a'), []);
+});
+
+test('1ページに収まらない一言は、その欄の行で知らせる。13行ちょうどはよい', () => {
+  const epilogue = {
+    kept: { text: 'あ'.repeat(31 * 13), line: 4 },
+    broken: { text: 'あ'.repeat((31 * 14) + 1), line: 5 },
+  };
+  assert.deepEqual(checkEpilogue({ ownerLabel: OWNER, epilogue }), [{
+    level: 'error',
+    line: 5,
+    item: null,
+    message: '欄「巻末（破った）」が1ページ（13行）に収まらない（2行はみ出している）',
+  }]);
+});
+
+test('一言の、書体にない字を、その欄の行で知らせる', () => {
+  const epilogue = { kept: { text: 'é', line: 4 }, broken: { text: 'だめé', line: 5 } };
+  assert.deepEqual(checkEpilogue({ ownerLabel: OWNER, epilogue }, '巻末', lacking('é')), [
+    { level: 'error', line: 4, item: null, message: '書体にない文字「é」（U+00E9）' },
+    { level: 'error', line: 5, item: null, message: '書体にない文字「é」（U+00E9）' },
+  ]);
+});
+
+test('持ち主の欄がないのに一言を書くと、先に書いた欄の行で、注意を1件だけ知らせる', () => {
+  /**
+   * 出ない一言の知らせを作る。
+   * @param {number} line 行
+   * @returns {object} 知らせ
+   */
+  const warning = (line) => ({
+    level: 'warning',
+    line,
+    item: null,
+    message: '持ち主の欄がないので、巻末の紙が付かず、巻末の一言は出ない',
+  });
+  const epilogue = { kept: { text: 'よい', line: 4 }, broken: { text: 'だめ', line: 3 } };
+  assert.deepEqual(checkEpilogue({ epilogue }), [warning(3)]);
+  assert.deepEqual(checkEpilogue({ epilogue: { broken: { text: 'だめ', line: 5 } } }, 'a'), [warning(5)]);
+});

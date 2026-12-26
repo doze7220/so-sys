@@ -3,9 +3,10 @@
  */
 
 import { PAGE_GRID } from '../core/pageSpec.js';
-import { ENDING, MARK } from './itemFormat.js';
-import { layoutItem, longestNumberLength } from './itemLayout.js';
+import { ENDING, EPILOGUE, MARK } from './itemFormat.js';
+import { layoutEpilogue, layoutItem, longestNumberLength } from './itemLayout.js';
 import { itemOf } from './storyBook.js';
+import { EPILOGUE_FIELDS } from './storyText.js';
 
 /** 書体にない字の代わりに使う字。 */
 const REPLACEMENTS = new Map([
@@ -30,6 +31,9 @@ export function checkStory(story, hasGlyph) {
     ...findMissingGlyphs(story, hasGlyph),
     ...findUnreachable(story.items),
     ...findNoChoices(story.items),
+    ...findMissingEpilogues(story),
+    ...findEpilogueOverflows(story),
+    ...findUnusedEpilogue(story),
   ];
 }
 
@@ -151,7 +155,7 @@ function findBadPages(items) {
 }
 
 /**
- * 題名、持ち主の欄、段落、選択肢の文から、書体に字がない文字を見つける。
+ * 題名、持ち主の欄、巻末の一言、段落、選択肢の文から、書体に字がない文字を見つける。
  * 見出しは本に載らないので調べない。
  * @param {import('./storyText.js').Story} story 読み分けた文章
  * @param {(ch: string) => boolean} hasGlyph 本の書体に字があるかを返す関数
@@ -180,6 +184,9 @@ function findMissingGlyphs(story, hasGlyph) {
   }
   if (story.ownerLabel !== undefined) {
     check(story.ownerLabel.text, story.ownerLabel.line, null);
+  }
+  for (const { text, line } of Object.values(story.epilogue ?? {})) {
+    check(text, line, null);
   }
   for (const item of story.items) {
     for (const { text, line } of item.paragraphs) {
@@ -256,6 +263,61 @@ function findNoChoices(items) {
     }
   }
   return problems;
+}
+
+/**
+ * 要るのに書いていない巻末の一言の欄を、種類ごとに見つける。
+ * 持ち主の欄があり、行き先が巻末の選択肢が1つでもある文章では、どの種類の欄も要る。
+ * @param {import('./storyText.js').Story} story 読み分けた文章
+ * @returns {import('./storyText.js').Problem[]} 行のない間違いの並び
+ */
+function findMissingEpilogues(story) {
+  const reachesEnd = story.items.some((item) => item.choices.some(({ to }) => to === ENDING));
+  if (story.ownerLabel === undefined || !reachesEnd) {
+    return [];
+  }
+  return Object.values(EPILOGUE)
+    .filter((kind) => story.epilogue?.[kind] === undefined)
+    .map((kind) => makeProblem(
+      'error',
+      null,
+      null,
+      `欄「${EPILOGUE_FIELDS[kind]}」がない（持ち主の欄と、行き先が「${ENDING}」の選択肢がある本では要る）`,
+    ));
+}
+
+/**
+ * 1ページに収まらない巻末の一言を見つける。行の数は itemLayout.js の layoutEpilogue で数える。
+ * @param {import('./storyText.js').Story} story 読み分けた文章
+ * @returns {import('./storyText.js').Problem[]} 間違いの並び
+ */
+function findEpilogueOverflows(story) {
+  const problems = [];
+  for (const [kind, { text, line }] of Object.entries(story.epilogue ?? {})) {
+    const over = layoutEpilogue(text).length - PAGE_GRID.lines;
+    if (over > 0) {
+      problems.push(makeProblem(
+        'error',
+        line,
+        null,
+        `欄「${EPILOGUE_FIELDS[kind]}」が1ページ（${PAGE_GRID.lines}行）に収まらない（${over}行はみ出している）`,
+      ));
+    }
+  }
+  return problems;
+}
+
+/**
+ * 持ち主の欄がないために、本に出ない巻末の一言を見つける。欄が2つあっても知らせは1件だけ。
+ * @param {import('./storyText.js').Story} story 読み分けた文章
+ * @returns {import('./storyText.js').Problem[]} 先に書いた欄の行の注意の並び（0件か1件）
+ */
+function findUnusedEpilogue(story) {
+  if (story.ownerLabel !== undefined || story.epilogue === undefined) {
+    return [];
+  }
+  const line = Math.min(...Object.values(story.epilogue).map((written) => written.line));
+  return [makeProblem('warning', line, null, '持ち主の欄がないので、巻末の紙が付かず、巻末の一言は出ない')];
 }
 
 /**

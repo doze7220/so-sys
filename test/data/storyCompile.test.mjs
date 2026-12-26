@@ -119,3 +119,34 @@ test('知らせは行の順に並び、行のないものが先頭になる', ()
     ['error', 6],
   ]);
 });
+
+/** 持ち主の欄と、巻末への選択肢と、2つの一言の欄がある、作り物の文章。 */
+const ENDED = [
+  '題名：試しの本',
+  'ID：trial',
+  '持ち主の欄：持ち主',
+  '巻末（守った）：守って読んだ。',
+  '巻末（破った）：破って読んだ。',
+  '■ gate　門の前',
+  'ページ：1',
+  '門がある。',
+  '→ 巻末　本を閉じる',
+].join('\n');
+
+test('一言の欄は、本のデータの epilogue になる', () => {
+  const { json, problems } = compileStory(ENDED, hasAll);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(JSON.parse(json).epilogue, { kept: '守って読んだ。', broken: '破って読んだ。' });
+});
+
+test('要る一言の欄がなければ、json は null', () => {
+  const { json, problems } = compileStory(ENDED.replace('巻末（破った）：破って読んだ。\n', ''), hasAll);
+  assert.equal(json, null);
+  assert.deepEqual(problems.map(levelAndLine), [['error', null]]);
+});
+
+test('持ち主の欄のない一言は注意なので、本のデータを作る', () => {
+  const { json, problems } = compileStory(ENDED.replace('持ち主の欄：持ち主\n', ''), hasAll);
+  assert.notEqual(json, null);
+  assert.deepEqual(problems.map(levelAndLine), [['warning', 3]]);
+});

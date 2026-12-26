@@ -4,7 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutItem, longestNumberLength } from '../../js/data/itemLayout.js';
+import { layoutEpilogue, layoutItem, longestNumberLength } from '../../js/data/itemLayout.js';
 
 /**
  * 全角の空白を、指定の数だけ並べる。
@@ -250,4 +250,50 @@ test('番号の最も長い字数は、1からその数までの漢数字の字�
   for (const [count, expected] of cases) {
     assert.equal(longestNumberLength(count), expected, `count = ${count}`);
   }
+});
+
+/**
+ * 巻末の一言を行にして、行ごとの文字列にする。
+ * @param {string} text 一言
+ * @returns {string[]} 行の並び
+ */
+function epilogue(text) {
+  return layoutEpilogue(text).map((line) => line.join(''));
+}
+
+test('1行の一言は、13行のまん中の7行目に、字数の中ほどに置く', () => {
+  const empty = ['', '', '', '', '', ''];
+  assert.deepEqual(epilogue('あ'.repeat(21)), [...empty, `${blank(5)}${'あ'.repeat(21)}`]);
+  assert.deepEqual(epilogue('あ'.repeat(28)), [...empty, `${blank(1)}${'あ'.repeat(28)}`]);
+  assert.deepEqual(epilogue('あ'.repeat(31)), [...empty, 'あ'.repeat(31)]);
+});
+
+test('一言の行は、文字を1字ずつ並べた配列で返る', () => {
+  assert.deepEqual(layoutEpilogue('a'.repeat(29)).at(-1), ['　', ...'a'.repeat(29)]);
+});
+
+test('2行の一言は、空いた行を5つ入れ、いちばん長い行で字下げをそろえる', () => {
+  assert.deepEqual(epilogue('あ'.repeat(40)), ['', '', '', '', '', 'あ'.repeat(31), 'あ'.repeat(9)]);
+  assert.deepEqual(
+    epilogue(`${'あ'.repeat(11)}\n${'い'.repeat(5)}`),
+    ['', '', '', '', '', `${blank(10)}${'あ'.repeat(11)}`, `${blank(10)}${'い'.repeat(5)}`],
+  );
+});
+
+test('一言の中の空いた行には、空白を入れない', () => {
+  assert.deepEqual(
+    epilogue('あ\n\nい'),
+    ['', '', '', '', '', `${blank(15)}あ`, '', `${blank(15)}い`],
+  );
+});
+
+test('句読点をぶら下げて1行の字数を超えた一言には、字下げを入れない', () => {
+  const text = `${'あ'.repeat(31)}。`;
+  assert.equal(epilogue(text).at(-1), text);
+});
+
+test('13行を超える一言は、前に空いた行を入れず、切らずに全部返す', () => {
+  const lines = epilogue('あ'.repeat(31 * 15));
+  assert.equal(lines.length, 15);
+  assert.equal(lines[0], 'あ'.repeat(31));
 });
