@@ -335,7 +335,7 @@ export function createPageTurn(book, fingers, random) {
         next = book.nextTurned(mode, direction);
       }
       if (next === null) return null;
-      // 向きを縦に変えても同じページが出るように、続きを開くめくりはページも決めておく
+      // 続きのページは枚数だけでは決まらないので、続きを開くめくりは、読んでいるページとして残すページも決めておく
       const resumes = book.closed === 'front' && direction > 0 && pageCount > 0;
       return planBetween(mode, turned, next, resumes ? book.resume : null);
     },

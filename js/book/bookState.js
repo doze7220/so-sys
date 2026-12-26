@@ -207,7 +207,7 @@ export function createBookState(book, { resume = null, onChange = () => {} } = {
      *   sheetOrder.js の stepTurned が返す値など）
      * @param {number | null} [page] 移った先で読むページ（1〜pageCount の整数。決めないときは null）。
      *   開いた先で、その枚数で開けているページのときだけ使う。ほかは枚数から決める
-     *   （見開きでは右と左のページが同じ枚数なので、向きを変えても指定のページを出せるようにする）
+     *   （右と左のページは同じ枚数なので、枚数だけでは決まらない指定のページを、読んでいるページとして残す）
      * @returns {boolean} いま読んでいるページか開閉が変わったら true
      */
     turnTo(mode, turned, page = null) {
