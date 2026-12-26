@@ -53,7 +53,8 @@ function drawText(ctx, slot, scale, rows, grid) {
  *     layout: import('./layout.js').Layout,
  *     page: Readonly<import('../book/bookState.js').Page>,
  *     grid: { chars: number, lines: number },
- *     writing: boolean
+ *     writing: boolean,
+ *     epilogue?: string | null
  *   }) => void
  * }} draw は1ページ分を slot の場所に描く
  */
@@ -71,9 +72,11 @@ export function createPageView() {
      * @param {Readonly<import('../book/bookState.js').Page>} target.page 描くページ
      * @param {{ chars: number, lines: number }} target.grid 字数・行数
      * @param {boolean} target.writing 名前を書いている間は true（扉の名前を描かない）
+     * @param {string | null} [target.epilogue] 巻末の裏に描く一言の種類（EPILOGUE の値）。
+     *   省くか null、またはその種類の行がないページは、白い紙だけを描く
      * @returns {void}
      */
-    draw(ctx, { slot, layout, page, grid, writing }) {
+    draw(ctx, { slot, layout, page, grid, writing, epilogue = null }) {
       if (page.type === PAGE_KIND.COVER) {
         drawCover(ctx, { slot, layout, page });
         return;
@@ -94,6 +97,9 @@ export function createPageView() {
         drawText(ctx, slot, layout.scale, page.lines, grid);
       } else if (page.type === PAGE_KIND.TITLE) {
         drawTitlePage(ctx, { slot, layout, page, writing });
+      } else if (page.type === PAGE_KIND.EPILOGUE) {
+        const rows = page.epilogue[epilogue];
+        if (rows) drawText(ctx, slot, layout.scale, rows, grid);
       }
       ctx.restore();
     },

@@ -3,6 +3,7 @@
  */
 
 import { bundleFaces, openSheets } from '../book/sheetOrder.js';
+import { PAGE_KIND } from '../core/pageKind.js';
 import { createPageImages, imageLimit } from './pageImages.js';
 
 /** 綴じ目の側のすべて（無地の画像は、この側ごとにある） */
@@ -188,6 +189,8 @@ export function createImagePicker() {
      * 浮いている紙がある間は、1コマに作るのを、細かい絵なら1枚、小さい絵なら SMALL_PER_FRAME 枚までにする。
      * 作る順は、無地がなければ無地、いま見えていてどちらの細かさもない絵、細かい絵が要る面の細かい絵。
      * 残りの手間で作れない絵は飛ばし、作れる次の絵へ進む。
+     * ただし、見えている面のうち、一言の入った巻末の裏（scene.epilogue の行がある）で、どちらの細かさもないものは、
+     * 上限に数えずに、このコマで細かい絵を作る（無地に代えると、出きった文字が一瞬消えるため）。
      * 続けてめくれている間（scene.leaves があり、plan が steps を持つ）に細かい絵が要るのは、行き先のページと
      * 最後に倒れる紙だけで、通り過ぎる紙は小さい絵にする。ほかのときは、見えている面のすべてに要る。
      * 足りない面は、細かい絵、小さい絵、無地（同じ綴じ目の側がなければ反対の側）の順で代える。
@@ -244,6 +247,19 @@ export function createImagePicker() {
         has(spec, true);
       }
       const blanks = SPINE_SIDES.filter((side) => has([null, side]));
+      /**
+       * その面が、一言の入った巻末の裏かを答える。
+       * @param {ImageSpec} spec 画像の指定
+       * @returns {boolean} 一言の入った画像になる面なら true
+       */
+      const worded = ([number]) => {
+        if (number === null) return false;
+        const page = book.pageAt(number);
+        return page.type === PAGE_KIND.EPILOGUE && page.epilogue[scene.epilogue] !== undefined;
+      };
+      for (const spec of shown) {
+        if (worded(spec) && !has(spec) && !has(spec, true)) get(spec);
+      }
 
       const missing = shown.filter((spec) => !has(spec) && !has(spec, true));
       /** @type {{ spec: ImageSpec, small: boolean }[]} 作る順の一覧（同じ面は先のものだけを作る） */

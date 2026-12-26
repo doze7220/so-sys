@@ -96,6 +96,9 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
  * @property {boolean} fontLoaded 本の書体を読み終えていれば true
  * @property {boolean} nameFontLoaded 名前の書体を読み終えていれば true
  * @property {boolean} writing 名前を書いている間は true
+ * @property {string | null} [epilogue] 画像に入れる巻末の一言の種類（EpilogueFade の shown）。
+ *   省くか null なら、巻末の裏は白い。ScreenView の draw と prepare には、同じ値を渡す（片方にだけ渡すと、
+ *   巻末の裏の画像を捨てては作るのをくり返し、描画のループが止まらなくなる）
  * @property {Readonly<import('../book/pageTurn.js').TurnPlan> | null} plan これから引き始めるかもしれない紙（なければ null）。
  *   画像を先に作るためと、描く画像の細かさの判断に使う。続けてめくれている間は、その計画（PageTurn の riffling）を
  *   入れる。いま読んでいるページと layout の mode で作ったものだけを渡す

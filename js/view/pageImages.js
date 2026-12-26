@@ -44,7 +44,7 @@ const BLANK_PAGE = Object.freeze({ type: PAGE_KIND.BLANK });
 /**
  * 画像を作る条件（画面の組み立てに渡す scene をそのまま渡せる）。
  * layout、book、grid、fontLoaded のどれかが変わると、持っている画像をすべて捨てる。
- * nameFontLoaded と writing は扉（TITLE）の画像だけの条件で、変わると扉の画像だけを捨てる。
+ * ほかの条件は、ページの種類ごとのもの（KIND_CONDITIONS）で、変わるとその種類の画像だけを捨てる。
  * @typedef {object} ImageSource
  * @property {import('./layout.js').Layout} layout 配置
  * @property {import('../book/bookState.js').BookState} book 本の状態（読むだけ。別の本かは参照で見分ける）
@@ -52,7 +52,18 @@ const BLANK_PAGE = Object.freeze({ type: PAGE_KIND.BLANK });
  * @property {boolean} fontLoaded 本の書体を読み終えていれば true
  * @property {boolean} nameFontLoaded 名前の書体を読み終えていれば true
  * @property {boolean} writing 名前を書いている間は true
+ * @property {string | null} [epilogue] 巻末の裏の画像に入れる一言の種類（EPILOGUE の値）。省くと null と同じ
  */
+
+/**
+ * ページの種類ごとの、その種類の画像だけの条件。扉は名前の書体と書いている間かどうか、巻末の裏は一言の種類。
+ * 特定の種類のページだけに効く条件を足すときは、ここに足し、ImageSource の型と、pageView.js の draw に渡す引数にも足す。
+ * @type {Readonly<{[type: string]: (source: ImageSource) => string}>}
+ */
+const KIND_CONDITIONS = Object.freeze({
+  [PAGE_KIND.TITLE]: ({ nameFontLoaded, writing }) => `${nameFontLoaded}:${writing}`,
+  [PAGE_KIND.EPILOGUE]: ({ epilogue }) => `${epilogue ?? null}`,
+});
 
 /**
  * ページの画像の置き場を作る。細かい絵の画素数は、ページの大きさに dpr を掛けた数で、
@@ -73,22 +84,22 @@ export function createPageImages() {
    * 1つの細かさの画像の置き場。
    * @typedef {object} Store
    * @property {Map<string, HTMLCanvasElement>} images 持っている画像。最後に使った順（古いものが先頭）
-   * @property {Set<string>} titleKeys 持っている画像のうち、扉の画像の鍵
+   * @property {Map<string, string>} kinds 持っている画像のうち、種類ごとの条件がある画像の、鍵とページの種類
    */
 
   /**
    * 空の置き場を作る。
    * @returns {Store} 置き場
    */
-  const createStore = () => ({ images: new Map(), titleKeys: new Set() });
+  const createStore = () => ({ images: new Map(), kinds: new Map() });
   const fine = createStore();
   const smalls = createStore();
   /** @type {import('../book/bookState.js').BookState | null} 持っている画像を作ったときの本 */
   let builtBook = null;
   /** 持っている画像を作ったときの、本のほかの条件 */
   let builtFor = '';
-  /** 扉の画像を作ったときの、扉の画像だけの条件 */
-  let builtTitleFor = '';
+  /** @type {Map<string, string>} ページの種類ごとの、その種類の画像を作ったときの条件 */
+  const builtKindFor = new Map();
 
   /**
    * 画像を1枚捨てて、記憶を返す。
@@ -96,10 +107,10 @@ export function createPageImages() {
    * @param {string} key 画像の鍵
    * @returns {void}
    */
-  function discard({ images, titleKeys }, key) {
+  function discard({ images, kinds }, key) {
     images.get(key).width = 0;
     images.delete(key);
-    titleKeys.delete(key);
+    kinds.delete(key);
   }
 
   /**
@@ -109,7 +120,8 @@ export function createPageImages() {
    * @param {string} key 画像の鍵
    * @returns {HTMLCanvasElement | undefined} 持っている画像
    */
-  function use({ layout, book, grid, fontLoaded, nameFontLoaded, writing }, store, key) {
+  function use(source, store, key) {
+    const { layout, book, grid, fontLoaded } = source;
     const { pageWidth, pageHeight, dpr, mode } = layout;
     const condition = `${pageWidth}x${pageHeight}@${dpr}:${mode}:${grid.chars}x${grid.lines}:${fontLoaded}`;
     if (book !== builtBook || condition !== builtFor) {
@@ -119,12 +131,15 @@ export function createPageImages() {
       builtBook = book;
       builtFor = condition;
     }
-    const titleCondition = `${nameFontLoaded}:${writing}`;
-    if (titleCondition !== builtTitleFor) {
+    for (const [type, conditionOf] of Object.entries(KIND_CONDITIONS)) {
+      const kindCondition = conditionOf(source);
+      if (kindCondition === builtKindFor.get(type)) continue;
       for (const each of [fine, smalls]) {
-        for (const old of [...each.titleKeys]) discard(each, old);
+        for (const [old, kind] of [...each.kinds]) {
+          if (kind === type) discard(each, old);
+        }
       }
-      builtTitleFor = titleCondition;
+      builtKindFor.set(type, kindCondition);
     }
 
     const { images } = store;
@@ -159,7 +174,7 @@ export function createPageImages() {
       const found = use(source, store, key);
       if (found) return found;
 
-      const { layout, book, grid, writing } = source;
+      const { layout, book, grid, writing, epilogue } = source;
       const { pageWidth: width, pageHeight: height, dpr, mode } = layout;
       const { canvas, ctx } = createSharpSheet(
         width, height, small ? Math.min(dpr, SMALL_WIDTH / width) : dpr,
@@ -171,9 +186,10 @@ export function createPageImages() {
         page,
         grid,
         writing,
+        epilogue,
       });
       store.images.set(key, canvas);
-      if (page.type === PAGE_KIND.TITLE) store.titleKeys.add(key);
+      if (Object.hasOwn(KIND_CONDITIONS, page.type)) store.kinds.set(key, page.type);
       if (store.images.size > imageLimit(mode, small)) {
         discard(store, store.images.keys().next().value);
       }
