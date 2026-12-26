@@ -82,6 +82,9 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * みなしたときに1回だけ決める。
  * 文が出ていないページの短いタップは、textInput.js が文を出し、そのタップではほかのことをしない
  * （本をずらしている間のタップは、本を元の位置へ戻すだけにする）。
+ * 上へ払って文を消したページのタップが、これに当たる。開いた項目の文が出きる前（絵だけを見せている間と、
+ * 浮かび上がる途中）のタップは当たらない。触れた時点で revealText が文を出し、そのタップで
+ * 右のふちの本のずらしなど、ほかのことも起きる。
  * 折り目の一覧が開いている間に触れたとき（BookHit.kind が 'list'）は、foldListInput.js に任せ、
  * 同じく、離すまでその指では紙も本のずらしも動かさない。
  * 説明のメモに触れたとき（BookHit.kind が 'note'）は、foldNoteInput.js に任せ、同じく、離すまでその指では

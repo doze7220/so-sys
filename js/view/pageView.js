@@ -157,6 +157,8 @@ export function createPageView() {
       } else if (page.type === PAGE_KIND.TEXT) {
         drawText(ctx, slot, layout.scale, breakLines(page.text, grid.chars), grid);
       } else if (page.type === PAGE_KIND.ITEM) {
+        // 番号・見出しの行の数、字の色、縁取りの付け方を変えるときは textFadeView.js もそろえる
+        // （そろわないと、浮かび上がり終わったコマで見え方が飛ぶ）
         const rows = faceLook(face).text ? page.lines : page.lines.slice(0, page.headingLines ?? 1);
         // 縁取りは、絵が字の後ろに来る見せ方（片面の、絵のある項目）だけに付ける。どの姿でも同じ字の太さにする
         const halo = layout.mode === 'single' && page.picture ? PAPER_HALO : null;
