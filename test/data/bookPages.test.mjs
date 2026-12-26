@@ -117,7 +117,7 @@ test('項目を持たない本では、番号は渡したまま返る', () => {
   for (const number of [0, 1, 99, 1.5]) assert.equal(pageOfNumber(book, number), number);
 });
 
-test('『消えない火の洞窟』は44ページで、1ページ目が扉、2ページ目と最後の2ページが白になる', () => {
+test('『消えない火の洞窟』は44ページで、1ページ目が扉、2ページ目と巻末の表が白、最後が一言のページになる', () => {
   const url = new URL('../../books/kienai-hi/book.json', import.meta.url);
   const { book, problem } = parseBook(JSON.parse(readFileSync(url, 'utf8')));
   assert.equal(problem, null);
@@ -126,7 +126,7 @@ test('『消えない火の洞窟』は44ページで、1ページ目が扉、2�
     assert.equal(pages.length, 44, `名前: ${owner}`);
     assert.equal(pages[0], 'title');
     assert.equal(pages[1], 'blank');
-    assert.deepEqual(pages.slice(-2), ['blank', 'blank']);
+    assert.deepEqual(pages.slice(-2), ['blank', 'epilogue']);
     assert.deepEqual(pages.slice(2, -2), Array(40).fill('item'));
   }
 });
