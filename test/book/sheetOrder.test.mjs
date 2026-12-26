@@ -4,6 +4,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { parseBook } from '../../js/data/bookFormat.js';
+import { bindBook, pageOfTarget } from '../../js/data/bookPages.js';
 import { spreadOf } from '../../js/data/pageOrder.js';
 import {
   FRONT_COVER,
@@ -16,7 +19,6 @@ import {
   maxTurned,
   openSheets,
   pageOfTurned,
-  pagesPerSheet,
   paperOf,
   sheetFaces,
   stepTurned,
@@ -42,11 +44,10 @@ function eachBook(check) {
   }
 }
 
-test('紙の総数は、見開きではページ数の半分、片面ではページ数になる', () => {
-  for (const pageCount of PAGE_COUNTS) {
-    assert.equal(totalSheets('spread', pageCount), pageCount / 2);
-    assert.equal(totalSheets('single', pageCount), pageCount);
-  }
+test('紙の総数は、両方の見せ方でページ数の半分になる', () => {
+  eachBook((mode, pageCount) => {
+    assert.equal(totalSheets(mode, pageCount), pageCount / 2);
+  });
 });
 
 test('めくっていないとき、左右に積まれた枚数の合計は紙の総数になる', () => {
@@ -81,11 +82,11 @@ test('紙が浮いているとき、左右の枚数と浮いている紙の合�
 test('表紙と裏表紙の板は、左右の枚数に数えない', () => {
   assert.deepStrictEqual(openSheets('spread', 40, -1, 0).stacks, { left: 20, right: 0 });
   assert.deepStrictEqual(openSheets('spread', 40, 20, 21).stacks, { left: 0, right: 20 });
-  assert.deepStrictEqual(openSheets('single', 40, -1, 0).stacks, { left: 40, right: 0 });
+  assert.deepStrictEqual(openSheets('single', 40, -1, 0).stacks, { left: 20, right: 0 });
 });
 
 test('めくり終えた枚数と読んでいるページは、行き来できる', () => {
-  // 表紙の裏の見開きでは1ページ目を読んでいることにする。片面の0ページ目は、めくっていない扱い
+  // 表紙の裏の開きでは1ページ目を読んでいることにする。0ページ目は、めくっていない扱い
   assert.equal(pageOfTurned('spread', 0), 1);
   assert.equal(turnedSheets('single', 0), 0);
   eachBook((mode, pageCount) => {
@@ -94,13 +95,12 @@ test('めくり終えた枚数と読んでいるページは、行き来でき�
     }
     for (let page = 1; page <= pageCount; page += 1) {
       const opened = pageOfTurned(mode, turnedSheets(mode, page));
-      if (mode === 'single') assert.equal(opened, page);
-      else assert.deepStrictEqual(spreadOf(opened), spreadOf(page));
+      assert.deepStrictEqual(spreadOf(opened), spreadOf(page));
     }
   });
 });
 
-test('めくり終えた枚数の上限は、見開きではページ数の半分、片面ではページ数より1少なく、ページのない本では0になる', () => {
+test('めくり終えた枚数の上限は、両方の見せ方でページ数の半分で、ページのない本では0になる', () => {
   const expected = [
     ['spread', 0, 0],
     ['spread', 2, 1],
@@ -108,8 +108,8 @@ test('めくり終えた枚数の上限は、見開きではページ数の半�
     ['spread', 400, 200],
     ['single', 0, 0],
     ['single', 2, 1],
-    ['single', 40, 39],
-    ['single', 400, 399],
+    ['single', 40, 20],
+    ['single', 400, 200],
   ];
   for (const [mode, pageCount, max] of expected) {
     assert.equal(maxTurned(mode, pageCount), max, `${mode} ${pageCount}`);
@@ -131,12 +131,12 @@ test('めくれる枚数は、その向きの端までの枚数になる', () =>
     ['single', 0, 0, 0, 0],
     ['single', 2, 0, 1, 0],
     ['single', 2, 1, 0, 1],
-    ['single', 40, 0, 39, 0],
-    ['single', 40, 3, 36, 3],
-    ['single', 40, 39, 0, 39],
-    ['single', 400, 0, 399, 0],
-    ['single', 400, 150, 249, 150],
-    ['single', 400, 399, 0, 399],
+    ['single', 40, 0, 20, 0],
+    ['single', 40, 3, 17, 3],
+    ['single', 40, 20, 0, 20],
+    ['single', 400, 0, 200, 0],
+    ['single', 400, 150, 50, 150],
+    ['single', 400, 200, 0, 200],
   ];
   for (const [mode, pageCount, turned, forward, backward] of expected) {
     assert.equal(turnableSheets(mode, pageCount, turned, 1), forward, `${mode} ${pageCount} ${turned} +1`);
@@ -203,22 +203,23 @@ test('見開きの板は、表紙と表紙の裏、裏表紙の裏と裏表紙�
   assert.deepStrictEqual(sheetFaces('spread', 40, 20), { front: 41, back: backCover(40) });
 });
 
-test('片面の紙は裏が無地で、表紙の裏は見返し、最後の紙の裏は裏表紙になる', () => {
+test('片面の紙は、表がその開きで見えるページで裏が無地、表紙の裏は見返し、裏表紙の板の裏は裏表紙になる', () => {
   assert.deepStrictEqual(sheetFaces('single', 40, -1), { front: FRONT_COVER, back: 0 });
   assert.deepStrictEqual(sheetFaces('single', 40, 0), { front: 1, back: null });
-  assert.deepStrictEqual(sheetFaces('single', 40, 38), { front: 39, back: null });
-  assert.deepStrictEqual(sheetFaces('single', 40, 39), { front: 40, back: backCover(40) });
+  assert.deepStrictEqual(sheetFaces('single', 40, 1), { front: 2, back: null });
+  assert.deepStrictEqual(sheetFaces('single', 40, 19), { front: 38, back: null });
+  assert.deepStrictEqual(sheetFaces('single', 40, 20), { front: 40, back: backCover(40) });
 });
 
-test('ページのない本の片面の板は、表が表紙、裏が裏表紙になる', () => {
-  assert.deepStrictEqual(sheetFaces('single', 0, -1), { front: FRONT_COVER, back: backCover(0) });
+test('ページのない本の片面の板は、まとめてめくると表が表紙、裏が裏表紙になる', () => {
+  assert.deepStrictEqual(bundleFaces('single', 0, -1, backTurned('single', 0)), { front: FRONT_COVER, back: backCover(0) });
 });
 
 test('束の表は最初の紙の表、束の裏は最後の紙の裏になる', () => {
   assert.deepStrictEqual(bundleFaces('spread', 40, 2, 5), { front: 5, back: 10 });
   assert.deepStrictEqual(bundleFaces('spread', 40, -1, 21), { front: FRONT_COVER, back: backCover(40) });
-  assert.deepStrictEqual(bundleFaces('single', 40, 2, 5), { front: 3, back: null });
-  assert.deepStrictEqual(bundleFaces('single', 40, -1, 40), { front: FRONT_COVER, back: backCover(40) });
+  assert.deepStrictEqual(bundleFaces('single', 40, 2, 5), { front: 4, back: null });
+  assert.deepStrictEqual(bundleFaces('single', 40, -1, 21), { front: FRONT_COVER, back: backCover(40) });
 });
 
 test('見開きでは、下に何も寝ていない側の鍵を持たない', () => {
@@ -231,14 +232,14 @@ test('見開きでは、下に何も寝ていない側の鍵を持たない', ()
 });
 
 test('片面では、読み終えた側の無地は null、何も寝ていない場所は鍵がない', () => {
-  assert.deepStrictEqual(openSheets('single', 40, 3, 3).pages, { single: 4, right: null });
+  assert.deepStrictEqual(openSheets('single', 40, 3, 3).pages, { single: 6, right: null });
   // 表紙が閉じている（読み終えた側には何もない）
   assert.deepStrictEqual(openSheets('single', 40, -1, -1).pages, { single: FRONT_COVER });
   // 表紙を浮かせている間も、読み終えた側には何もない
   assert.deepStrictEqual(openSheets('single', 40, -1, 0).pages, { single: 1 });
   // 裏表紙が閉じている
-  assert.deepStrictEqual(openSheets('single', 40, 40, 40).pages, { right: backCover(40) });
-  assert.deepStrictEqual(openSheets('single', 0, 0, 0).pages, { right: backCover(0) });
+  assert.deepStrictEqual(openSheets('single', 40, 21, 21).pages, { right: backCover(40) });
+  assert.deepStrictEqual(openSheets('single', 0, 1, 1).pages, { right: backCover(0) });
 });
 
 /**
@@ -262,11 +263,6 @@ function marksOf(mode, pageCount) {
     .filter((mark) => mark >= FRONT_TURNED && mark <= last)
     .sort((a, b) => a - b);
 }
-
-test('紙1枚に当たるページの数は、見開きが2、片面が1になる', () => {
-  assert.equal(pagesPerSheet('spread'), 2);
-  assert.equal(pagesPerSheet('single'), 1);
-});
 
 test('浮いている紙がないとき、範囲はめくり終えた枚数になり、合計は紙の総数になる', () => {
   eachBook((mode, pageCount) => {
@@ -317,4 +313,62 @@ test('浮いている紙が何枚あっても、左右の枚数と浮いてい�
     const float = floatSheets(mode, pageCount, 0, all);
     assert.equal(sheetSum(float), total, `${mode} ${pageCount}`);
   });
+});
+
+test('どのページでも、めくり終えた枚数は片面と見開きで同じになる', () => {
+  for (const pageCount of PAGE_COUNTS) {
+    for (let page = 0; page <= pageCount; page += 1) {
+      assert.equal(turnedSheets('single', page), turnedSheets('spread', page), `${pageCount} ${page}`);
+    }
+  }
+});
+
+test('片面で見えるページは、扉か偶数のページだけになる（絵のページは単独で開かない）', () => {
+  /**
+   * 片面で見えてよいページ（扉か偶数のページ）かどうか。
+   * @param {number} page ページ番号
+   * @returns {boolean} 扉か偶数のページなら true
+   */
+  const visible = (page) => page === 1 || page % 2 === 0;
+  for (const pageCount of PAGE_COUNTS) {
+    if (pageCount === 0) continue;
+    for (let turned = 0; turned <= maxTurned('single', pageCount); turned += 1) {
+      const label = `${pageCount} ${turned}`;
+      assert.ok(visible(pageOfTurned('single', turned)), label);
+      assert.ok(visible(openSheets('single', pageCount, turned, turned).pages.single), label);
+      assert.ok(visible(sheetFaces('single', pageCount, turned).front), label);
+    }
+  }
+});
+
+test('見せ方を切り替えても、同じ開きになる', () => {
+  for (const pageCount of PAGE_COUNTS) {
+    for (let page = 1; page <= pageCount; page += 1) {
+      for (const [from, to] of [['spread', 'single'], ['single', 'spread']]) {
+        const opened = pageOfTurned(to, turnedSheets(from, page));
+        assert.deepStrictEqual(spreadOf(opened), spreadOf(page), `${from}→${to} ${pageCount} ${page}`);
+      }
+    }
+  }
+});
+
+test('『消えない火の洞窟』は、どの名前のどの選択肢でも、両方の見せ方で1枚以上めくれる', () => {
+  const url = new URL('../../books/kienai-hi/book.json', import.meta.url);
+  const { book, problem } = parseBook(JSON.parse(readFileSync(url, 'utf8')));
+  assert.equal(problem, null);
+  for (const owner of ['', 'あかり', '山田太郎', 'Alice', '\u{20BB7}野家']) {
+    const bound = bindBook(book, owner);
+    let count = 0;
+    bound.pages.forEach((page, index) => {
+      for (const { to } of page.choices ?? []) {
+        const target = pageOfTarget(bound, to);
+        for (const mode of MODES) {
+          const sheets = Math.abs(turnedSheets(mode, target) - turnedSheets(mode, index + 1));
+          assert.ok(sheets >= 1, `${mode} 名前: ${owner}、${index + 1} → ${to}`);
+        }
+        count += 1;
+      }
+    });
+    assert.ok(count > 0, `名前: ${owner}`);
+  }
 });

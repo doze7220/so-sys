@@ -50,7 +50,7 @@ export const FEEL_ITEMS = Object.freeze([
   // 0.56 以上にすると、40ページの本も縮める側に入り、400ページの本と同じ厚みになる。
   { key: 'sheetOffset', label: '紙1枚ごとのずれ幅', unit: 'ページの幅の%', initial: 0.4, min: 0.1, max: 0.5, step: 0.02 },
   { key: 'lineGap', label: 'まとめた線の間隔', unit: 'px', initial: 1.5, min: 0.5, max: 4, step: 0.1 },
-  { key: 'aimSpread', label: '狙った所から、開くページがずれる範囲', unit: '枚', initial: 3, min: 0, max: 10, step: 1 },
+  { key: 'aimSpread', label: '狙った所から、開く所がずれる範囲', unit: '枚', initial: 3, min: 0, max: 10, step: 1 },
   { key: 'edgeGrab', label: '厚みをつかめる幅の下限', unit: 'px', initial: 44, min: 16, max: 120, step: 2 },
   { key: 'peekSpread', label: 'ずらしたときに厚みを広げる倍率', unit: '倍', initial: 3, min: 1, max: 4, step: 0.5 },
   // mm は紙面の長さ（core/pageSpec.js のページの幅に対する長さ）
@@ -96,7 +96,7 @@ export const FEEL_ITEMS = Object.freeze([
   { key: 'epilogueTime', label: '巻末の一言が浮かび上がる秒数', unit: '秒', initial: 2, min: 0.5, max: 6, step: 0.1 },
   { key: 'riffleNear', label: '選択肢と、名前を書いたあとに、隣へ1枚めくる秒数', unit: '秒', initial: 0.52, min: 0.2, max: 1.5, step: 0.02 },
   { key: 'riffleFull', label: '選択肢と、名前を書いたあとに、いちばん遠くへめくる秒数', unit: '秒', initial: 1.3, min: 0.5, max: 3, step: 0.05 },
-  { key: 'riffleFar', label: 'いちばん長い秒数になる距離', unit: 'ページ', initial: 30, min: 5, max: 100, step: 5 },
+  { key: 'riffleFar', label: 'いちばん長い秒数になる距離', unit: '枚', initial: 30, min: 5, max: 100, step: 5 },
   { key: 'riffleGrow', label: '距離で秒数が延びる曲がり具合（小さいほど、近いうちに延びる）', unit: '', initial: 0.6, min: 0.2, max: 1.5, step: 0.1 },
   { key: 'riffleEase', label: '紙が浮く間隔のかたより（大きいほど、出だしが速い）', unit: '', initial: 1.75, min: 1, max: 4, step: 0.05 },
   { key: 'riffleFirst', label: '続けてめくれるときの、最初の紙が倒れる秒数', unit: '秒', initial: 0.26, min: 0.1, max: 1, step: 0.02 },

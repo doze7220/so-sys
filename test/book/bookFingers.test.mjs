@@ -43,7 +43,7 @@ test('開いた本には、読んでいるページに指を挟め、同じ所�
   assert.deepStrictEqual(fingers.pages, [3]);
 });
 
-test('見開きでは右と左のどちらの指でも同じ所とみなし、片面では別のページになる', (t) => {
+test('両方の見せ方で、右と左のどちらのページの指でも同じ所とみなす', (t) => {
   t.after(resetFeel);
   setFeel('fingerMax', 2);
   for (const [inserted, facing] of [[2, 3], [3, 2]]) {
@@ -52,7 +52,7 @@ test('見開きでは右と左のどちらの指でも同じ所とみなし、�
     fingers.insert('spread');
     book.goTo(facing);
     assert.equal(fingers.room('spread'), 'none', `${inserted} ${facing}`);
-    assert.equal(fingers.room('single'), 'free', `${inserted} ${facing}`);
+    assert.equal(fingers.room('single'), 'none', `${inserted} ${facing}`);
   }
   const { book, fingers } = make();
   book.goTo(3);
@@ -60,6 +60,7 @@ test('見開きでは右と左のどちらの指でも同じ所とみなし、�
   for (const page of [1, 4]) {
     book.goTo(page);
     assert.equal(fingers.room('spread'), 'free', `${page}`);
+    assert.equal(fingers.room('single'), 'free', `${page}`);
   }
 });
 

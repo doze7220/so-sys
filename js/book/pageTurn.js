@@ -364,7 +364,7 @@ export function createPageTurn(book, fingers, random) {
       if (plan === null) {
         return null;
       }
-      const steps = riffleSteps(mode, plan.first, plan.end, plan.direction).map((step) => Object.freeze(step));
+      const steps = riffleSteps(plan.first, plan.end, plan.direction).map((step) => Object.freeze(step));
       return Object.freeze({ ...plan, steps: Object.freeze(steps) });
     },
 

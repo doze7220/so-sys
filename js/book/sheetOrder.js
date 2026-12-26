@@ -9,11 +9,18 @@ import { spreadOf } from '../data/pageOrder.js';
  * 紙 0 以上 turned 未満が右に、turned 以上が左に積まれている。
  * ページの数（pageCount）は偶数。
  *
+ * 紙の数え方は、見開きでも片面でも同じで、いっしょに見えるページの組（開き）1つを紙1枚と数える。
+ * 開き 0 が扉、開き n が n 番の中身（右に文、左に絵）、開き pageCount / 2 が巻末で、
+ * 開きの番号は、そこを開いているときの turned と同じになる。片面で見える（読む）のは、
+ * その開きの1ページ（扉か偶数のページ）だけで、絵のページは単独では開かない。
+ * 見せ方による違いは、このファイルだけが知る。値が見せ方によらない関数にも mode を渡させ、
+ * 使う側は、いつも見せ方を渡して尋ねる。
+ *
  * 表紙と裏表紙は「板」と呼ぶ。表紙は紙の番号の始めの外側に置き、紙 -1 の番号を持つ。
- * 裏表紙は、見開きでは紙の番号の終わりの外側の紙 totalSheets、片面では最後のページの紙（totalSheets - 1）の裏になる。
+ * 裏表紙は紙の番号の終わりの外側に置き、紙 totalSheets の番号を持つ。
  * 閉じた表紙は turned が FRONT_TURNED、閉じた裏表紙は turned が backTurned で表す。
  * 板は、紙の枚数（totalSheets、左右に積まれた枚数）にも、ページ数（pageCount）にも数えない。
- * ただし片面の最後の紙は、裏が裏表紙でもページの紙なので、枚数に数える。
+ * 片面で裏表紙を閉じるときは、巻末のページを表に持つ板がめくれる。
  * 面の番号は、FRONT_COVER が表紙、0 が表紙の裏、1〜pageCount がページ、pageCount + 1 が裏表紙の裏、
  * backCover(pageCount) が裏表紙。
  */
@@ -25,7 +32,8 @@ export const FRONT_COVER = -1;
 export const FRONT_TURNED = -1;
 
 /**
- * 紙の見せ方。'spread' は2ページで紙1枚、'single' は1ページを紙1枚として見せる。
+ * 紙の見せ方。'spread' は開きの2ページを左右に見せ、'single' はそのうち1ページ（扉か偶数のページ）だけを見せる。
+ * どちらも、開き1つを紙1枚と数える。
  * 値は view/layout.js の Layout の mode と同じ文字列にする。
  * @typedef {'spread' | 'single'} SheetMode
  */
@@ -79,42 +87,33 @@ export const FRONT_TURNED = -1;
  */
 
 /**
- * あるページを開いているときの、めくり終えた枚数。
+ * あるページを開いているときの、めくり終えた枚数。そのページを含む開きの番号で、見せ方によらない。
  * @param {SheetMode} mode 紙の見せ方
  * @param {number} page ページ番号（0以上の整数）
  * @returns {number} めくり終えた枚数
  */
 export function turnedSheets(mode, page) {
-  return mode === 'spread' ? spreadOf(page).right / 2 : Math.max(0, page - 1);
+  return spreadOf(page).right / 2;
 }
 
 /**
- * 紙1枚に当たるページの数。めくる枚数をページの数に直すときに使う。
- * @param {SheetMode} mode 紙の見せ方
- * @returns {number} ページの数
- */
-export function pagesPerSheet(mode) {
-  return mode === 'spread' ? 2 : 1;
-}
-
-/**
- * 紙の総数。
+ * 紙の総数。見せ方によらない。
  * @param {SheetMode} mode 紙の見せ方
  * @param {number} pageCount 本のページ数
  * @returns {number} 紙の総数
  */
 export function totalSheets(mode, pageCount) {
-  return mode === 'spread' ? pageCount / 2 : pageCount;
+  return pageCount / 2;
 }
 
 /**
- * めくり終えた枚数の上限。
+ * めくり終えた枚数の上限。見せ方によらない。
  * @param {SheetMode} mode 紙の見せ方
  * @param {number} pageCount 本のページ数
  * @returns {number} 上限
  */
 export function maxTurned(mode, pageCount) {
-  return mode === 'spread' ? pageCount / 2 : Math.max(0, pageCount - 1);
+  return pageCount / 2;
 }
 
 /**
@@ -127,14 +126,13 @@ export function backCover(pageCount) {
 }
 
 /**
- * 裏表紙が閉じているときの、めくり終えた枚数。
- * ページが1枚もない本の片面では 0 になる（maxTurned も 0 だが、この本は開いた状態を持たない）。
+ * 裏表紙が閉じているときの、めくり終えた枚数。見せ方によらない。
  * @param {SheetMode} mode 紙の見せ方
  * @param {number} pageCount 本のページ数
  * @returns {number} めくり終えた枚数
  */
 export function backTurned(mode, pageCount) {
-  return mode === 'spread' ? pageCount / 2 + 1 : pageCount;
+  return pageCount / 2 + 1;
 }
 
 /**
@@ -198,16 +196,13 @@ export function turnableSheets(mode, pageCount, turned, direction) {
 }
 
 /**
- * その枚数をめくって開いたときに、読んでいるページ。
+ * その枚数をめくって開いたときに、読んでいるページ（片面で見えるページ）。扉か偶数のページで、見せ方によらない。
  * @param {SheetMode} mode 紙の見せ方
  * @param {number} turned めくり終えた枚数（0 以上 maxTurned 以下）
  * @returns {number} ページ番号
  */
 export function pageOfTurned(mode, turned) {
-  if (mode !== 'spread') {
-    return turned + 1;
-  }
-  // 表紙の裏の見開き（右が 0）では、1ページ目を読んでいることにする
+  // 表紙の裏の開き（右が 0）では、1ページ目（扉）を読んでいることにする
   return turned === 0 ? 1 : 2 * turned;
 }
 
@@ -223,11 +218,11 @@ export function sheetFaces(mode, pageCount, sheet) {
   if (mode === 'spread') {
     return { front: 2 * sheet + 1, back: 2 * sheet + 2 };
   }
-  const front = sheet === -1 ? FRONT_COVER : sheet + 1;
-  // ページが1枚もない本の板（番号 -1）は両方に当たるので、最後の面かどうかを先に見る
+  // 片面の紙の表は、その番号の開きで見えるページ。裏は、両端の面のほかは無地
+  const front = sheet === -1 ? FRONT_COVER : pageOfTurned(mode, sheet);
   let back = null;
-  if (sheet === pageCount - 1) back = backCover(pageCount);
-  else if (sheet === -1) back = 0;
+  if (sheet === -1) back = 0;
+  else if (sheet === totalSheets(mode, pageCount)) back = backCover(pageCount);
   return { front, back };
 }
 
@@ -276,7 +271,7 @@ export function openSheets(mode, pageCount, first, end) {
     if (first >= 0) pages.right = 2 * first;
     if (end !== back) pages.left = 2 * end + 1;
   } else {
-    if (end !== back) pages.single = end < 0 ? FRONT_COVER : end + 1;
+    if (end !== back) pages.single = end < 0 ? FRONT_COVER : pageOfTurned(mode, end);
     if (first === back) pages.right = backCover(pageCount);
     else if (first >= 0) pages.right = null;
   }

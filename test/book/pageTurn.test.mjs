@@ -103,7 +103,7 @@ test('plan は、端では板を返し、grabbed を渡すと板を返さない'
   });
   assert.equal(last.plan('spread', 1, 1), null);
   assert.deepStrictEqual(last.plan('single', 1), {
-    mode: 'single', direction: 1, first: 5, end: 6, turned: 6, board: 'back', page: null,
+    mode: 'single', direction: 1, first: 3, end: 4, turned: 4, board: 'back', page: null,
   });
   assert.equal(last.plan('single', 1, 1), null);
 });
@@ -128,8 +128,8 @@ test('閉じた表紙から進むめくりは、続きのページまでの紙�
     { mode: 'spread', resume: 5, turned: 2 },
     { mode: 'spread', resume: 6, turned: 3 },
     { mode: 'single', resume: 1, turned: 0 },
-    { mode: 'single', resume: 5, turned: 4 },
-    { mode: 'single', resume: 6, turned: 5 },
+    { mode: 'single', resume: 5, turned: 2 },
+    { mode: 'single', resume: 6, turned: 3 },
   ];
   for (const { mode, resume, turned } of cases) {
     const { book, turn } = make(6, { resume });
@@ -177,8 +177,8 @@ test('planTo は、ずらさずに紙を決め、指定のページに着く', (
     { mode: 'spread', page: 31, direction: 1, first: 5, end: 15, turned: 15 },
     { mode: 'spread', page: 40, direction: 1, first: 5, end: 20, turned: 20 },
     { mode: 'spread', page: 1, direction: -1, first: 0, end: 5, turned: 0 },
-    { mode: 'single', page: 40, direction: 1, first: 9, end: 39, turned: 39 },
-    { mode: 'single', page: 1, direction: -1, first: 0, end: 9, turned: 0 },
+    { mode: 'single', page: 40, direction: 1, first: 5, end: 20, turned: 20 },
+    { mode: 'single', page: 1, direction: -1, first: 0, end: 5, turned: 0 },
   ];
   for (const { mode, page, direction, first, end, turned } of cases) {
     const { book, turn } = make(40, { page: 10 });
@@ -221,7 +221,7 @@ test('planNear は端を越えず、ずらした先が開いている所なら n
 
   const high = make(40, { page: 10, random: fixed(0.999999).random }).turn;
   assert.equal(high.planNear('spread', 40).turned, 20);
-  assert.equal(high.planNear('single', 40).turned, 39);
+  assert.equal(high.planNear('single', 40).turned, 20);
   assert.equal(high.planNear('spread', 4), null);
 });
 
@@ -374,7 +374,7 @@ test('本が開いたままのめくりでは、指は抜けない', () => {
 });
 
 test('ページのない本は、表紙と裏表紙の間をめくれて、例外が出ない', () => {
-  for (const [mode, turned] of [['spread', 1], ['single', 0]]) {
+  for (const [mode, turned] of [['spread', 1], ['single', 1]]) {
     const { book, turn } = make(0);
     assert.equal(turn.plan(mode, -1), null);
     assert.equal(turn.plan(mode, 1, 1), null);

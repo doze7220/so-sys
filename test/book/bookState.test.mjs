@@ -65,9 +65,9 @@ test('続きの初期値は 1〜ページ数の整数だけを使い、ほかは
 test('閉じた表紙から進む先は、続きのページを開く枚数になる', () => {
   const cases = [
     { resume: 1, spread: 0, single: 0 },
-    { resume: 4, spread: 2, single: 3 },
-    { resume: 5, spread: 2, single: 4 },
-    { resume: 6, spread: 3, single: 5 },
+    { resume: 4, spread: 2, single: 2 },
+    { resume: 5, spread: 2, single: 2 },
+    { resume: 6, spread: 3, single: 3 },
   ];
   for (const { resume, spread, single } of cases) {
     const state = createBookState(makeBook(6), { resume });
@@ -84,8 +84,8 @@ test('開いている本の1つ先は、いまの枚数の前後になり、状�
   state.goTo(3);
   assert.equal(state.nextTurned('spread', 1), 2);
   assert.equal(state.nextTurned('spread', -1), 0);
-  assert.equal(state.nextTurned('single', 1), 3);
-  assert.equal(state.nextTurned('single', -1), 1);
+  assert.equal(state.nextTurned('single', 1), 2);
+  assert.equal(state.nextTurned('single', -1), 0);
   assert.equal(state.current, 3);
 });
 
@@ -97,7 +97,7 @@ test('閉じると、表紙でも裏表紙でも、続きが 1 に戻る', () =>
   assert.equal(front.current, 1);
   assert.equal(front.resume, 1);
 
-  for (const [mode, turned] of [['spread', 4], ['single', 6]]) {
+  for (const [mode, turned] of [['spread', 4], ['single', 4]]) {
     const back = createBookState(makeBook(6), { resume: 5 });
     back.goTo(5);
     assert.equal(back.turnTo(mode, turned), true, mode);
@@ -152,10 +152,11 @@ test('turnTo のページの指定は、その枚数で開けているときだ�
     ['spread', 2, 6, 4],
     ['spread', 3, null, 6],
     ['single', 0, null, 1],
-    ['single', 2, null, 3],
-    ['single', 2, 3, 3],
-    ['single', 2, 4, 3],
-    ['single', 5, null, 6],
+    ['single', 2, null, 4],
+    ['single', 2, 4, 4],
+    ['single', 2, 5, 5],
+    ['single', 2, 3, 4],
+    ['single', 3, null, 6],
   ];
   for (const [mode, turned, page, expected] of cases) {
     const state = createBookState(makeBook(6));
@@ -219,13 +220,13 @@ test('ページのない本は、例外を出さず、読んでいるページ�
   assert.equal(state.closed, 'front');
   assert.equal(calls(), 0);
   assert.equal(state.nextTurned('spread', 1), 1);
-  assert.equal(state.nextTurned('single', 1), 0);
+  assert.equal(state.nextTurned('single', 1), 1);
   assert.equal(state.nextTurned('spread', -1), null);
   assert.equal(state.pageAt(-1).type, 'cover');
   assert.equal(state.pageAt(2).type, 'cover');
   assert.equal(state.pageAt(0).type, 'endpaper');
   assert.equal(state.pageAt(1).type, 'endpaper');
-  for (const [mode, turned] of [['spread', 1], ['single', 0]]) {
+  for (const [mode, turned] of [['spread', 1], ['single', 1]]) {
     assert.equal(state.turnTo(mode, turned), true, mode);
     assert.equal(state.closed, 'back', mode);
     assert.equal(state.current, 0, mode);

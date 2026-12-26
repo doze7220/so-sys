@@ -18,7 +18,7 @@ import { turnedSheets } from './sheetOrder.js';
  * 挟んだ指の状態と、その操作の口。操作は描画を呼ばない。描き直しは呼び出し側が依頼する。
  * 指はページ番号で持つので、紙の見せ方が変わっても残る。本と組で作り、別の本には持ち越さない。
  * 「いま開いている所の指」は turnedSheets(mode, 指のページ) === book.turned(mode) の指を言う
- * （見開きでは、右と左のどちらのページの指でも、その見開きに挟まっている）。
+ * （右の文と左の絵のどちらのページの指でも、その開きに挟まっている。見せ方によらない）。
  * @typedef {object} BookFingers
  * @property {ReadonlyArray<number>} pages 挟んだページの番号（挟んだ順。凍結した写し）
  * @property {(mode: SheetMode) => FingerRoom} room いま開いているページに挟めるかを返す
