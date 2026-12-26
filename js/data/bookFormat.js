@@ -4,7 +4,7 @@
 
 import { PAGE_KIND } from '../core/pageKind.js';
 import { EPILOGUE, parseItems } from './itemFormat.js';
-import { bindBook } from './bookPages.js';
+import { bindBook, bindContents } from './bookPages.js';
 import { isPlainObject } from './plainObject.js';
 
 /**
@@ -14,7 +14,7 @@ import { isPlainObject } from './plainObject.js';
  * @property {number} [number] 項目番号（NUMBER のページだけ。1以上の整数）
  * @property {string} [text] 本文（TEXT のページだけ。'\n' が段落の区切り）
  * @property {string[][]} [lines] 上から並べた行。各行は文字の配列（ITEM のページだけ。data/itemLayout.js が決める）
- * @property {string} [id] 項目の ID（ITEM のページだけ）
+ * @property {string} [id] 項目の ID（ITEM と PICTURE のページだけ。PICTURE では、どの項目の絵か）
  * @property {import('./itemLayout.js').ChoiceRows[]} [choices] 選択肢の順の、行き先と lines の中の行の範囲（ITEM のページだけ）
  * @property {string|null} [title] 表紙と扉に書く題名（COVER と TITLE のページだけ。裏表紙と、題名がない本では null）
  * @property {string} [ownerLabel] 名前の欄に添える言葉（TITLE のページだけ）
@@ -38,7 +38,7 @@ import { isPlainObject } from './plainObject.js';
  * @property {Cover} cover 表紙と裏表紙の見た目の指定
  * @property {Page[]} pages ページの並び（数は必ず偶数）
  * @property {import('./itemFormat.js').Item[]} [items] 本のデータに書かれた順の項目（items の本だけ。pages はここから data/bookPages.js が作る）
- * @property {string} [ownerLabel] 持ち主の名前の欄に添える言葉（書いた本だけ。扉と巻末の紙が付く）
+ * @property {string} [ownerLabel] 持ち主の名前の欄に添える言葉（書いた本だけ。扉が付き、最後のページが巻末になる）
  * @property {{kept?: string, broken?: string}} [epilogue] 巻末の一言（鍵は EPILOGUE の値。どれか1つでも書いた items の本だけ）
  */
 
@@ -53,7 +53,7 @@ export function emptyBook() {
 /**
  * 本のファイルの中身を検査し、本に整える。
  * 本の中身は pages（ページの並び）か items（項目の並び）のどちらか1つで持つ。
- * pages の本は、ページ数が奇数のときは末尾に白いページを1枚足す。
+ * pages の本のページは、pages の要素から data/bookPages.js が作る。
  * items の本は、項目と ownerLabel と epilogue（どちらも items の本にだけ書ける）を本に残し、名前のない本のページを data/bookPages.js で作る。raw は書き換えない。知らない項目は写さない。
  * @param {unknown} raw JSON として読んだ値
  * @returns {{book: Book|null, problem: string|null}} 成功すれば book、形が違えば problem に理由の文
@@ -113,10 +113,7 @@ export function parseBook(raw) {
   if (parsed.problem !== null) {
     return fail(parsed.problem);
   }
-  book.pages = parsed.pages;
-  if (book.pages.length % 2 !== 0) {
-    book.pages.push({ type: PAGE_KIND.BLANK });
-  }
+  book.pages = bindContents(parsed.pages);
 
   return { book, problem: null };
 }

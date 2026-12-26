@@ -109,7 +109,7 @@ test('ページがオブジェクトでないと、何ページ目かを理由�
 test('number のページの番号は、1以上の整数でなければならない', () => {
   for (const number of [1, 2, 1000]) {
     const { book } = parseBook(makeRaw({ pages: [{ type: 'number', number }] }));
-    assert.deepEqual(book.pages[0], { type: 'number', number });
+    assert.deepEqual(book.pages[1], { type: 'number', number });
   }
   for (const number of [undefined, null, 0, -1, 1.5, '1', Number.NaN, Number.POSITIVE_INFINITY]) {
     assertRejected(makeRaw({ pages: [{ type: 'number', number }] }), /^pages\[0\].*number/);
@@ -119,7 +119,7 @@ test('number のページの番号は、1以上の整数でなければならな
 test('text のページの本文は、文字列でなければならない', () => {
   for (const text of ['', '一行目\n二行目']) {
     const { book } = parseBook(makeRaw({ pages: [{ type: 'text', text }] }));
-    assert.deepEqual(book.pages[0], { type: 'text', text });
+    assert.deepEqual(book.pages[1], { type: 'text', text });
   }
   for (const text of [undefined, null, 0, ['a']]) {
     assertRejected(makeRaw({ pages: [{ type: 'text', text }] }), /^pages\[0\].*text/);
@@ -132,21 +132,12 @@ test('本のファイルに書けない種類と、知らない種類のペー�
   }
 });
 
-test('ページ数が奇数のときは、末尾に白いページが1枚足される', () => {
-  for (const [count, expected] of [[1, 2], [3, 4], [5, 6]]) {
+test('pages の本は、要素ごとに白いページが向かい合い、前と後ろに白いページが付く', () => {
+  for (const count of [1, 2, 3, 4, 5, 6]) {
     const { book, problem } = parseBook(makeRaw({ pages: numberPages(count) }));
     assert.equal(problem, null);
-    assert.equal(book.pages.length, expected);
-    assert.deepEqual(book.pages[count - 1], { type: 'number', number: count });
-    assert.deepEqual(book.pages[count], { type: 'blank' });
-  }
-});
-
-test('ページ数が偶数のときは、ページは足されない', () => {
-  for (const count of [2, 4, 6]) {
-    const { book, problem } = parseBook(makeRaw({ pages: numberPages(count) }));
-    assert.equal(problem, null);
-    assert.deepEqual(book.pages, numberPages(count));
+    const pairs = numberPages(count).map((page) => [page, { type: 'blank' }]).flat();
+    assert.deepEqual(book.pages, [{ type: 'blank' }, ...pairs, { type: 'blank' }]);
   }
 });
 
@@ -185,8 +176,12 @@ test('知らない項目は写さない', () => {
     title: '作り物',
     cover: { leather: '#123456' },
     pages: [
+      { type: 'blank' },
       { type: 'number', number: 3 },
+      { type: 'blank' },
       { type: 'text', text: 'b' },
+      { type: 'blank' },
+      { type: 'blank' },
     ],
   });
 });
@@ -200,8 +195,8 @@ test('emptyBook は、識別子が空で、題名も革の色もページもな�
   assert.deepEqual(emptyBook(), expected);
 });
 
-test('見本の本は検査を通り、ページ数は 40・400・0 になる', () => {
-  for (const [raw, pageCount] of [[sample40, 40], [sample400, 400], [sampleEmpty, 0]]) {
+test('見本の本は検査を通り、ページ数は 82・802・0 になる', () => {
+  for (const [raw, pageCount] of [[sample40, 82], [sample400, 802], [sampleEmpty, 0]]) {
     const { book, problem } = parseBook(raw);
     assert.equal(problem, null);
     assert.equal(book.pages.length, pageCount);
@@ -226,15 +221,19 @@ function textItems(count) {
   return Array.from({ length: count }, (_, i) => ({ id: `item${i}`, text: 'あ' }));
 }
 
-test('items の本は、1項目が1ページになって通る', () => {
+test('items の本は、1項目が文と絵の2ページになって通る', () => {
   assert.deepEqual(parseBook(makeItemRaw([{ id: 'a', text: 'あ', page: 1 }, { id: 'b', text: 'い' }])), {
     book: {
       id: 'test',
       title: null,
       cover: { leather: null },
       pages: [
+        { type: 'blank' },
         { type: 'item', id: 'a', lines: [['　', '　', '一'], ['あ']], choices: [] },
+        { type: 'picture', id: 'a' },
         { type: 'item', id: 'b', lines: [['　', '　', '二'], ['い']], choices: [] },
+        { type: 'picture', id: 'b' },
+        { type: 'blank' },
       ],
       items: [
         { id: 'a', text: 'あ', choices: [], marks: [], page: 1 },
@@ -245,15 +244,12 @@ test('items の本は、1項目が1ページになって通る', () => {
   });
 });
 
-test('items が奇数のときは白いページが1枚足され、偶数のときは足されない', () => {
-  for (const [count, expected] of [[0, 0], [1, 2], [2, 2], [3, 4]]) {
+test('items の本のページ数は、項目の数の2倍に、前と後ろの2ページを足した数になる', () => {
+  for (const [count, expected] of [[0, 0], [1, 4], [2, 6], [3, 8]]) {
     const { book, problem } = parseBook(makeItemRaw(textItems(count)));
     assert.equal(problem, null);
     assert.equal(book.pages.length, expected);
   }
-  const { book } = parseBook(makeItemRaw(textItems(1)));
-  assert.equal(book.pages[0].type, 'item');
-  assert.deepEqual(book.pages[1], { type: 'blank' });
 });
 
 test('pages と items の両方がある本は、失敗する', () => {

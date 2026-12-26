@@ -1,11 +1,20 @@
-/** @file 扉・項目・巻末の紙を並べて本のページを作り、項目の番号や選択肢の行き先と、紙の順のページ番号の対応を決める。 */
+/**
+ * @file 扉・項目・絵・巻末のページを並べて本のページを作り、項目の番号や選択肢の行き先と紙の順のページ番号の対応、
+ * 初めて表紙を開いたときに開くページ（firstPage）を決める。
+ */
 
 /*
- * 項目を持つ本（Book.items がある本）の紙の並びは、次のとおり。
- *   扉（TITLE）、白、項目（番号の順）、項目が奇数なら白、巻末の表（白）、巻末の裏（EPILOGUE。一言のない本は白）
- * 扉と巻末の紙は、ownerLabel がある本だけに付く。ない本は、項目（と、奇数なら白）だけになる。
- * 項目の前に入るページは紙の単位（偶数）とする。番号と紙の順のページ番号の偶数・奇数をそろえ、
- * 番号で向かい合う組が紙の上でも向かい合うようにするため（data/itemOrder.js の条件の前提）。
+ * 本のページの並びは、どの本も [前のページ, (中身, 向かいのページ) の組を中身の数だけ, 後ろのページ] とする。
+ *
+ *   本                       前のページ   中身           向かいのページ   後ろのページ
+ *   項目あり・持ち主の欄あり  扉（TITLE）  ITEM           PICTURE          一言があれば EPILOGUE、なければ BLANK
+ *   項目あり・持ち主の欄なし  BLANK        ITEM           PICTURE          BLANK（一言が書いてあっても BLANK）
+ *   項目なし（pages の本）    BLANK        pages の1要素  BLANK            BLANK
+ *
+ * ページ数は 2×(中身の数)+2（必ず偶数）。中身が0個のときは、持ち主の欄がある本だけ2ページ
+ * （扉と後ろのページ）、ほかは0ページ。
+ * 前のページを1ページだけにするのは、n 番目の中身をページ番号 2n（見開きの右。data/pageOrder.js）に、
+ * 向かいのページを 2n+1（その左）に置き、1つの中身とその向かいが同じ見開きに来るようにするため。
  */
 
 import { PAGE_KIND } from '../core/pageKind.js';
@@ -15,36 +24,22 @@ import { layoutEpilogue } from './itemLayout.js';
 import { ENDING } from './itemFormat.js';
 
 /**
- * 項目の前に入る、扉の紙を作る。項目の番号と紙の順のページ番号のずれは、この戻り値の長さだけで決まる。
- * @param {import('./bookFormat.js').Book} book 項目を持つ本
- * @param {string} owner そろえた持ち主の名前。名前のない本は空の文字列
- * @returns {import('./bookFormat.js').Page[]} 扉と白のページ（ownerLabel のない本は空）
+ * 前のページ、中身と向かいのページの組、後ろのページを、1つの並びにする。どの本の並びも、ここで作る。
+ * @param {import('./bookFormat.js').Page} front 前のページ
+ * @param {[import('./bookFormat.js').Page, import('./bookFormat.js').Page][]} pairs 中身と向かいのページの組
+ * @param {import('./bookFormat.js').Page} back 後ろのページ
+ * @returns {import('./bookFormat.js').Page[]} ページの並び
  */
-function titleSheet(book, owner) {
-  if (book.ownerLabel === undefined) return [];
-  return [
-    { type: PAGE_KIND.TITLE, title: book.title, ownerLabel: book.ownerLabel, owner },
-    { type: PAGE_KIND.BLANK },
-  ];
+function arrange(front, pairs, back) {
+  return [front, ...pairs.flat(), back];
 }
 
 /**
- * 項目のあとに入る、巻末の紙を作る。
- * @param {import('./bookFormat.js').Book} book 項目を持つ本
- * @returns {import('./bookFormat.js').Page[]} 表と裏の2ページ。表は白。裏は、巻末の一言がある本では
- *   一言の種類ごとの行を持つ EPILOGUE のページ、ない本では白（ownerLabel のない本は空）
- */
-function endSheet(book) {
-  if (book.ownerLabel === undefined) return [];
-  return [{ type: PAGE_KIND.BLANK }, endBackPage(book)];
-}
-
-/**
- * 巻末の裏のページを作る。
+ * 持ち主の欄のある本の、後ろのページ（巻末）を作る。
  * @param {import('./bookFormat.js').Book} book 項目と ownerLabel を持つ本
  * @returns {import('./bookFormat.js').Page} 一言のある本は EPILOGUE のページ（行は data/itemLayout.js が決める）、ない本は白のページ
  */
-function endBackPage(book) {
+function endPage(book) {
   if (book.epilogue === undefined) return { type: PAGE_KIND.BLANK };
   const epilogue = Object.fromEntries(
     Object.entries(book.epilogue).map(([kind, text]) => [kind, layoutEpilogue(text)]),
@@ -60,27 +55,49 @@ function endBackPage(book) {
  */
 export function bindBook(book, owner) {
   if (book.items === undefined) return book;
-  const pages = [...titleSheet(book, owner), ...toItemPages(orderItems(book.items, owner))];
-  if (pages.length % 2 !== 0) {
-    pages.push({ type: PAGE_KIND.BLANK });
-  }
-  pages.push(...endSheet(book));
-  return { ...book, pages };
+  const owned = book.ownerLabel !== undefined;
+  const pairs = toItemPages(orderItems(book.items, owner))
+    .map((page) => [page, { type: PAGE_KIND.PICTURE, id: page.id }]);
+  if (!owned && pairs.length === 0) return { ...book, pages: [] };
+  const front = owned
+    ? { type: PAGE_KIND.TITLE, title: book.title, ownerLabel: book.ownerLabel, owner }
+    : { type: PAGE_KIND.BLANK };
+  const back = owned ? endPage(book) : { type: PAGE_KIND.BLANK };
+  return { ...book, pages: arrange(front, pairs, back) };
 }
 
 /**
- * 項目の番号に当たる、紙の順のページ番号を返す。この対応はここだけで決め、ほかで数え直さない。
+ * 項目を持たない本の、pages の要素から、ページの並びを作る。
+ * @param {import('./bookFormat.js').Page[]} contents 検査して写した pages の要素（書き換えない）
+ * @returns {import('./bookFormat.js').Page[]} ページの並び（要素が0個のときは空）
+ */
+export function bindContents(contents) {
+  if (contents.length === 0) return [];
+  const pairs = contents.map((page) => [page, { type: PAGE_KIND.BLANK }]);
+  return arrange({ type: PAGE_KIND.BLANK }, pairs, { type: PAGE_KIND.BLANK });
+}
+
+/**
+ * 番号に当たる、紙の順のページ番号を返す。この対応はここだけで決め、ほかで数え直さない。
  * @param {import('./bookFormat.js').Book} book 整えた本
- * @param {number} number 項目の番号（項目を持たない本では、紙の順のページ番号）
- * @returns {number|null} 項目を持つ本では、番号を 1〜項目の数に丸めた項目のページ番号
- *   （番号が整数でないとき、項目が0個のときは null）。項目を持たない本では、渡された値そのもの
+ * @param {number} number 項目の番号（項目を持たない本では、何番目の中身か）
+ * @returns {number|null} 番号を 1〜中身の数に丸めた、その中身（項目を持つ本では文）のページ番号。
+ *   番号が整数でないとき、中身が0個のときは null
  */
 export function pageOfNumber(book, number) {
-  if (book.items === undefined) return number;
-  const count = book.items.length;
-  if (!Number.isInteger(number) || count === 0) return null;
-  // 扉の紙の長さは名前で変わらないので、名前は空でよい。
-  return titleSheet(book, '').length + Math.min(Math.max(number, 1), count);
+  // 前と後ろの2ページを除いた残りが、中身と向かいのページの組（ページがない本は負になる）。
+  const count = book.pages.length / 2 - 1;
+  if (!Number.isInteger(number) || count < 1) return null;
+  return 2 * Math.min(Math.max(number, 1), count);
+}
+
+/**
+ * 初めて表紙を開いたときに開くページを返す。
+ * @param {import('./bookFormat.js').Book} book 整えた本
+ * @returns {number} 1ページ目が白の本は最初の中身のページ番号、ほかは 1（ページが0枚のときも 1）
+ */
+export function firstPage(book) {
+  return book.pages[0]?.type === PAGE_KIND.BLANK ? pageOfNumber(book, 1) : 1;
 }
 
 /**
@@ -99,11 +116,10 @@ export function numberOfItem(book, id) {
  * @param {import('./bookFormat.js').Book} book bindBook が返した、名前の並びの本
  * @param {string} to 行き先の項目の ID か、ENDING
  * @returns {number|null} 項目の ID なら、その項目のページ番号。ENDING なら、本の最後のページ番号
- *   （巻末の紙がある本では巻末の裏）。ID の項目がないとき、ページが1枚もないときは null
+ *   （巻末の一言がある本では、そのページ）。ID の項目がないとき、ページが1枚もないときは null
  */
 export function pageOfTarget(book, to) {
   if (to === ENDING) return book.pages.length || null;
   const number = numberOfItem(book, to);
-  // null を pageOfNumber に渡さない（項目を持たない本では、渡した値がそのまま返るため）。
   return number === null ? null : pageOfNumber(book, number);
 }

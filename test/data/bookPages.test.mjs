@@ -1,11 +1,11 @@
 /**
- * @file 扉・項目・巻末の紙の並びと、番号とページ番号の対応（js/data/bookPages.js）を確かめる。
+ * @file 扉・項目・絵・巻末のページの並びと、番号とページ番号の対応（js/data/bookPages.js）を確かめる。
  */
 
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { bindBook, numberOfItem, pageOfNumber, pageOfTarget } from '../../js/data/bookPages.js';
+import { bindBook, firstPage, numberOfItem, pageOfNumber, pageOfTarget } from '../../js/data/bookPages.js';
 import { parseBook } from '../../js/data/bookFormat.js';
 import { layoutEpilogue } from '../../js/data/itemLayout.js';
 import { spreadOf } from '../../js/data/pageOrder.js';
@@ -33,28 +33,60 @@ function types(book) {
   return book.pages.map((page) => page.type);
 }
 
-/** 扉と巻末の紙が付く本のデータに足す項目 */
+/**
+ * pages を持つ、作り物の本を作る。
+ * @param {number} count ページの要素の数
+ * @returns {import('../../js/data/bookFormat.js').Book} 整えた本
+ */
+function makePagesBook(count) {
+  const pages = Array.from({ length: count }, (_, i) => ({ type: 'text', text: `本文${i}` }));
+  const { book, problem } = parseBook({ id: 'test', pages });
+  assert.equal(problem, null);
+  return book;
+}
+
+/** 扉が付き、最後が巻末になる本のデータに足す項目 */
 const OWNED = { ownerLabel: 'この本の持ち主' };
 
-test('ownerLabel のある本は、扉、白、項目、巻末の白2ページになる', () => {
-  assert.deepEqual(types(makeBook(2, OWNED)), ['title', 'blank', 'item', 'item', 'blank', 'blank']);
+test('ownerLabel のある本は、扉、項目ごとの文と絵、巻末の1ページになる', () => {
+  for (const count of [1, 2, 3]) {
+    const pairs = Array(count).fill(['item', 'picture']).flat();
+    assert.deepEqual(types(makeBook(count, OWNED)), ['title', ...pairs, 'blank']);
+  }
+  assert.equal(makeBook(40, OWNED).pages.length, 82);
 });
 
-test('項目が奇数なら、巻末の紙の前に白が入る', () => {
-  assert.deepEqual(
-    types(makeBook(3, OWNED)),
-    ['title', 'blank', 'item', 'item', 'item', 'blank', 'blank', 'blank'],
-  );
+test('項目が0個でも、扉のある本は、扉と巻末の2ページになる', () => {
+  assert.deepEqual(types(makeBook(0, OWNED)), ['title', 'blank']);
 });
 
-test('項目が0個でも、扉と巻末の紙は付く', () => {
-  assert.deepEqual(types(makeBook(0, OWNED)), ['title', 'blank', 'blank', 'blank']);
-});
-
-test('ownerLabel のない本は、項目（奇数なら白）だけになる', () => {
-  assert.deepEqual(types(makeBook(2)), ['item', 'item']);
-  assert.deepEqual(types(makeBook(3)), ['item', 'item', 'item', 'blank']);
+test('ownerLabel のない本は、白、項目ごとの文と絵、白になり、項目が0個ならページがない', () => {
+  for (const count of [1, 2, 3]) {
+    const pairs = Array(count).fill(['item', 'picture']).flat();
+    assert.deepEqual(types(makeBook(count)), ['blank', ...pairs, 'blank']);
+  }
   assert.deepEqual(types(makeBook(0)), []);
+});
+
+test('pages の本は、白、要素ごとの中身と白、白になり、要素が0個ならページがない', () => {
+  for (const count of [1, 2, 3]) {
+    const pairs = Array(count).fill(['text', 'blank']).flat();
+    assert.deepEqual(types(makePagesBook(count)), ['blank', ...pairs, 'blank']);
+  }
+  assert.deepEqual(types(makePagesBook(0)), []);
+});
+
+test('絵のページの ID は、前のページの項目の ID と同じになる', () => {
+  for (const overrides of [{}, OWNED]) {
+    const book = makeBook(5, overrides);
+    for (const owner of ['', 'あかり']) {
+      const { pages } = bindBook(book, owner);
+      pages.forEach((page, i) => {
+        if (page.type === 'picture') assert.equal(page.id, pages[i - 1].id);
+      });
+      assert.equal(pages.filter((page) => page.type === 'picture').length, 5);
+    }
+  }
 });
 
 test('扉のページに、題名、言葉、名前が入る', () => {
@@ -86,14 +118,16 @@ test('項目を持たない本は、同じ本をそのまま返す', () => {
   assert.equal(bindBook(book, 'あかり'), book);
 });
 
-test('番号に当たるページの1行目はその番号で、偶数・奇数は番号と同じになる', () => {
+test('番号に当たるページは、その番号の文で、見開きの右に来て、左がその絵になる', () => {
   for (const overrides of [{}, OWNED]) {
     const bound = bindBook(makeBook(12, overrides), 'あかり');
     for (let number = 1; number <= 12; number += 1) {
       const page = pageOfNumber(bound, number);
-      assert.equal(bound.pages[page - 1].lines[0].join('').trim(), toKanjiNumber(number));
-      assert.equal(page % 2, number % 2);
-      assert.equal(spreadOf(page).right - spreadOf(number).right, page - number);
+      const { right, left } = spreadOf(page);
+      assert.equal(right, page);
+      assert.equal(bound.pages[right - 1].lines[0].join('').trim(), toKanjiNumber(number));
+      assert.equal(bound.pages[left - 1].type, 'picture');
+      assert.equal(bound.pages[left - 1].id, bound.pages[right - 1].id);
     }
   }
 });
@@ -112,22 +146,36 @@ test('整数でない番号と、項目が0個の本は null になる', () => {
   assert.equal(pageOfNumber(makeBook(0), 1), null);
 });
 
-test('項目を持たない本では、番号は渡したまま返る', () => {
-  const { book } = parseBook({ id: 'test', pages: [] });
-  for (const number of [0, 1, 99, 1.5]) assert.equal(pageOfNumber(book, number), number);
+test('項目を持たない本でも、番号は丸めて中身のページになり、整数でないときは null になる', () => {
+  const book = makePagesBook(3);
+  for (const number of [1, 2, 3]) {
+    assert.deepEqual(book.pages[pageOfNumber(book, number) - 1], { type: 'text', text: `本文${number - 1}` });
+  }
+  for (const number of [0, -5]) assert.equal(pageOfNumber(book, number), pageOfNumber(book, 1));
+  for (const number of [4, 1000]) assert.equal(pageOfNumber(book, number), pageOfNumber(book, 3));
+  for (const number of [1.5, Number.NaN, '1', undefined, null]) assert.equal(pageOfNumber(book, number), null);
+  assert.equal(pageOfNumber(makePagesBook(0), 1), null);
 });
 
-test('『消えない火の洞窟』は44ページで、1ページ目が扉、2ページ目と巻末の表が白、最後が一言のページになる', () => {
+test('初めて開くページは、扉のある本では 1、扉のない本では最初の中身、ページのない本では 1', () => {
+  for (const count of [0, 3]) assert.equal(firstPage(makeBook(count, OWNED)), 1);
+  for (const book of [makeBook(3), makePagesBook(3)]) {
+    assert.equal(firstPage(book), pageOfNumber(book, 1));
+    assert.notEqual(book.pages[firstPage(book) - 1].type, 'blank');
+  }
+  for (const book of [makeBook(0), makePagesBook(0)]) assert.equal(firstPage(book), 1);
+});
+
+test('『消えない火の洞窟』は82ページで、1ページ目が扉、項目の文と絵が40組続き、最後が一言のページになる', () => {
   const url = new URL('../../books/kienai-hi/book.json', import.meta.url);
   const { book, problem } = parseBook(JSON.parse(readFileSync(url, 'utf8')));
   assert.equal(problem, null);
   for (const owner of ['', 'あかり', '山田太郎', 'Alice', '\u{20BB7}野家']) {
     const pages = types(bindBook(book, owner));
-    assert.equal(pages.length, 44, `名前: ${owner}`);
+    assert.equal(pages.length, 82, `名前: ${owner}`);
     assert.equal(pages[0], 'title');
-    assert.equal(pages[1], 'blank');
-    assert.deepEqual(pages.slice(-2), ['blank', 'epilogue']);
-    assert.deepEqual(pages.slice(2, -2), Array(40).fill('item'));
+    assert.equal(pages.at(-1), 'epilogue');
+    assert.deepEqual(pages.slice(1, -1), Array(40).fill(['item', 'picture']).flat());
   }
 });
 
@@ -161,7 +209,7 @@ test('知らない ID と、項目が0個の本の項目の ID は null にな�
 });
 
 test('項目が0個でも扉のある本では、巻末は最後のページになる', () => {
-  assert.equal(pageOfTarget(makeBook(0, OWNED), '巻末'), 4);
+  assert.equal(pageOfTarget(makeBook(0, OWNED), '巻末'), 2);
 });
 
 test('ページのない本は、項目の ID でも巻末でも null になる', () => {
@@ -203,9 +251,9 @@ test('『消えない火の洞窟』は、選択肢だけをたどって、結�
 /** 作り物の巻末の一言 */
 const EPILOGUES = { kept: '守った人への一言', broken: '破った人への\n一言' };
 
-test('一言のある本の巻末の紙は、白と、一言の行を持つ裏のページになる', () => {
+test('一言のある本の最後のページは、一言の行を持つページになる', () => {
   const book = makeBook(3, { ...OWNED, epilogue: EPILOGUES });
-  assert.deepEqual(types(book).slice(-2), ['blank', 'epilogue']);
+  assert.deepEqual(types(book).slice(-2), ['picture', 'epilogue']);
   const expected = { kept: layoutEpilogue(EPILOGUES.kept), broken: layoutEpilogue(EPILOGUES.broken) };
   assert.deepEqual(book.pages.at(-1).epilogue, expected);
   assert.deepEqual(bindBook(book, 'あかり').pages.at(-1).epilogue, expected);
@@ -219,13 +267,13 @@ test('一言が片方だけの本は、書いた種類の行だけを持つ', ()
   }
 });
 
-test('持ち主の欄のない本は、一言があっても、項目（奇数なら白）だけになる', () => {
+test('持ち主の欄のない本の並びは、一言があっても変わらない', () => {
   for (const count of [0, 2, 3]) {
     assert.deepEqual(makeBook(count, { epilogue: EPILOGUES }).pages, makeBook(count).pages);
   }
 });
 
-test('紙の枚数と、巻末の裏より前の並びは、一言の有無で変わらない', () => {
+test('ページ数と、最後より前の並びは、一言の有無で変わらない', () => {
   for (const count of [0, 2, 3, 12]) {
     for (const owner of ['', 'あかり']) {
       const plain = bindBook(makeBook(count, OWNED), owner);

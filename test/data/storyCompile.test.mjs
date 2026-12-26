@@ -76,7 +76,7 @@ test('作った文字列は、本のデータとして読める', () => {
   const { book, problem } = parseBook(JSON.parse(compileStory(CLEAN, hasAll).json));
   assert.equal(problem, null);
   assert.equal(book.id, 'trial');
-  assert.equal(book.pages.length, 2);
+  assert.equal(book.pages.length, 6);
 });
 
 test('注意だけなら、本のデータを作る', () => {

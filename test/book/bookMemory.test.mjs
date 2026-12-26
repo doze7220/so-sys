@@ -278,7 +278,8 @@ test('項目が0個の本、始まりのない本、items を持たない本で�
 test('始まりのない本では、冒険した回数は増えない', () => {
   const { book } = parseBook({ id: 'n', items: [makeItem('a', ['a'])] });
   const memory = createBookMemory(book.items);
-  assert.equal(memory.choose(book.pages[0], 0), false);
+  const page = book.pages.find((p) => p.type === PAGE_KIND.ITEM);
+  assert.equal(memory.choose(page, 0), false);
   assert.equal(memory.snapshot.adventures, 0);
   assert.equal(memory.snapshot.place, 'a');
 });
