@@ -3,6 +3,7 @@
  */
 
 import { openSheets, turnedSheets } from '../book/sheetOrder.js';
+import { feel } from '../core/feel.js';
 import { PAGE_KIND } from '../core/pageKind.js';
 
 /*
@@ -11,7 +12,8 @@ import { PAGE_KIND } from '../core/pageKind.js';
  *   1. いま開いているページ（めくれて去っていく間も同じ）：scene.textFace（省くと READ）
  *   2. 指で覗いているページ：READ
  *   3. 1枚めくりか、表紙を開くめくりの行き先で、文を表示したことがある（scene.seen。省くと、ある）：READ
- *   4・5. ほか（上に当てはまらない行き先と、続けてめくるときに通り過ぎるページ）：PICTURE
+ *   4. 上に当てはまらない行き先：PICTURE（feel.pictureTime が0より大きく、文を表示したことがなければ HEADING）
+ *   5. ほか（続けてめくるときに通り過ぎるページ）：PICTURE
  * 閉じている本の current は読んでいるページではないので、1と2は、本が開いているときだけ当てはめる。
  * 姿を足すときは、FACE、LOOKS、要るなら FALLBACKS に足す。
  */
@@ -124,10 +126,10 @@ function chooser(scene, motion, peeked) {
     if (number === null || !hasFaces(scene, number)) return FACE.PLAIN;
     if (isOpen(scene, number)) return textFace;
     if (peeked !== null && turnedSheets(mode, number) === turnedSheets(mode, peeked)) return FACE.READ;
-    if (motion?.reads && number === motion.destination && (seen?.(book.pageAt(number).id) ?? true)) {
-      return FACE.READ;
-    }
-    return FACE.PICTURE;
+    if (number !== motion?.destination) return FACE.PICTURE;
+    const known = seen?.(book.pageAt(number).id) ?? true;
+    if (motion.reads && known) return FACE.READ;
+    return feel.pictureTime > 0 && !known ? FACE.HEADING : FACE.PICTURE;
   };
 }
 

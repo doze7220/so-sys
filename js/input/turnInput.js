@@ -87,6 +87,8 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * 指やマウスの左ボタンが触れるたびに、ほかの何よりも先に revealEpilogue を呼ぶ（説明のメモに触れた指と、
  * 先に置いた指を離さないまま足した2本目の指を含む）。画面のどこに何で触れても、巻末の一言の全部の文字が
  * すぐ見えるようにするため。
+ * 続けて、同じく何よりも先に revealText を呼ぶ。それで項目の文が出た指には、選択肢を持たせない
+ * （見えていなかった選択肢を、そのまま選ばないため）。
  * @param {object} options 受け取る先と、参照の取り方
  * @param {HTMLCanvasElement} options.canvas 操作を受けるキャンバス
  * @param {() => Scene} options.getScene いま画面に描いているものを返す
@@ -108,18 +110,20 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * @param {FoldNoteInput} options.foldNoteInput 説明のメモの操作
  * @param {NameInput} options.nameInput 名前を書く操作
  * @param {() => void} options.revealEpilogue 間を置いている途中と、浮かび上がる途中の巻末の一言を、すぐ全部見せる
+ * @param {() => boolean} options.revealText 開いている項目の、出きる前の文をすぐ見せる（出したら true。
+ *   紙が動いている間は何もせず false）
  * @returns {{ cancel: () => void, getPlan: () => Readonly<TurnPlan> | null, isPressing: () => boolean }}
  *   cancel は、いまの指を離すまで無視する。画面の大きさが変わるときと、この操作のほかでページが動くときは、
- *   呼ぶ側が先に cancel を呼び、続けて PageTurn の finish と、見え方の状態（本のずらし、指の出し入れ、覗き、
- *   角の動き、選択肢の薄い線、折り目の一覧）の reset を呼び、巻末の一言を出きらせる（main.js の endTurn が呼ぶ
- *   EpilogueFade の finish。cancel は紙を動かさない）。
+ *   呼ぶ側が先に cancel を呼び、続けて文の出方の途中の段階を片付け（TextFade の settle）、PageTurn の finish と、
+ *   見え方の状態（本のずらし、指の出し入れ、覗き、角の動き、選択肢の薄い線、折り目の一覧）の reset を呼び、
+ *   巻末の一言を出きらせる（main.js の endTurn が呼ぶ EpilogueFade の finish。cancel は紙を動かさない）。
  *   getPlan は、指が持っている、まだ引き始めていない紙（指しおりの指のページまでの紙と、
  *   一覧の行の近くまでの紙を含む）を返す（選択肢の行き先の紙は choiceInput.js の plan が持つ）。
  *   isPressing は、指かマウスのボタンを置いていれば true を返す
  */
 export function attachTurnInput({
   canvas, getScene, getTurn, requestDraw, requestPrepare, shift, finishMotion, fingerInput,
-  cornerInput, choiceInput, foldListInput, foldNoteInput, nameInput, revealEpilogue,
+  cornerInput, choiceInput, foldListInput, foldNoteInput, nameInput, revealEpilogue, revealText,
 }) {
   /** @type {Finger | null} */
   let finger = null;
@@ -338,7 +342,7 @@ export function attachTurnInput({
   }
 
   /**
-   * ポインタを置いた。先に revealEpilogue を呼び、いまの指がなければ、この指を使い始め、触れた所にあるものを調べる。
+   * ポインタを置いた。先に revealEpilogue と revealText を呼び、いまの指がなければ、この指を使い始め、触れた所にあるものを調べる。
    * @param {PointerEvent} event イベント
    * @returns {void}
    */
@@ -346,6 +350,8 @@ export function attachTurnInput({
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     // 使っている指があるときの2本目の指と、メモに触れる指でも呼ぶので、ほかの判断より先に置く
     revealEpilogue();
+    // 紙の動きを終わらせる前に呼ぶ。動いている途中の指では、着いた先の文を出さない
+    const revealed = revealText();
     if (finger !== null) return;
 
     const { offsetX: x, offsetY: y } = event;
@@ -381,7 +387,7 @@ export function attachTurnInput({
       : null;
     const shifted = scene.shift !== null;
     const cornerPage = hit?.corner ?? null;
-    const choice = hit?.choice ?? null;
+    const choice = revealed ? null : hit?.choice ?? null;
     let grip = null;
     if (hit?.kind === 'list') {
       grip = foldListInput.hold(scene, hit);

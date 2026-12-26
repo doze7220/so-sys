@@ -137,7 +137,8 @@ function nameFieldAt({ shift, book }, { layout, places, readSide }, x, y) {
 }
 
 /**
- * 画面の位置が選択肢の反応する範囲なら、その選択肢を返す。本をずらしている間と、読み終えた側の面にはない。
+ * 画面の位置が選択肢の反応する範囲なら、その選択肢を返す。本をずらしている間と、読み終えた側の面と、
+ * 文が出ていない間（scene.textShown が false）にはない。
  * 角の範囲が先なので、呼ぶ側は角でないときだけ尋ねる。
  * @param {import('./screenView.js').Scene} scene 描いているもの
  * @param {import('./bookPose.js').BookPose} pose 本の各部のいまの位置
@@ -145,8 +146,8 @@ function nameFieldAt({ shift, book }, { layout, places, readSide }, x, y) {
  * @param {number} y 縦の位置（CSS ピクセル）
  * @returns {ChoiceHit | null} 選択肢の範囲でなければ null
  */
-function choiceAt({ shift, book, grid }, { layout, places, readSide }, x, y) {
-  if (shift) return null;
+function choiceAt({ shift, book, grid, textShown }, { layout, places, readSide }, x, y) {
+  if (shift || textShown === false) return null;
   for (const { slot, page } of places) {
     if (slot === readSide) continue;
     const content = book.pageAt(page);

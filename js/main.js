@@ -34,10 +34,12 @@ import { createFingerPeek } from './view/fingerPeek.js';
 import { createFingerSlide } from './view/fingerSlide.js';
 import { createFoldList } from './view/foldList.js';
 import { createFoldNote } from './view/foldNote.js';
+import { openFaces } from './view/itemFace.js';
 import { computeLayout, readScreen, watchScreen } from './view/layout.js';
 import { loadNameFont } from './view/nameFont.js';
 import { createScreenHold } from './view/screenHold.js';
 import { createScreenView } from './view/screenView.js';
+import { createTextFade } from './view/textFade.js';
 
 /**
  * 起動したエンジンの操作の口。
@@ -112,6 +114,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
   const list = createFoldList();
   const note = createFoldNote();
   const epilogue = createEpilogueFade();
+  const textFade = createTextFade();
 
   /**
    * いま画面に描くもの。
@@ -132,6 +135,10 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     note: note.active,
     epilogue: epilogue.shown,
     rising: epilogue.rising,
+    textFace: textFade.face,
+    seen: (id) => shownItems.has(id),
+    textShown: textFade.textShown,
+    textMotion: textFade.motion,
     grid: PAGE_GRID,
     fontLoaded,
     nameFontLoaded,
@@ -188,22 +195,71 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
   }
 
   /**
-   * 見開きで項目を開いていて、浮いている紙がなければ、その項目を、文を表示した項目に足す。
-   * 見開きの右（文）と左（絵）のどちらを読んでいることになっていても、同じ項目を開いている。
-   * 紙が止まるたび（step と finishMotion）に呼ぶ。
+   * 浮いている紙がなければ、文の出方に、開いているページに紙が止まっていることを知らせる。
    * @returns {void}
    */
-  function addShown() {
-    if (!book || book.closed !== null || turn.active || layout.mode !== 'spread') return;
-    const page = book.pageAt(book.current);
-    if (page.type === PAGE_KIND.ITEM || page.type === PAGE_KIND.PICTURE) shownItems.add(page.id);
+  function arriveText() {
+    if (!book || turn.active) return;
+    const page = book.closed === null ? book.current : null;
+    const now = scene();
+    // 姿を選ぶページ（片面の、絵のある項目）だけが、文を遅れて出す
+    const fades = openFaces(now, page).length > 0;
+    textFade.arrive(page, {
+      fades,
+      seen: fades && shownItems.has(book.pageAt(page).id),
+      ready: fades && screen.pictureReady(now),
+    });
   }
 
   /**
-   * 紙と本と指と角と折り目の一覧と説明のメモと巻末の一言の動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
+   * 文の出方が待ち始めるなら、描かずに feel.textWait 秒待ってから、浮かび上がらせる。
+   * @returns {void}
+   */
+  function waitText() {
+    const ticket = textFade.startWait();
+    if (ticket === null) return;
+    loop.wait(feel.textWait, () => {
+      // 紙を引き始めてから次のコマの settle までの間に待ちが切れたら、浮かび上がらせない（去っていくページの姿を
+      // 変えないため）。何もしないと、次のコマの前に紙が戻ったとき（finishMotion）に、番号を渡し済みの waiting の
+      // まま残って文が出なくなるので、settle で pending に戻して、紙が止まったあとに待ち直す
+      if (turn.active) textFade.settle();
+      else if (textFade.rise(ticket)) loop.request();
+    });
+  }
+
+  /**
+   * 画面に触れたときに、開いている項目の出きる前の文を、すぐ出す。紙が動いている間は何もしない
+   * （去っていくページの姿を変えず、前の項目を、文を表示した項目に足さないため）。
+   * @returns {boolean} 文を出したら true
+   */
+  function revealText() {
+    if (turn?.active || !textFade.reveal()) return false;
+    // このあとすぐ紙を引き始めると step では足せないので、ここで足す
+    addShown();
+    loop.request();
+    return true;
+  }
+
+  /**
+   * 開いている項目の文が見え始めていて、浮いている紙がなければ、その項目を、文を表示した項目に足す。
+   * 見開きの文はいつも見えていて、右（文）と左（絵）のどちらを読んでいることになっていても、同じ項目を開いている。
+   * 紙が止まるたび（step と finishMotion）と、触れて文を出したときに呼ぶ。紙が止まったときは、arriveText の
+   * あとに呼ぶ（前のページの段階を見ないため）。
+   * @returns {void}
+   */
+  function addShown() {
+    if (!book || book.closed !== null || turn.active || !textFade.opened) return;
+    const page = book.pageAt(book.current);
+    if (page.type === PAGE_KIND.ITEM || (layout.mode === 'spread' && page.type === PAGE_KIND.PICTURE)) {
+      shownItems.add(page.id);
+    }
+  }
+
+  /**
+   * 紙と本と指と角と折り目の一覧と説明のメモと巻末の一言と文の出方の動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
    * （めくり終えた紙の位置は、ずらしていないときの位置と同じなので、絵は飛ばない）。
    * @param {number} dt 進める秒数
-   * @returns {boolean} 紙か本か指か角か一覧かメモか一言のどれかが、まだ動くなら true
+   * @returns {boolean} 紙か本か指か角か一覧かメモか一言か文のどれかが、まだ動くなら true
    */
   function step(dt) {
     // 紙が増えるのは操作の受け取りの中だけなので、進める前を見れば、このコマのめくりが分かる
@@ -212,6 +268,14 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     const turning = turn?.advance(dt) ?? false;
     if (book?.current !== page) shift.reset();
     requestNameFont();
+    let fading = false;
+    if (turn?.active) {
+      textFade.settle();
+    } else {
+      arriveText();
+      fading = textFade.advance(dt);
+      waitText();
+    }
     addShown();
     arriveEpilogue();
     const shifting = shift.advance(dt);
@@ -221,7 +285,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     const listing = list.advance(dt);
     const noting = note.advance(dt);
     const rising = epilogue.advance(dt);
-    const moving = turning || shifting || sliding || peeking || cornering || listing || noting || rising;
+    const moving = turning || shifting || sliding || peeking || cornering || listing || noting || rising || fading;
     // 止まった紙面で、マウスの下の選択肢を調べ直す
     if (!moving) choiceInput.refresh();
     return moving;
@@ -336,6 +400,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     foldNoteInput,
     nameInput,
     revealEpilogue,
+    revealText,
   });
 
   /**
@@ -347,7 +412,9 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     nameInput.hurry();
     const page = book?.current;
     const finished = turn?.finish() ?? false;
+    // このあとの操作が着いた項目の段階を見るように、次のコマを待たずに知らせる。
     // このあとすぐ紙を引き始めると step では足せないので、止まったここで足す
+    arriveText();
     addShown();
     const shifted = book?.current !== page ? shift.reset() : shift.finish();
     const slid = slide.finish();
@@ -360,14 +427,15 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
   /**
    * 指の操作のほかでページや配置が変わる前に、いまの指を無視させ、めくりを終わらせて、
    * 本のずらし、指の出し入れ、覗き、角の動き、選択肢の薄い線、折り目の一覧をなくす。
-   * 間を置いている途中と浮かび上がる途中の巻末の一言は、出きらせる。
+   * 間を置いている途中と浮かび上がる途中の巻末の一言は、出きらせる。文の出方の途中の段階は、片付ける。
    * 引いている途中の紙は、めくる前に戻る。名前を書いたあとのめくりを待っていれば、始めて終わらせる。
    * @returns {boolean} 紙の動きを終わらせたか、ずれていた本を戻したか、出し入れや覗きの指、動いている角、薄い線、一覧の
-   *   どれかをなくしたか、一言を出きらせたら true
+   *   どれかをなくしたか、一言を出きらせたか、文の出方の段階を変えたら true
    */
   function endTurn() {
     nameInput.hurry();
     input.cancel();
+    const settled = textFade.settle();
     const finished = turn?.finish() ?? false;
     const shifted = shift.reset();
     const slid = slide.reset();
@@ -376,7 +444,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     const unmarked = choiceInput.reset();
     const listed = list.reset();
     const revealed = epilogue.finish();
-    return finished || shifted || slid || peeked || cornered || unmarked || listed || revealed;
+    return finished || shifted || slid || peeked || cornered || unmarked || listed || revealed || settled;
   }
 
   /**
@@ -419,6 +487,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     memory = nextMemory;
     shownItems = nextShown;
     epilogue.reset(nextMemory.snapshot.epilogue);
+    textFade.reset();
     fingers = createBookFingers(book);
     turn = createPageTurn(book, fingers, createFreshRng());
     reportMemory();

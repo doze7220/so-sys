@@ -1,0 +1,221 @@
+/**
+ * @file いま開いているページの、文の出方の段階と進み具合を持つ。
+ */
+
+import { feel } from '../core/feel.js';
+import { FACE } from './itemFace.js';
+
+/**
+ * 動いている途中の文の出方。重ねて描くための写し。
+ * @typedef {object} TextMotion
+ * @property {'drawing' | 'rising'} stage 段階
+ * @property {number} amount drawing は絵が見えてきた度合い、rising は文の度合い（0〜1。一定の速さで進む）
+ * @property {number} lift 文を上へずらす量（mm。0以上）
+ */
+
+/**
+ * 文の出方の状態と、その操作の口。
+ * 段階は、次の5つ。pending（番号・見出し。絵の画像ができるのを待つ）、drawing（絵が見えてくる途中。
+ * feel.pictureTime が0なら通らない）、waiting（絵と番号・見出し。feel.textWait 秒待つ）、rising（絵が薄くなり、
+ * 文が浮かぶ途中）、shown（薄い絵と文）。
+ * 動かすのは main.js だけで（input/ は、main.js が渡した revealText を呼ぶ）、描画は読むだけとする。
+ * main.js は、紙がめくれていないコマでは arrive、advance、startWait の順に呼び、startWait が番号を返したら、
+ * 時間を待ってから rise を呼ぶ。紙がめくれているコマと endTurn では、settle を呼ぶ。
+ * 操作は描画を呼ばない。時間も待たない。待つことと描き直しは、呼び出し側が受け持つ。
+ * @typedef {object} TextFade
+ * @property {string} face いまの姿（itemFace.js の FACE の値）
+ * @property {boolean} textShown 文が出きっている（shown）ときだけ true
+ * @property {boolean} opened 文が見え始めていれば（pending・drawing・waiting のほか）true
+ * @property {Readonly<TextMotion>|null} motion 動いている途中（drawing・rising）の写し。ほかは null
+ * @property {(page: number|null, at: { fades: boolean, seen: boolean, ready: boolean }) => void} arrive
+ *   紙が止まっているコマで、advance より先に呼ぶ
+ * @property {(dt: number) => boolean} advance 動きを dt 秒進める（次のコマも要るなら true）
+ * @property {() => number|null} startWait 待ち始めるなら、その待ちの番号
+ * @property {(ticket: number) => boolean} rise 待ち時間がたったとき（浮かび上がり始めたら true）
+ * @property {() => boolean} reveal 触れたとき。文をすぐ出す（変わったら true）
+ * @property {() => boolean} settle 紙がめくれている間と endTurn で呼ぶ。途中の段階を片付ける（変わったら true）
+ * @property {() => void} reset 本を作り直したとき。覚えたページもなくす
+ */
+
+/**
+ * 文の出方の状態を作る。
+ * @returns {TextFade} 文が出ている状態
+ */
+export function createTextFade() {
+  /** @type {'pending' | 'drawing' | 'waiting' | 'rising' | 'shown'} いまの段階 */
+  let stage = 'shown';
+  /** @type {number|null} 前に arrive が受け取ったページ（閉じた本と、reset のあとは null） */
+  let current = null;
+  /** @type {number} drawing と rising の進み具合（0〜1） */
+  let amount = 0;
+  /** waiting から pending に戻して、絵がもう見えていたことを覚えていれば true */
+  let pictured = false;
+  /** @type {number} いちばん新しい待ちの番号。waiting に入るたびに増やすので、前の番号は効かなくなる */
+  let lastTicket = 0;
+  /** いまの waiting の番号を、startWait で渡していれば true */
+  let handed = false;
+
+  /**
+   * 段階を替える。pending からほかの段階に進むと、絵が見えていた覚えはなくなる。
+   * @param {'pending' | 'drawing' | 'waiting' | 'rising' | 'shown'} next 次の段階
+   * @returns {void}
+   */
+  function enter(next) {
+    stage = next;
+    amount = 0;
+    if (next !== 'pending') pictured = false;
+    if (next === 'waiting') {
+      lastTicket += 1;
+      handed = false;
+    }
+  }
+
+  /**
+   * drawing か rising の進み具合を進める。秒数が0なら、割らずに、すぐ進み終える。
+   * @param {number} dt 進める秒数
+   * @param {number} seconds 進み終えるまでの秒数
+   * @returns {boolean} 進み終えたら true
+   */
+  function progress(dt, seconds) {
+    amount = seconds > 0 ? amount + dt / seconds : 1;
+    return amount >= 1;
+  }
+
+  return {
+    /**
+     * いまの姿。
+     * @returns {string} shown は READ、ほかは PICTURE。ただし、feel.pictureTime が0より大きいときの
+     *   pending と drawing は HEADING（絵がもう見えていた pending は PICTURE）
+     */
+    get face() {
+      if (stage === 'shown') return FACE.READ;
+      const coming = stage === 'pending' || stage === 'drawing';
+      return coming && !pictured && feel.pictureTime > 0 ? FACE.HEADING : FACE.PICTURE;
+    },
+
+    /**
+     * 文が出きっているか。
+     * @returns {boolean} shown なら true
+     */
+    get textShown() {
+      return stage === 'shown';
+    },
+
+    /**
+     * 文が見え始めたか。
+     * @returns {boolean} pending・drawing・waiting のほかなら true
+     */
+    get opened() {
+      return stage !== 'pending' && stage !== 'drawing' && stage !== 'waiting';
+    },
+
+    /**
+     * 動いている途中の、いまの写し。
+     * @returns {Readonly<TextMotion>|null} 途中でなければ null
+     */
+    get motion() {
+      return stage === 'drawing' || stage === 'rising' ? Object.freeze({ stage, amount, lift: 0 }) : null;
+    },
+
+    /**
+     * 紙が止まっていることを受け取る。fades でなければ、いつも shown にする。ページが前と違えば、
+     * seen なら shown、ほかは pending にする。pending で ready なら、drawing か waiting に進む。
+     * @param {number|null} page 開いているページ（本が閉じていれば null）
+     * @param {object} at そのページの様子
+     * @param {boolean} at.fades 片面で、絵のある項目が開いていれば true
+     * @param {boolean} at.seen その項目の文を表示したことがあれば true
+     * @param {boolean} at.ready そのページの、絵の姿の画像ができていれば true（ScreenView の pictureReady）
+     * @returns {void}
+     */
+    arrive(page, { fades, seen, ready }) {
+      const moved = page !== current;
+      current = page;
+      if (!fades) {
+        enter('shown');
+        return;
+      }
+      if (moved) {
+        pictured = false;
+        enter(seen ? 'shown' : 'pending');
+      }
+      if (stage === 'pending' && ready) {
+        enter(feel.pictureTime > 0 && !pictured ? 'drawing' : 'waiting');
+      }
+    },
+
+    /**
+     * 動きを進める。drawing は feel.pictureTime 秒で waiting に、rising は feel.textTime 秒で shown になる。
+     * @param {number} dt 進める秒数
+     * @returns {boolean} 次のコマも要るなら true。pending の間は、画像ができたことを次のコマで受け取れるように true
+     */
+    advance(dt) {
+      if (stage === 'drawing') {
+        if (!progress(dt, feel.pictureTime)) return true;
+        enter('waiting');
+        return false;
+      }
+      if (stage === 'rising') {
+        if (!progress(dt, feel.textTime)) return true;
+        enter('shown');
+        return false;
+      }
+      return stage === 'pending';
+    },
+
+    /**
+     * 待ち始める番号を渡す。waiting に入るたびに1回だけ渡す。
+     * @returns {number|null} 渡す番号（rise に渡す）。ほかは null
+     */
+    startWait() {
+      if (stage !== 'waiting' || handed) return null;
+      handed = true;
+      return lastTicket;
+    },
+
+    /**
+     * 浮かび上がり始める。waiting で、番号がいちばん新しいときだけ働く。
+     * @param {number} ticket startWait が返した番号
+     * @returns {boolean} 始めたら true
+     */
+    rise(ticket) {
+      if (stage !== 'waiting' || ticket !== lastTicket) return false;
+      enter('rising');
+      return true;
+    },
+
+    /**
+     * 出きる前の段階を、すぐ shown にする。
+     * @returns {boolean} 変わったら true
+     */
+    reveal() {
+      if (stage !== 'pending' && stage !== 'drawing' && stage !== 'waiting' && stage !== 'rising') return false;
+      enter('shown');
+      return true;
+    },
+
+    /**
+     * 途中の段階を片付ける。rising は shown にする。drawing と waiting は pending に戻し、画像がそろってから
+     * 待ち直す。waiting から戻すときは、絵がもう見えていたことを覚える。pending の間に続けて呼んでも、覚えは残る。
+     * @returns {boolean} 段階が変わったら true
+     */
+    settle() {
+      if (stage === 'rising') {
+        enter('shown');
+        return true;
+      }
+      if (stage !== 'drawing' && stage !== 'waiting') return false;
+      if (stage === 'waiting') pictured = true;
+      enter('pending');
+      return true;
+    },
+
+    /**
+     * 覚えたページをなくして、文が出ている状態にする。
+     * @returns {void}
+     */
+    reset() {
+      current = null;
+      enter('shown');
+    },
+  };
+}

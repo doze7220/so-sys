@@ -106,6 +106,10 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
  * @property {string} [textFace] いま開いているページの姿（itemFace.js の FACE の値）。省くと READ（薄い絵と文）。
  *   片面の、絵のある項目のページだけに効く
  * @property {(id: string) => boolean} [seen] その項目の文を表示したことがあるかを答える。省くと、どれもある
+ * @property {boolean} [textShown] いま開いているページの文が出きっていれば true（TextFade の textShown）。
+ *   false の間は、選択肢に触れられない。省くと true
+ * @property {Readonly<import('./textFade.js').TextMotion> | null} [textMotion] 動いている途中の文の出方
+ *   （TextFade の motion）。省くか null なら、途中ではない
  * @property {Readonly<import('../book/pageTurn.js').TurnPlan> | null} plan これから引き始めるかもしれない紙（なければ null）。
  *   画像を先に作るためと、描く画像の細かさの判断に使う。続けてめくれている間は、その計画（PageTurn の riffling）を
  *   入れる。いま読んでいるページと layout の mode で作ったものだけを渡す
@@ -118,8 +122,10 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
  * @returns {{
  *   draw: (scene: Scene) => boolean,
  *   prepare: (scene: Scene,
- *     upcoming?: ReadonlyArray<Readonly<import('../book/pageTurn.js').TurnPlan>>) => boolean
- * }} draw は画面全体を描き直す（描き残しがあれば true）。prepare は次に使うページの画像の仕事を1つ進める
+ *     upcoming?: ReadonlyArray<Readonly<import('../book/pageTurn.js').TurnPlan>>) => boolean,
+ *   pictureReady: (scene: Scene) => boolean
+ * }} draw は画面全体を描き直す（描き残しがあれば true）。prepare は次に使うページの画像の仕事を1つ進める。
+ *   pictureReady はいま開いているページの絵の姿の画像があるかを答える
  */
 export function createScreenView(canvas) {
   const ctx = canvas.getContext('2d');
@@ -307,6 +313,15 @@ export function createScreenView(canvas) {
      */
     prepare(scene, upcoming = []) {
       return picker.prepare(scene, upcoming);
+    },
+
+    /**
+     * 片面で、いま開いているページの、絵の姿の画像があるかを答える（imagePicker の pictureReady）。画像は作らない。
+     * @param {Scene} scene 描くもの
+     * @returns {boolean} 画像があれば true
+     */
+    pictureReady(scene) {
+      return picker.pictureReady(scene);
     },
   };
 }

@@ -28,7 +28,7 @@ const FINE_COST = SMALL_PER_FRAME;
  * 画像1枚の指定。ページ番号（無地は null）と、綴じ目の側と、姿（itemFace.js の FACE の値。無地は PLAIN）の組。
  * 白い紙だけに見えるページ（pageView の isPlainPaper）は、番号を持たず無地にする。ページ番号を持つ指定は、pageImage と
  * faceImages だけで作る（上限の枚数で一覧を切る前に null にしないと、白いページが枠を使う）。
- * ほかで直接作る指定は、番号が null の無地だけ。
+ * ほかで直接作る指定は、番号が null の無地と、すでにある指定の姿だけを替えたもの。
  * @typedef {[number | null, 'left' | 'right', string]} ImageSpec
  */
 
@@ -241,8 +241,10 @@ function smallNeeded(scene, plans) {
  *       lacking: boolean
  *     },
  *   prepare: (scene: import('./screenView.js').Scene,
- *     upcoming: ReadonlyArray<Readonly<import('../book/pageTurn.js').TurnPlan>>) => boolean
- * }} take はこの1コマで置く画像をそろえる。prepare は次に使う画像の仕事を1つ進める
+ *     upcoming: ReadonlyArray<Readonly<import('../book/pageTurn.js').TurnPlan>>) => boolean,
+ *   pictureReady: (scene: import('./screenView.js').Scene) => boolean
+ * }} take はこの1コマで置く画像をそろえる。prepare は次に使う画像の仕事を1つ進める。pictureReady は
+ *   いま開いているページの絵の姿の画像があるかを答える
  */
 export function createImagePicker() {
   const images = createPageImages();
@@ -465,6 +467,17 @@ export function createImagePicker() {
       }
       if (small.length > 0) return advance(small[0], true);
       return false;
+    },
+
+    /**
+     * 片面で、いま開いているページの PICTURE の細かい絵があるかを答える。画像は作らない
+     * （作るのは take と prepare。ある画像は「使った」ことにする）。
+     * @param {import('./screenView.js').Scene} scene 描くもの
+     * @returns {boolean} 画像があれば true。本がなければ false
+     */
+    pictureReady(scene) {
+      const { book } = scene;
+      return book !== null && images.keep(scene, book.current, ROLE_SPINE.single, false, FACE.PICTURE);
     },
   };
 }
