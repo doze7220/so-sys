@@ -2,6 +2,8 @@
  * @file 読み分けた文章を、本のデータの形にする。エンジンは使わない。
  */
 
+import { EPILOGUE } from './itemFormat.js';
+
 /**
  * 読み分けた項目を、項目の形にする。段落は '\n' でつなぎ、見出しと行の番号は写さない。
  * 固定した番号を書かない項目は、page を持たない。
@@ -24,16 +26,31 @@ export function itemOf(storyItem) {
 /**
  * 本のファイル（book.json）に書く値を作る。文を省いた選択肢には text を書かない。
  * 持ち主の欄を書かない文章には ownerLabel を、固定しない項目には page を書かない。
+ * 巻末の一言は、書いた種類だけを epilogue に書き、どちらも書かない文章には epilogue を書かない。
  * @param {import('./storyText.js').Story} story 間違いのない文章（題名と ID がある。書き換えない）
- * @returns {{id: string, title: string, ownerLabel?: string, items: object[]}} 本のファイルに書く値
+ * @returns {{id: string, title: string, ownerLabel?: string, epilogue?: import('./bookFormat.js').Book['epilogue'], items: object[]}} 本のファイルに書く値
  */
 export function bookDataOf(story) {
   return {
     id: story.id.text,
     title: story.title.text,
     ...(story.ownerLabel !== undefined && { ownerLabel: story.ownerLabel.text }),
+    ...(story.epilogue !== undefined && { epilogue: epilogueDataOf(story.epilogue) }),
     items: story.items.map(itemDataOf),
   };
+}
+
+/**
+ * 読み分けた巻末の一言を、本のファイルに書く形にする。鍵は EPILOGUE の順に並べる。
+ * @param {NonNullable<import('./storyText.js').Story['epilogue']>} epilogue 読み分けた一言
+ * @returns {NonNullable<import('./bookFormat.js').Book['epilogue']>} 本のファイルの epilogue
+ */
+function epilogueDataOf(epilogue) {
+  const data = {};
+  for (const kind of Object.values(EPILOGUE)) {
+    if (epilogue[kind] !== undefined) data[kind] = epilogue[kind].text;
+  }
+  return data;
 }
 
 /**

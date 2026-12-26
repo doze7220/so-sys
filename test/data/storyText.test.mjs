@@ -422,3 +422,62 @@ test('ページの値が、数でないか 0 のときは間違いで、番号�
     assert.equal('page' in story.items[0], false);
   }
 });
+
+test('巻末の一言の2つの欄は、本の全体の欄として読む。片方だけでもよい', () => {
+  const item = ['■ a', '本文。'];
+  const both = readStory(makeText('巻末（守った）：守った言葉。', '巻末（破った）:破った言葉。', ...item));
+  assert.deepEqual(both.problems, []);
+  assert.deepEqual(both.story.epilogue, {
+    kept: { text: '守った言葉。', line: 3 },
+    broken: { text: '破った言葉。', line: 4 },
+  });
+  for (const [kind, name] of [['kept', '巻末（守った）'], ['broken', '巻末（破った）']]) {
+    const one = readStory(makeText(`${name}：言葉。`, ...item));
+    assert.deepEqual(one.problems, []);
+    assert.deepEqual(one.story.epilogue, { [kind]: { text: '言葉。', line: 3 } });
+  }
+});
+
+test('巻末の一言の欄を書かない文章は、epilogue を持たない', () => {
+  assert.equal('epilogue' in readStory(SAMPLE).story, false);
+});
+
+test('巻末の一言の欄に値がないのと、同じ欄が2つあるのは間違い', () => {
+  assertOneError(makeText('巻末（守った）：', '■ a', '本文。'), 3, null, /値がない/);
+  const story = assertOneError(
+    makeText('巻末（破った）：一つ目。', '巻末（破った）：二つ目。', '■ a', '本文。'),
+    4,
+    null,
+    /2つある/,
+  );
+  assert.equal(story.epilogue.broken.text, '一つ目。');
+});
+
+test('巻末の一言の欄を項目の中に書くと間違いになり、本文に入らない', () => {
+  const story = assertOneError(
+    makeText('■ a', '本文。', '巻末（守った）：言葉。'),
+    5,
+    { id: 'a', heading: '' },
+    /ここには書けない/,
+  );
+  assert.deepEqual(textsOf(story.items[0]), ['　本文。']);
+  assert.equal('epilogue' in story, false);
+});
+
+test('一言の欄の名前そのものでない、括弧の入った行は、本文になる', () => {
+  const lines = [
+    '声（小さく）：行こう。',
+    '巻末（守った）の話：続き。',
+    '巻末(守った)：半角の括弧。',
+    '　巻末（守った）：全角の空白で始まる。',
+  ];
+  const { story, problems } = readStory(makeText('■ a', ...lines));
+  assert.deepEqual(problems, []);
+  assert.deepEqual(textsOf(story.items[0]), [
+    '　声（小さく）：行こう。',
+    '　巻末（守った）の話：続き。',
+    '　巻末(守った)：半角の括弧。',
+    '　巻末（守った）：全角の空白で始まる。',
+  ]);
+  assert.equal('epilogue' in story, false);
+});

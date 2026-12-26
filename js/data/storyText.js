@@ -8,9 +8,10 @@
  * 4. itemFormat.js（本の全体の欄は bookFormat.js）の検査に足す。
  * 5. 規則があれば storyCheck.js に、ページに出すなら itemLayout.js に足す。
  * 6. それぞれのテストを足す。
+ * 名前に括弧などの文字でない字が入る欄は、FIELD_LINE にも要る（今は EPILOGUE_FIELDS の名前を FIELD_LINE に並べている）。
  */
 
-import { ENDING, MARK } from './itemFormat.js';
+import { ENDING, EPILOGUE, MARK } from './itemFormat.js';
 
 /**
  * 文章の間違いか注意の、1件の知らせ。
@@ -54,6 +55,7 @@ import { ENDING, MARK } from './itemFormat.js';
  * @property {Written|null} title 題名
  * @property {Written|null} id 本の ID
  * @property {Written} [ownerLabel] 扉の名前の欄に添える言葉（欄を書かない本は持たない）
+ * @property {{kept?: Written, broken?: Written}} [epilogue] 巻末の一言（鍵は EPILOGUE の値。どちらの欄も書かない本は持たない）
  * @property {StoryItem[]} items 書いた順の項目の並び
  */
 
@@ -65,11 +67,28 @@ import { ENDING, MARK } from './itemFormat.js';
  * @returns {string[]} 値の間違いの文の並び（なければ空）
  */
 
+/**
+ * 巻末の一言の欄の名前。鍵は EPILOGUE の値。欄の名前はここだけに書き、
+ * BOOK_FIELDS と FIELD_LINE の両方がこれを使う。
+ */
+export const EPILOGUE_FIELDS = Object.freeze({
+  [EPILOGUE.KEPT]: '巻末（守った）',
+  [EPILOGUE.BROKEN]: '巻末（破った）',
+});
+
 /** 本の全体に書ける欄。欄を足すときは、このファイルの先頭のコメントの順に直す。 */
 const BOOK_FIELDS = new Map([
   ['題名', setTitle],
   ['ID', setBookId],
   ['持ち主の欄', setOwnerLabel],
+  ...Object.entries(EPILOGUE_FIELDS).map(
+    /**
+     * 一言の欄の名前と、値を入れる関数の組を作る。
+     * @param {[string, string]} entry 一言の種類と欄の名前
+     * @returns {[string, FieldSetter]} 欄の表の1行
+     */
+    ([kind, name]) => [name, epilogueSetter(kind)],
+  ),
 ]);
 
 /** 項目に書ける欄。欄を足すときは、このファイルの先頭のコメントの順に直す。 */
@@ -81,8 +100,11 @@ const ITEM_FIELDS = new Map([
 /** この字で始まる段落は、字下げしない（開く括弧と、書き手が入れた全角の空白）。 */
 const NO_INDENT_HEADS = '「『（〈《【〔［｛“‘　';
 
-/** 欄の形。全角の空白で始まる行は、欄にしない。 */
-const FIELD_LINE = /^[ \t]*(\p{L}{1,8})[ \t　]*[：:]/u;
+/** 欄の形（名前は1〜8字の文字か、一言の欄の名前そのもの）。全角の空白で始まる行は、欄にしない。 */
+const FIELD_LINE = new RegExp(
+  `^[ \\t]*(\\p{L}{1,8}|${Object.values(EPILOGUE_FIELDS).join('|')})[ \\t　]*[：:]`,
+  'u',
+);
 
 /**
  * 読んでいる途中の状態。
@@ -312,6 +334,18 @@ function setBookId(story, value) {
 function setOwnerLabel(story, value) {
   story.ownerLabel = value;
   return [];
+}
+
+/**
+ * 巻末の一言の欄の値を入れる関数を作る。
+ * @param {string} kind 一言の種類（EPILOGUE の値）
+ * @returns {FieldSetter} 値を Story の epilogue に入れ、空の並びを返す関数
+ */
+function epilogueSetter(kind) {
+  return (story, value) => {
+    story.epilogue = { ...story.epilogue, [kind]: value };
+    return [];
+  };
 }
 
 /**

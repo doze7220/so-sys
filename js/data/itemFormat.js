@@ -1,5 +1,5 @@
 /**
- * @file 項目の並びの形と言葉（巻末、印）を決め、検査して整える。
+ * @file 項目の並びの形と、本のデータの言葉（巻末、印、巻末の一言の種類）を決め、項目の並びを検査して整える。
  */
 
 import { isPlainObject } from './plainObject.js';
@@ -34,6 +34,26 @@ export const MARK = Object.freeze({
   NO_ENTRY: '道なし',
   /** 選択肢がなくてよい項目 */
   DEAD_END: '行き止まり',
+});
+
+/**
+ * 巻末の一言の種類の言葉。値は、本のデータの epilogue の鍵になる。
+ * js/book/ と js/data/ はこれを使う。js/view/ は js/data/ を import できないので、
+ * 受け取った値を鍵としてそのまま使い、種類の名前を書かない。
+ *
+ * 種類を1つ足すときに書き足す所
+ * 1. この表に1行足す。
+ * 2. storyText.js の EPILOGUE_FIELDS に欄の名前を足し、型（Story の epilogue）に足す。
+ * 3. bookFormat.js の型（Book の epilogue）に足す。
+ * storyText.js の欄の表と行の見分け方、storyBook.js の変換、bookFormat.js の検査は、上の2つの表に従う。
+ * @readonly
+ * @enum {string}
+ */
+export const EPILOGUE = Object.freeze({
+  /** ルールを守って読んだ */
+  KEPT: 'kept',
+  /** ルールを破って読んだ */
+  BROKEN: 'broken',
 });
 
 /**

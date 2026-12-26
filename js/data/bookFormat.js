@@ -3,7 +3,7 @@
  */
 
 import { PAGE_KIND } from '../core/pageKind.js';
-import { parseItems } from './itemFormat.js';
+import { EPILOGUE, parseItems } from './itemFormat.js';
 import { bindBook } from './bookPages.js';
 import { isPlainObject } from './plainObject.js';
 
@@ -37,6 +37,7 @@ import { isPlainObject } from './plainObject.js';
  * @property {Page[]} pages ページの並び（数は必ず偶数）
  * @property {import('./itemFormat.js').Item[]} [items] 本のデータに書かれた順の項目（items の本だけ。pages はここから data/bookPages.js が作る）
  * @property {string} [ownerLabel] 持ち主の名前の欄に添える言葉（書いた本だけ。扉と巻末の紙が付く）
+ * @property {{kept?: string, broken?: string}} [epilogue] 巻末の一言（鍵は EPILOGUE の値。どれか1つでも書いた items の本だけ）
  */
 
 /**
@@ -51,7 +52,7 @@ export function emptyBook() {
  * 本のファイルの中身を検査し、本に整える。
  * 本の中身は pages（ページの並び）か items（項目の並び）のどちらか1つで持つ。
  * pages の本は、ページ数が奇数のときは末尾に白いページを1枚足す。
- * items の本は、項目と ownerLabel（items の本にだけ書ける）を本に残し、名前のない本のページを data/bookPages.js で作る。raw は書き換えない。知らない項目は写さない。
+ * items の本は、項目と ownerLabel と epilogue（どちらも items の本にだけ書ける）を本に残し、名前のない本のページを data/bookPages.js で作る。raw は書き換えない。知らない項目は写さない。
  * @param {unknown} raw JSON として読んだ値
  * @returns {{book: Book|null, problem: string|null}} 成功すれば book、形が違えば problem に理由の文
  */
@@ -59,7 +60,7 @@ export function parseBook(raw) {
   if (!isPlainObject(raw)) {
     return fail('本のデータがオブジェクトではない');
   }
-  const { id, title, cover, pages, items, ownerLabel } = raw;
+  const { id, title, cover, pages, items, ownerLabel, epilogue } = raw;
   if (typeof id !== 'string' || id === '') {
     return fail('id が空でない文字列ではない');
   }
@@ -86,6 +87,14 @@ export function parseBook(raw) {
     }
   }
 
+  if (epilogue !== undefined && items === undefined) {
+    return fail('epilogue は items の本にだけ書ける');
+  }
+  const parsedEpilogue = parseEpilogue(epilogue);
+  if (parsedEpilogue.problem !== null) {
+    return fail(parsedEpilogue.problem);
+  }
+
   const book = { id, title: title ?? null, cover: parsedCover.cover, pages: [] };
   if (items !== undefined) {
     const parsed = parseItems(items);
@@ -94,6 +103,7 @@ export function parseBook(raw) {
     }
     book.items = parsed.items;
     if (ownerLabel !== undefined) book.ownerLabel = ownerLabel;
+    if (parsedEpilogue.epilogue !== null) book.epilogue = parsedEpilogue.epilogue;
     return { book: bindBook(book, ''), problem: null };
   }
 
@@ -131,6 +141,31 @@ function parseCover(raw) {
     return { cover: null, problem: 'cover.leather が #rrggbb の形の文字列ではない' };
   }
   return { cover: { leather }, problem: null };
+}
+
+/**
+ * epilogue の値を検査して写す。知らない鍵は写さない。
+ * @param {unknown} raw epilogue の値（省略されていれば undefined）
+ * @returns {{epilogue: NonNullable<Book['epilogue']>|null, problem: string|null}} 成功すれば epilogue
+ *   （省いたか、知っている鍵が1つもないときは null）、形が違えば problem に理由の文
+ */
+function parseEpilogue(raw) {
+  if (raw === undefined) {
+    return { epilogue: null, problem: null };
+  }
+  if (!isPlainObject(raw)) {
+    return { epilogue: null, problem: 'epilogue がオブジェクトではない' };
+  }
+  const epilogue = {};
+  for (const kind of Object.values(EPILOGUE)) {
+    const text = raw[kind];
+    if (text === undefined) continue;
+    if (typeof text !== 'string' || text === '') {
+      return { epilogue: null, problem: `epilogue.${kind} が空でない文字列ではない` };
+    }
+    epilogue[kind] = text;
+  }
+  return { epilogue: Object.keys(epilogue).length === 0 ? null : epilogue, problem: null };
 }
 
 /**

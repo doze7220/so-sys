@@ -94,3 +94,28 @@ test('番号を固定しない項目と、持ち主の欄のない文章は、�
   assert.equal('page' in itemOf(STORY_ITEM), false);
   assert.equal('ownerLabel' in bookDataOf(story), false);
 });
+
+test('巻末の一言は、ownerLabel の次、items の前の epilogue に、kept、broken の順で書く', () => {
+  const story = {
+    title: { text: '試しの本', line: 1 },
+    id: { text: 'trial', line: 2 },
+    ownerLabel: { text: 'この本の持ち主', line: 3 },
+    epilogue: { broken: { text: '破った言葉。', line: 4 }, kept: { text: '守った言葉。', line: 5 } },
+    items: [STORY_ITEM],
+  };
+  const data = bookDataOf(story);
+  assert.deepEqual(Object.keys(data), ['id', 'title', 'ownerLabel', 'epilogue', 'items']);
+  assert.deepStrictEqual(data.epilogue, { kept: '守った言葉。', broken: '破った言葉。' });
+  assert.deepEqual(Object.keys(data.epilogue), ['kept', 'broken']);
+});
+
+test('巻末の一言は、書いた種類だけを鍵に持ち、書かない文章は epilogue を持たない', () => {
+  const story = {
+    title: { text: '試しの本', line: 1 },
+    id: { text: 'trial', line: 2 },
+    items: [STORY_ITEM],
+  };
+  assert.equal('epilogue' in bookDataOf(story), false);
+  const one = { ...story, epilogue: { broken: { text: '破った言葉。', line: 3 } } };
+  assert.deepStrictEqual(bookDataOf(one).epilogue, { broken: '破った言葉。' });
+});

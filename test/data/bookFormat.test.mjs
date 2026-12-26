@@ -287,3 +287,30 @@ test('ownerLabel は省けて、書くなら items の本の、空でない文�
   }
   assertRejected(makeRaw({ ownerLabel: '持ち主' }), /ownerLabel/);
 });
+
+test('epilogue は省けて、書いた種類だけが本に残る。知らない鍵は写さない', () => {
+  const raw = makeItemRaw(textItems(2));
+  assert.equal('epilogue' in parseBook(raw).book, false);
+  assert.deepStrictEqual(
+    parseBook({ ...raw, epilogue: { kept: '守った言葉。', broken: '破った言葉。', other: 1 } }).book.epilogue,
+    { kept: '守った言葉。', broken: '破った言葉。' },
+  );
+  assert.deepStrictEqual(parseBook({ ...raw, epilogue: { kept: '守った言葉。' } }).book.epilogue, { kept: '守った言葉。' });
+  assert.deepStrictEqual(parseBook({ ...raw, epilogue: { broken: '破った言葉。' } }).book.epilogue, { broken: '破った言葉。' });
+  for (const epilogue of [{}, { other: '言葉' }]) {
+    assert.equal('epilogue' in parseBook({ ...raw, epilogue }).book, false);
+  }
+});
+
+test('epilogue は items の本の、オブジェクトで、値は空でない文字列でなければならない', () => {
+  const raw = makeItemRaw(textItems(2));
+  for (const epilogue of [null, 0, '', '言葉', ['言葉']]) {
+    assertRejected({ ...raw, epilogue }, /epilogue がオブジェクトではない/);
+  }
+  for (const kind of ['kept', 'broken']) {
+    for (const text of [null, 0, '', ['a'], {}]) {
+      assertRejected({ ...raw, epilogue: { [kind]: text } }, new RegExp(`epilogue\\.${kind}`));
+    }
+  }
+  assertRejected(makeRaw({ epilogue: { kept: '言葉' } }), /epilogue は items の本にだけ/);
+});
