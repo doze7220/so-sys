@@ -191,7 +191,7 @@ function smallNeeded(mode, book, plans) {
  *     },
  *   prepare: (scene: import('./screenView.js').Scene,
  *     upcoming: ReadonlyArray<Readonly<import('../book/pageTurn.js').TurnPlan>>) => boolean
- * }} take はこの1コマで置く画像をそろえる。prepare は次に使う画像を1枚作る
+ * }} take はこの1コマで置く画像をそろえる。prepare は次に使う画像の仕事を1つ進める
  */
 export function createImagePicker() {
   const images = createPageImages();
@@ -200,10 +200,13 @@ export function createImagePicker() {
     /**
      * この1コマで置くページの画像をそろえる。画像を作るのは、返す画像を集める前だけにする
      * （あとで作ると、集めた画像が捨てられることがある）。
-     * 浮いている紙（めくっている紙か、覗いて持ち上げた紙）がないときは、足りない細かい絵をすべて作る。
-     * 浮いている紙がある間は、1コマに作るのを、細かい絵なら1枚、小さい絵なら SMALL_PER_FRAME 枚までにする。
+     * 浮いている紙（めくっている紙か、覗いて持ち上げた紙）がないときは、足りない細かい絵のうち、すぐ作れるものを
+     * すべて作る。浮いている紙がある間は、1コマに作るのを、細かい絵なら1枚、小さい絵なら SMALL_PER_FRAME 枚までにする。
      * 作る順は、無地がなければ無地、いま見えていてどちらの細かさもない絵、細かい絵が要る面の細かい絵。
      * 残りの手間で作れない絵は飛ばし、作れる次の絵へ進む。
+     * 絵の加工が済んでいないページ（pageImages の drawable が false）は飛ばし、その加工（型の一部か、絵1枚）を
+     * 1コマに1つだけ進める。浮いている紙がないときは作る画像と同じコマで、浮いている紙がある間は画像を1枚も
+     * 作らないコマで進める。続けてめくれている間は、加工を進めない（加工の済んだ絵の画像だけを作る）。
      * ただし、見えている面のうち、一言の入った巻末（scene.epilogue の行がある）で、どちらの細かさもないものは、
      * 上限に数えずに、このコマで細かい絵を作る（無地に代えると、出きった文字が一瞬消えるため）。
      * 続けてめくれている間（scene.leaves があり、plan が steps を持つ）に細かい絵が要るのは、行き先のページと
@@ -231,10 +234,6 @@ export function createImagePicker() {
        * @returns {HTMLCanvasElement} ページの画像
        */
       const get = ([number, spineSide], small) => images.get(scene, number, spineSide, small);
-      if (leaves.length === 0) {
-        return { places: resting.map((spec) => get(spec)), leaves: [], lacking: false };
-      }
-
       /**
        * 指定の画像があるかを答える。ある画像は「使った」ことにするため、捨てられる順も後ろへ変わる。
        * 画像は作らない。
@@ -243,6 +242,15 @@ export function createImagePicker() {
        * @returns {boolean} 画像があれば true
        */
       const has = ([number, spineSide], small) => images.keep(scene, number, spineSide, small);
+      /**
+       * 指定の画像を、いますぐ作れるかを答える。
+       * @param {ImageSpec} spec 画像の指定
+       * @param {boolean} [small] 小さい絵なら true
+       * @returns {boolean} 絵の加工を待たずに作れるなら true
+       */
+      const drawable = ([number], small) => images.drawable(scene, number, small);
+      /** 浮いている紙がなければ true */
+      const still = leaves.length === 0;
       const shown = [...resting, ...floating.flat()];
       // 覗いているだけ（scene.leaves が空）のときは、plan が steps を持っていても、見えている面は細かくする
       const arrival = scene.leaves.length > 0 && plan?.steps
@@ -277,21 +285,36 @@ export function createImagePicker() {
       }
 
       const missing = shown.filter((spec) => !has(spec) && !has(spec, true));
+      // 無地が要るのは、浮いている紙があるときと、すぐ作れない面があるとき。側は、すぐ作れない面を先にする
+      const late = missing.find((spec) => !drawable(spec, !wantsFine(spec)));
+      const blankSide = (late ?? missing[0] ?? shown[0])?.[1];
+      const needsBlank = blanks.length === 0 && (!still || late !== undefined);
       /** @type {{ spec: ImageSpec, small: boolean }[]} 作る順の一覧（同じ面は先のものだけを作る） */
       const queue = [
-        ...(blanks.length > 0 ? [] : [{ spec: [null, (missing[0] ?? shown[0])[1]], small: false }]),
+        ...(needsBlank ? [{ spec: [null, blankSide], small: false }] : []),
         ...missing.map((spec) => ({ spec, small: !wantsFine(spec) })),
         ...(arrival ?? shown).filter((spec) => !has(spec)).map((spec) => ({ spec, small: false })),
       ];
-      let budget = SMALL_PER_FRAME;
+      let budget = still ? Infinity : SMALL_PER_FRAME;
       const made = new Set();
-      for (const { spec, small } of queue) {
+      /** @type {{ spec: ImageSpec, small: boolean } | null} 絵の加工を待つもののうち、いちばん先のもの */
+      let waiting = null;
+      for (const entry of queue) {
+        const { spec, small } = entry;
         if (made.has(specKey(spec))) continue;
+        if (!drawable(spec, small)) {
+          waiting ??= entry;
+          continue;
+        }
         const cost = small ? 1 : FINE_COST;
         if (cost > budget) continue;
         get(spec, small);
         made.add(specKey(spec));
         budget -= cost;
+      }
+      // 続けてめくれている間は加工を始めない。浮いている紙がある間は、画像を作ったコマでは進めない
+      if (waiting && !arrival && (still || made.size === 0)) {
+        images.work(scene, waiting.spec[0], waiting.small);
       }
 
       let lacking = false;
@@ -319,15 +342,17 @@ export function createImagePicker() {
     },
 
     /**
-     * 次に使うページの画像のうち、まだないものを1枚だけ作る。細かい絵（fineNeeded）を先に、
+     * 次に使うページの画像のための仕事を、1つだけ進める。仕事は、まだない画像1枚を作るか、その画像に要る絵の加工
+     * （かすれの型の一部か、絵1枚）。細かい絵（fineNeeded）を先に、
      * 小さい絵（smallNeeded。plan の紙、upcoming の紙の順）をあとに作る。
      * 無地がどちらの側もないときは、ほかの画像より先に無地を作る。本がないときと、めくっている間は、何もしない。
      * どちらの一覧も上限の枚数で切ってあり、作る前に一覧の画像をすべて「使った」ことにするので、
-     * 一覧の画像は捨てられず、呼び続ければ必ず false になる。
+     * 一覧の画像は捨てられない。加工は有限の回数で済み、済んだ絵は次の呼び出しで画像に写すので、
+     * 呼び続ければ必ず false になる。
      * @param {import('./screenView.js').Scene} scene 描くもの
      * @param {ReadonlyArray<Readonly<import('../book/pageTurn.js').TurnPlan>>} upcoming
      *   これから選ばれるかもしれない計画の並び。いま読んでいるページと layout の mode で作ったものだけを渡す
-     * @returns {boolean} 1枚作ったら true、作るものがなければ false
+     * @returns {boolean} 仕事をしたら true、することがなければ false
      */
     prepare(scene, upcoming) {
       const { layout: { mode }, book, leaves, plan } = scene;
@@ -337,17 +362,22 @@ export function createImagePicker() {
         .filter(([number, spineSide]) => !images.keep(scene, number, spineSide));
       const small = smallNeeded(mode, book, [plan, ...upcoming])
         .filter(([number, spineSide]) => !images.keep(scene, number, spineSide, true));
+      /**
+       * 指定の画像を作る。絵の加工が済んでいなければ、加工を1つ進める。
+       * @param {ImageSpec} spec 画像の指定
+       * @param {boolean} small 小さい絵なら true
+       * @returns {true} 仕事をした
+       */
+      const advance = ([number, spineSide], small) => {
+        if (images.drawable(scene, number, small)) images.get(scene, number, spineSide, small);
+        else images.work(scene, number, small);
+        return true;
+      };
       if (fine.length > 0) {
         const hasBlank = SPINE_SIDES.some((side) => images.keep(scene, null, side));
-        const [number, spineSide] = hasBlank ? fine[0] : [null, fine[0][1]];
-        images.get(scene, number, spineSide);
-        return true;
+        return advance(hasBlank ? fine[0] : [null, fine[0][1]], false);
       }
-      if (small.length > 0) {
-        const [number, spineSide] = small[0];
-        images.get(scene, number, spineSide, true);
-        return true;
-      }
+      if (small.length > 0) return advance(small[0], true);
       return false;
     },
   };

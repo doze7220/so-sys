@@ -116,7 +116,7 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
  *   draw: (scene: Scene) => boolean,
  *   prepare: (scene: Scene,
  *     upcoming?: ReadonlyArray<Readonly<import('../book/pageTurn.js').TurnPlan>>) => boolean
- * }} draw は画面全体を描き直す（描き残しがあれば true）。prepare は次に使うページの画像を1枚作る
+ * }} draw は画面全体を描き直す（描き残しがあれば true）。prepare は次に使うページの画像の仕事を1つ進める
  */
 export function createScreenView(canvas) {
   const ctx = canvas.getContext('2d');
@@ -213,7 +213,7 @@ export function createScreenView(canvas) {
      * 浮いている紙（BookPose の leaves の順に、紙ごとの影、紙、その紙の表に乗っている指）、
      * 説明のメモ、折り目の一覧。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
-     * @returns {boolean} 作りきれない画像を小さい絵か無地で代えたら true（次のコマで描き直す）
+     * @returns {boolean} 作りきれない画像か、絵の加工を待つ画像を、小さい絵か無地で代えたら true（次のコマで描き直す）
      */
     draw(scene) {
       const { layout, book } = scene;
@@ -293,12 +293,13 @@ export function createScreenView(canvas) {
     },
 
     /**
-     * 次に使うページの画像のうち、まだないものを1枚だけ作る（何をどの順で作るかは imagePicker）。
+     * 次に使うページの画像のための仕事（画像1枚か、絵の加工の一部）を1つだけ進める
+     * （何をどの順で作るかは imagePicker）。
      * 画面には描かない。本がないときと、めくっている間は、何もしない。
      * @param {Scene} scene 描くもの
      * @param {ReadonlyArray<Readonly<import('../book/pageTurn.js').TurnPlan>>} [upcoming]
      *   これから選ばれるかもしれない計画の並び（小さい絵を先に作るためだけに使う）
-     * @returns {boolean} 1枚作ったら true、作るものがなければ false
+     * @returns {boolean} 仕事をしたら true、することがなければ false
      */
     prepare(scene, upcoming = []) {
       return picker.prepare(scene, upcoming);

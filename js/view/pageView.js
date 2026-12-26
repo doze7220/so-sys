@@ -9,6 +9,8 @@ import { NUMBER_EM } from '../core/pageSpec.js';
 import { drawCover } from './coverView.js';
 import { INK } from './inkColor.js';
 import { createPaperView } from './paperView.js';
+import { PICTURE_BOX } from './pictureImages.js';
+import { picturePagePlace } from './picturePlace.js';
 import { textFrame } from './textPlace.js';
 import { drawTitlePage } from './titlePageView.js';
 import { drawGlyph, drawVerticalLines } from './verticalText.js';
@@ -46,14 +48,42 @@ function drawText(ctx, slot, scale, rows, grid) {
 }
 
 /**
+ * 加工の済んだ絵を、ページの中の絵の位置（picturePlace）に置く。
+ * @param {CanvasRenderingContext2D} ctx 描く先
+ * @param {HTMLCanvasElement} image 加工の済んだ絵（pictureImages の画像。絵の大きさの PICTURE_BOX 倍の正方形）
+ * @param {import('./picturePlace.js').PicturePlace} place 絵の中心と大きさ
+ * @returns {void}
+ */
+function drawPictureImage(ctx, image, { x, y, size }) {
+  const side = size * PICTURE_BOX;
+  ctx.drawImage(image, x - side / 2, y - side / 2, side, side);
+}
+
+/**
+ * ページに描く絵と、その置き場所を答える。draw に渡す pictureImage は、この絵をこの大きさで加工したもの。
+ * 絵を描くページの種類と、その位置は、ここだけで決める。
+ * @param {Readonly<import('../book/bookState.js').Page>} page ページ
+ * @param {import('./layout.js').Slot} slot ページを置く場所
+ * @param {number} scale 紙面の 1mm あたりの CSS ピクセル
+ * @returns {{
+ *   picture: import('../data/pictureFormat.js').Picture,
+ *   place: import('./picturePlace.js').PicturePlace
+ * } | null} 絵を描かないページは null
+ */
+export function pagePicture(page, slot, scale) {
+  if (page.type !== PAGE_KIND.PICTURE || !page.picture) return null;
+  return { picture: page.picture, place: picturePagePlace(slot, scale) };
+}
+
+/**
  * ページが、白い紙だけに見えるかを答える。白い紙だけのページは、ページごとの画像を作らず、
  * 無地の画像（綴じ目の側ごとに1枚）で代えられる。描き分け（createPageView の draw）で紙のほかに何かを描く種類は、
  * ここに入れない。
  * @param {Readonly<import('../book/bookState.js').Page>} page ページ
- * @returns {boolean} 白いページと、絵のページ（絵はまだ描いていない）なら true
+ * @returns {boolean} 白いページと、絵のない絵のページなら true
  */
 export function isPlainPaper(page) {
-  return page.type === PAGE_KIND.BLANK || page.type === PAGE_KIND.PICTURE;
+  return page.type === PAGE_KIND.BLANK || (page.type === PAGE_KIND.PICTURE && !page.picture);
 }
 
 /**
@@ -65,7 +95,8 @@ export function isPlainPaper(page) {
  *     page: Readonly<import('../book/bookState.js').Page>,
  *     grid: { chars: number, lines: number },
  *     writing: boolean,
- *     epilogue?: string | null
+ *     epilogue?: string | null,
+ *     pictureImage?: HTMLCanvasElement | null
  *   }) => void
  * }} draw は1ページ分を slot の場所に描く
  */
@@ -85,9 +116,11 @@ export function createPageView() {
      * @param {boolean} target.writing 名前を書いている間は true（扉の名前を描かない）
      * @param {string | null} [target.epilogue] 巻末のページに描く一言の種類（EPILOGUE の値）。
      *   省くか null、またはその種類の行がないページは、白い紙だけを描く
+     * @param {HTMLCanvasElement | null} [target.pictureImage] ページに描く、加工の済んだ絵（pagePicture が
+     *   答える絵）。省くか null なら、絵を描かない
      * @returns {void}
      */
-    draw(ctx, { slot, layout, page, grid, writing, epilogue = null }) {
+    draw(ctx, { slot, layout, page, grid, writing, epilogue = null, pictureImage = null }) {
       if (page.type === PAGE_KIND.COVER) {
         drawCover(ctx, { slot, layout, page });
         return;
@@ -97,6 +130,8 @@ export function createPageView() {
         return;
       }
       paper.drawPaper(ctx, slot, layout);
+      const art = pictureImage && pagePicture(page, slot, layout.scale);
+      if (art) drawPictureImage(ctx, pictureImage, art.place);
 
       ctx.save();
       ctx.fillStyle = INK;
