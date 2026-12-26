@@ -238,6 +238,7 @@ function smallNeeded(scene, plans) {
  *     leaves: import('./bookPose.js').PoseLeaf[]) => {
  *       places: HTMLCanvasElement[],
  *       leaves: [HTMLCanvasElement, HTMLCanvasElement][],
+ *       over: { at: number, image: HTMLCanvasElement } | null,
  *       lacking: boolean
  *     },
  *   prepare: (scene: import('./screenView.js').Scene,
@@ -273,6 +274,9 @@ export function createImagePicker() {
      * 最後に倒れる紙だけで、通り過ぎる紙は小さい絵にする。ほかのときは、見えている面のすべてに要る。
      * 足りない面は、本来の姿の細かい絵、小さい絵、代わりの姿の細かい絵、小さい絵、無地（同じ綴じ目の側が
      * なければ反対の側）の順で代える。
+     * 文の出方の途中（scene.textMotion）で、浮いている紙がなく、いま開いているページが寝ている面にあれば、
+     * その上に重ねる画像も返す。drawing は PICTURE の細かい絵（まだなければ返さず、lacking にする）、ほかの段階は
+     * 面と同じ綴じ目の側の無地。ほかの段階の間は、終わったコマで使う READ の細かい絵も、ここで作る。
      * @param {import('./screenView.js').Scene} scene 描くもの。book は null でないこと。
      *   続けてめくれている間は、plan にその計画（PageTurn の riffling）を入れる
      * @param {import('./bookPose.js').PosePlace[]} places 下に寝ている面
@@ -280,8 +284,10 @@ export function createImagePicker() {
      * @returns {{
      *   places: HTMLCanvasElement[],
      *   leaves: [HTMLCanvasElement, HTMLCanvasElement][],
+     *   over: { at: number, image: HTMLCanvasElement } | null,
      *   lacking: boolean
      * }} places は寝ている面の順の画像、leaves は紙の順の表と裏の画像。
+     *   over は重ねる画像と、重ねる面が places の何番目か（重ねないときは null）。
      *   lacking は、足りずに代えたものや、加工を待つものがあれば true
      */
     take(scene, places, leaves) {
@@ -338,8 +344,26 @@ export function createImagePicker() {
         .filter((spec) => isOpenAs(spec, FACE.HEADING))
         .map(([number, spineSide]) => [number, spineSide, FACE.PICTURE]);
 
+      const motion = scene.textMotion ?? null;
+      /** 文の出方の途中で、上に画像を重ねる面の番号（重ねないときは -1） */
+      const overAt = motion && still ? places.findIndex(({ page }) => openFaces(scene, page).length > 0) : -1;
+      /** @type {ImageSpec | null} 重ねる画像 */
+      let overSpec = null;
+      /** @type {ImageSpec[]} 重ねるのに使う画像と、重ね終えたコマで使う画像 */
+      const overlays = [];
+      if (overAt >= 0) {
+        const [number, spineSide] = resting[overAt];
+        if (motion.stage === 'drawing') {
+          overSpec = [number, spineSide, FACE.PICTURE];
+          overlays.push(overSpec);
+        } else {
+          overSpec = blankSpec(spineSide);
+          overlays.push(overSpec, [number, spineSide, FACE.READ]);
+        }
+      }
+
       // 作る前に、このコマで使う画像と無地を「使った」ことにする（作るときに捨てられないように）
-      for (const spec of [...(arrival ?? []), ...shown, ...coming]) {
+      for (const spec of [...(arrival ?? []), ...shown, ...coming, ...overlays]) {
         for (const each of [spec, fallbackSpec(spec)]) {
           if (each === null) continue;
           has(each);
@@ -376,7 +400,9 @@ export function createImagePicker() {
           // 代わりの画像がもうあれば、作らずに本来の姿を並べる（加工を待つものになる）
           return { spec: other && !has(other) && !has(other, true) ? other : spec, small };
         }),
-        ...[...coming, ...(arrival ?? shown)].filter((spec) => !has(spec)).map((spec) => ({ spec, small: false })),
+        ...[...coming, ...(arrival ?? shown), ...overlays]
+          .filter((spec) => !has(spec))
+          .map((spec) => ({ spec, small: false })),
       ];
       let budget = still ? Infinity : SMALL_PER_FRAME;
       const made = new Set();
@@ -422,11 +448,16 @@ export function createImagePicker() {
         const other = SPINE_SIDES.find((side) => side !== spineSide);
         return get(blankSpec(has(blankSpec(spineSide)) ? spineSide : other));
       };
-      return {
+      const picked = {
         places: resting.map(pick),
         leaves: floating.map(([front, back]) => [pick(front), pick(back)]),
-        lacking,
       };
+      let over = null;
+      if (overSpec) {
+        if (has(overSpec)) over = { at: overAt, image: get(overSpec) };
+        else lacking = true;
+      }
+      return { ...picked, over, lacking };
     },
 
     /**

@@ -1,5 +1,5 @@
 /**
- * @file 画面全体（机、本の下の影、本の厚み、各ページ、浮かび上がる途中の巻末の一言、ページの角、選択肢の薄い線、
+ * @file 画面全体（机、本の下の影、本の厚み、各ページ、途中の文の出方と巻末の一言、ページの角、選択肢の薄い線、
  * 指しおりの指、浮いている紙、説明のメモ、折り目の一覧）を1枚のキャンバスに組み立てて描く。
  */
 
@@ -16,6 +16,7 @@ import { drawFoldNote } from './foldNoteView.js';
 import { createImagePicker } from './imagePicker.js';
 import { drawLeaf } from './leafView.js';
 import { drawStack } from './stackView.js';
+import { createTextFadeView } from './textFadeView.js';
 import { textFrame } from './textPlace.js';
 
 /** 本の下の影の色 */
@@ -132,6 +133,7 @@ export function createScreenView(canvas) {
   const desk = createDeskView();
   const picker = createImagePicker();
   const fingerView = createFingerView();
+  const textFadeView = createTextFadeView();
 
   /**
    * 指を描く。指の位置は CSS ピクセルなので、その座標にして描き、ctx の状態は元に戻す。
@@ -213,12 +215,28 @@ export function createScreenView(canvas) {
     }
   }
 
+  /**
+   * 文の出方の途中を、開いているページの画像の上に重ねる。面の画像を置いたあと、角より前に呼ぶ。
+   * 重ねる面と画像は imagePicker が決める（紙が浮いている間などは null）。
+   * @param {Scene} scene 描くもの。book は null でないこと
+   * @param {import('./bookPose.js').BookPose} pose 本の各部のいまの位置
+   * @param {{ at: number, image: HTMLCanvasElement } | null} over 重ねる画像と、重ねる面
+   * @returns {void}
+   */
+  function drawTextMotion({ book, textMotion, grid, fontLoaded }, { layout, places }, over) {
+    if (!over) return;
+    const { slot, page: number } = places[over.at];
+    textFadeView.draw(ctx, {
+      book, number, slot, layout, grid, fontLoaded, motion: textMotion, image: over.image,
+    });
+  }
+
   return {
     /**
      * 画面全体を描き直す。キャンバスの大きさも配置に合わせる。
      * ページは、画像を画素の整数の位置へ、ページの画素数の幅と高さで置く（細かい絵は等倍になり、小さい絵は広がる）。
-     * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、浮かび上がる途中の巻末の一言、
-     * それらの角、選択肢の薄い線、寝ている紙に挟んだ指、
+     * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、途中の文の出方、
+     * 浮かび上がる途中の巻末の一言、それらの角、選択肢の薄い線、寝ている紙に挟んだ指、
      * 浮いている紙（BookPose の leaves の順に、紙ごとの影、紙、その紙の表に乗っている指）、
      * 説明のメモ、折り目の一覧。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
@@ -264,6 +282,7 @@ export function createScreenView(canvas) {
           pagePixels.height,
         );
       });
+      drawTextMotion(scene, pose, taken.over);
       drawEpilogue(scene, pose);
       drawPlaceCorners(places, pose.layout);
       drawMark(scene, pose);
@@ -303,8 +322,8 @@ export function createScreenView(canvas) {
     },
 
     /**
-     * 次に使うページの画像のための仕事（画像1枚か、絵の加工の一部）を1つだけ進める
-     * （何をどの順で作るかは imagePicker）。
+     * 次に使う画像のための仕事（文の出方の透明な層、ページの画像1枚、絵の加工の一部のどれか）を1つだけ進める
+     * （ページの画像を何をどの順で作るかは imagePicker）。
      * 画面には描かない。本がないときと、めくっている間は、何もしない。
      * @param {Scene} scene 描くもの
      * @param {ReadonlyArray<Readonly<import('../book/pageTurn.js').TurnPlan>>} [upcoming]
@@ -312,7 +331,7 @@ export function createScreenView(canvas) {
      * @returns {boolean} 仕事をしたら true、することがなければ false
      */
     prepare(scene, upcoming = []) {
-      return picker.prepare(scene, upcoming);
+      return textFadeView.prepare(scene) || picker.prepare(scene, upcoming);
     },
 
     /**

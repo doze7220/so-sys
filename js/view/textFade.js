@@ -20,7 +20,8 @@ import { FACE } from './itemFace.js';
  * 文が浮かぶ途中）、shown（薄い絵と文）。
  * 動かすのは main.js だけで（input/ は、main.js が渡した revealText を呼ぶ）、描画は読むだけとする。
  * main.js は、紙がめくれていないコマでは arrive、advance、startWait の順に呼び、startWait が番号を返したら、
- * 時間を待ってから rise を呼ぶ。紙がめくれているコマと endTurn では、settle を呼ぶ。
+ * 時間を待ってから rise を呼ぶ。紙がめくれているコマと endTurn、それに、待ちが切れたときに紙が動いていた
+ * 場合（main.js の waitText）は、settle を呼ぶ。
  * 操作は描画を呼ばない。時間も待たない。待つことと描き直しは、呼び出し側が受け持つ。
  * @typedef {object} TextFade
  * @property {string} face いまの姿（itemFace.js の FACE の値）
@@ -33,7 +34,8 @@ import { FACE } from './itemFace.js';
  * @property {() => number|null} startWait 待ち始めるなら、その待ちの番号
  * @property {(ticket: number) => boolean} rise 待ち時間がたったとき（浮かび上がり始めたら true）
  * @property {() => boolean} reveal 触れたとき。文をすぐ出す（変わったら true）
- * @property {() => boolean} settle 紙がめくれている間と endTurn で呼ぶ。途中の段階を片付ける（変わったら true）
+ * @property {() => boolean} settle 紙がめくれている間、endTurn、待ちが切れたときに紙が動いていた場合に呼ぶ。
+ *   途中の段階を片付ける（変わったら true）
  * @property {() => void} reset 本を作り直したとき。覚えたページもなくす
  */
 
