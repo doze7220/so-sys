@@ -92,6 +92,8 @@ export const FEEL_ITEMS = Object.freeze([
   { key: 'noteStay', label: '説明のメモが出ている時間', unit: '秒', initial: 6, min: 2, max: 15, step: 1 },
   { key: 'noteTime', label: '説明のメモが滑る秒数', unit: '秒', initial: 0.5, min: 0.1, max: 1.5, step: 0.05 },
   { key: 'nameStay', label: '名前を書いてから、めくれ始めるまでの時間', unit: '秒', initial: 0.6, min: 0, max: 2, step: 0.1 },
+  { key: 'epilogueWait', label: '紙が止まってから、巻末の一言が浮かび始めるまでの時間', unit: '秒', initial: 0.6, min: 0, max: 3, step: 0.1 },
+  { key: 'epilogueTime', label: '巻末の一言が浮かび上がる秒数', unit: '秒', initial: 2, min: 0.5, max: 6, step: 0.1 },
   { key: 'riffleNear', label: '選択肢と、名前を書いたあとに、隣へ1枚めくる秒数', unit: '秒', initial: 0.52, min: 0.2, max: 1.5, step: 0.02 },
   { key: 'riffleFull', label: '選択肢と、名前を書いたあとに、いちばん遠くへめくる秒数', unit: '秒', initial: 1.3, min: 0.5, max: 3, step: 0.05 },
   { key: 'riffleFar', label: 'いちばん長い秒数になる距離', unit: 'ページ', initial: 30, min: 5, max: 100, step: 5 },
