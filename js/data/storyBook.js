@@ -6,14 +6,15 @@ import { EPILOGUE } from './itemFormat.js';
 
 /**
  * 読み分けた項目を、項目の形にする。段落は '\n' でつなぎ、行の番号は写さない。
- * 固定した番号を書かない項目は page を、見出しを書かない項目は heading を、絵を書かない項目は picture を持たない。
+ * 固定した番号を書かない項目は page を、見出しを書かない項目は heading を、絵を書かない項目は picture を、
+ * 書き直しを書かない項目は changes を持たない。
  * 本のデータに変えるときと、行を数えるとき（storyCheck.js）は、どちらもこの形を使う。
  * 間違いのある項目も渡せる（書かれていない id と行き先は null のまま）。
  * @param {import('./storyText.js').StoryItem} storyItem 読み分けた項目（書き換えない）
  * @returns {import('./itemFormat.js').Item} 項目
  */
 export function itemOf(storyItem) {
-  const { id, page, heading, picture, paragraphs, choices, marks } = storyItem;
+  const { id, page, heading, picture, paragraphs, choices, marks, changes } = storyItem;
   return {
     id,
     ...(page !== undefined && { page: page.number }),
@@ -22,6 +23,7 @@ export function itemOf(storyItem) {
     text: paragraphs.map(textOf).join('\n'),
     choices: choices.map(choiceOf),
     marks: [...marks],
+    ...(changes !== undefined && { changes: changes.map(changeOf) }),
   };
 }
 
@@ -31,8 +33,9 @@ export function itemOf(storyItem) {
  * 見出しのない項目には heading を、絵のない項目には picture を書かない。
  * 絵のデータ（pictures）はここでは作らない（storyCompile.js が足す）。
  * 巻末の一言は、書いた種類だけを epilogue に書き、どちらも書かない文章には epilogue を書かない。
+ * 数字の欄と持ち物は sheet に書く。書いたほうの項目だけを持ち、どちらも書かない文章には sheet を書かない。
  * @param {import('./storyText.js').Story} story 間違いのない文章（題名と ID がある。書き換えない）
- * @returns {{id: string, title: string, ownerLabel?: string, epilogue?: import('./bookFormat.js').Book['epilogue'], items: object[]}} 本のファイルに書く値
+ * @returns {{id: string, title: string, ownerLabel?: string, epilogue?: import('./bookFormat.js').Book['epilogue'], sheet?: Partial<import('./charSheetFormat.js').CharSheetRules>, items: object[]}} 本のファイルに書く値
  */
 export function bookDataOf(story) {
   return {
@@ -40,6 +43,7 @@ export function bookDataOf(story) {
     title: story.title.text,
     ...(story.ownerLabel !== undefined && { ownerLabel: story.ownerLabel.text }),
     ...(story.epilogue !== undefined && { epilogue: epilogueDataOf(story.epilogue) }),
+    ...((story.stats !== undefined || story.belongings !== undefined) && { sheet: sheetDataOf(story) }),
     items: story.items.map(itemDataOf),
   };
 }
@@ -58,12 +62,24 @@ function epilogueDataOf(epilogue) {
 }
 
 /**
- * 段落の文字列を取り出す。
- * @param {import('./storyText.js').Written} paragraph 段落
- * @returns {string} 段落の文字列
+ * 読み分けた数字の欄と持ち物を、本のファイルに書く形にする。書かない方の項目は持たない。
+ * @param {import('./storyText.js').Story} story 読み分けた文章
+ * @returns {Partial<import('./charSheetFormat.js').CharSheetRules>} 本のファイルの sheet
  */
-function textOf(paragraph) {
-  return paragraph.text;
+function sheetDataOf({ stats, belongings }) {
+  return {
+    ...(stats !== undefined && { stats: stats.map(({ rule }) => ({ ...rule })) }),
+    ...(belongings !== undefined && { belongings: belongings.map(textOf) }),
+  };
+}
+
+/**
+ * 段落や持ち物の、書かれた文字列を取り出す。
+ * @param {import('./storyText.js').Written} written 書かれた文字列と行
+ * @returns {string} 文字列
+ */
+function textOf(written) {
+  return written.text;
 }
 
 /**
@@ -73,6 +89,15 @@ function textOf(paragraph) {
  */
 function choiceOf({ to, text }) {
   return { to, text };
+}
+
+/**
+ * 読み分けた書き直しを、書き直しの形にする。
+ * @param {import('./storyText.js').WrittenChange} change 読み分けた書き直し
+ * @returns {import('./charSheetFormat.js').StatChange} 書き直し
+ */
+function changeOf({ stat, by }) {
+  return { stat, by };
 }
 
 /**

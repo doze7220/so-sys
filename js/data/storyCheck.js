@@ -2,6 +2,7 @@
  * @file 読み分けた文章から、間違いと注意を見つける。エンジンは使わない。
  */
 
+import { BELONGING_NAME_MAX, STAT_COUNT_MAX, STAT_NAME_MAX } from '../core/charSheetSpec.js';
 import { PAGE_GRID } from '../core/pageSpec.js';
 import { ENDING, EPILOGUE, MARK } from './itemFormat.js';
 import { headingRoom, layoutEpilogue, layoutItem, longestNumberLength } from './itemLayout.js';
@@ -39,6 +40,9 @@ export function checkStory(story, hasGlyph, pictureNames = []) {
     ...findUnusedEpilogue(story),
     ...findMissingPictures(story.items, names),
     ...findUnusedPictures(story.items, names),
+    ...findBadStats(story.stats ?? []),
+    ...findLongBelongings(story.belongings ?? []),
+    ...findBadChanges(story),
   ];
 }
 
@@ -182,7 +186,8 @@ function findBadPages(items) {
 }
 
 /**
- * 題名、持ち主の欄、巻末の一言、見出し、段落、選択肢の文から、書体に字がない文字を見つける。
+ * 題名、持ち主の欄、巻末の一言、数字の欄の名前、持ち物の名前、見出し、段落、選択肢の文から、
+ * 書体に字がない文字を見つける。シートの名前も、本の書体で調べる（鉛筆の書体にない字は、本の書体で出るため）。
  * @param {import('./storyText.js').Story} story 読み分けた文章
  * @param {(ch: string) => boolean} hasGlyph 本の書体に字があるかを返す関数
  * @returns {import('./storyText.js').Problem[]} 間違いの並び
@@ -212,6 +217,12 @@ function findMissingGlyphs(story, hasGlyph) {
     check(story.ownerLabel.text, story.ownerLabel.line, null);
   }
   for (const { text, line } of Object.values(story.epilogue ?? {})) {
+    check(text, line, null);
+  }
+  for (const { rule, line } of story.stats ?? []) {
+    check(rule.name, line, null);
+  }
+  for (const { text, line } of story.belongings ?? []) {
     check(text, line, null);
   }
   for (const item of story.items) {
@@ -373,6 +384,79 @@ function findUnusedPictures(items, names) {
       ...makeProblem('warning', null, null, 'どの項目も使っていない（本のデータに入れない）'),
       picture: { name, stroke: null },
     }));
+}
+
+/**
+ * 数字の欄の間違いを見つける。前の欄と同じ名前、長すぎる名前、多すぎる欄の3つ。
+ * @param {import('./storyText.js').WrittenStat[]} stats 数字の欄の並び
+ * @returns {import('./storyText.js').Problem[]} 欄の行の間違いの並び（多すぎる欄は、超えた最初の欄の行の1件）
+ */
+function findBadStats(stats) {
+  const firstLines = new Map();
+  const problems = [];
+  for (const { rule: { name }, line } of stats) {
+    if (firstLines.has(name)) {
+      problems.push(makeProblem(
+        'error',
+        line,
+        null,
+        `同じ名前の欄「${name}」がある（1つ目は ${firstLines.get(name)}行目）`,
+      ));
+    } else {
+      firstLines.set(name, line);
+    }
+    if (Array.from(name).length > STAT_NAME_MAX) {
+      problems.push(makeProblem('error', line, null, `欄の名前「${name}」が長すぎる（${STAT_NAME_MAX}字まで）`));
+    }
+  }
+  if (stats.length > STAT_COUNT_MAX) {
+    problems.push(makeProblem(
+      'error',
+      stats[STAT_COUNT_MAX].line,
+      null,
+      `数字の欄が多すぎる（${STAT_COUNT_MAX}欄まで。いまは ${stats.length}欄）`,
+    ));
+  }
+  return problems;
+}
+
+/**
+ * 長すぎる持ち物の名前を見つける。
+ * @param {import('./storyText.js').Written[]} belongings 持ち物の名前の並び
+ * @returns {import('./storyText.js').Problem[]} 持ち物の行の間違いの並び
+ */
+function findLongBelongings(belongings) {
+  return belongings
+    .filter(({ text }) => Array.from(text).length > BELONGING_NAME_MAX)
+    .map(({ text, line }) => makeProblem(
+      'error',
+      line,
+      null,
+      `持ち物の名前「${text}」が長すぎる（${BELONGING_NAME_MAX}字まで）`,
+    ));
+}
+
+/**
+ * 書き直しの間違いを見つける。本にない欄と、1つの項目の中の同じ欄の2つ目からの書き直しの2つ。
+ * @param {import('./storyText.js').Story} story 読み分けた文章
+ * @returns {import('./storyText.js').Problem[]} 書き直しの行の間違いの並び
+ */
+function findBadChanges(story) {
+  const names = new Set((story.stats ?? []).map(({ rule }) => rule.name));
+  const problems = [];
+  for (const item of story.items) {
+    const written = new Set();
+    for (const { stat, line } of item.changes ?? []) {
+      if (!names.has(stat)) {
+        problems.push(makeProblem('error', line, item, `書き直しの欄「${stat}」が、本の数字の欄にない`));
+      }
+      if (written.has(stat)) {
+        problems.push(makeProblem('error', line, item, `欄「${stat}」の書き直しが2つある`));
+      }
+      written.add(stat);
+    }
+  }
+  return problems;
 }
 
 /**

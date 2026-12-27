@@ -127,3 +127,22 @@ test('絵の欄は名前だけが項目に入り、欄のない項目は picture
   assert.equal(itemOf({ ...base, picture: { name: 'village', line: 2 } }).picture, 'village');
   assert.equal(Object.hasOwn(itemOf(base), 'picture'), false);
 });
+
+test('数字の欄と持ち物は sheet に、書き直しは項目の changes に入る。行の番号は入らない', () => {
+  const data = bookDataOf({
+    title: { text: '試し', line: 1 },
+    id: { text: 'trial', line: 2 },
+    stats: [{ rule: { name: '体力', add: 5, dice: 1, divide: 1 }, line: 3 }],
+    belongings: [{ text: '縄', line: 4 }],
+    items: [{ ...STORY_ITEM, changes: [{ stat: '体力', by: -2, line: 14 }] }],
+  });
+  assert.deepEqual(data.sheet, { stats: [{ name: '体力', add: 5, dice: 1, divide: 1 }], belongings: ['縄'] });
+  assert.deepEqual(data.items[0].changes, [{ stat: '体力', by: -2 }]);
+});
+
+test('持ち物だけの本の sheet は stats を持たず、どちらもない本は sheet を持たない', () => {
+  const base = { title: { text: '試し', line: 1 }, id: { text: 'trial', line: 2 }, items: [STORY_ITEM] };
+  assert.deepEqual(bookDataOf({ ...base, belongings: [{ text: '縄', line: 3 }] }).sheet, { belongings: ['縄'] });
+  assert.equal(Object.hasOwn(bookDataOf(base), 'sheet'), false);
+  assert.equal(Object.hasOwn(itemOf(STORY_ITEM), 'changes'), false);
+});

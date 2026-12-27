@@ -4,6 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { parseBook } from '../../js/data/bookFormat.js';
 import { compileStory } from '../../js/data/storyCompile.js';
 
@@ -199,4 +200,52 @@ test('絵のファイルがないのに絵の欄があると、間違いにな�
   const { json, problems } = compileStory(WITH_PICTURE, hasAll);
   assert.equal(json, null);
   assert.deepEqual(problems.map(levelAndLine), [['error', 7]]);
+});
+
+test('数字・持ち物・書き直しの欄から作った本のデータは、parseBook で読める', () => {
+  const text = [
+    '題名：試しの本',
+    'ID：trial',
+    '数字：体力、5、1、1',
+    '持ち物：縄',
+    '■ gate',
+    'ページ：1',
+    '印：行き止まり',
+    '書き直し：体力、+2',
+    '門がある。',
+  ].join('\n');
+  const { json, problems } = compileStory(text, hasAll);
+  assert.deepEqual(problems, []);
+  const { book, problem } = parseBook(JSON.parse(json));
+  assert.equal(problem, null);
+  assert.deepEqual(book.sheet, { stats: [{ name: '体力', add: 5, dice: 1, divide: 1 }], belongings: ['縄'] });
+  assert.deepEqual(book.items[0].changes, [{ stat: '体力', by: 2 }]);
+});
+
+/**
+ * 本のフォルダの book.json を読んで、本に整える。
+ * @param {string} id 本のフォルダの名前
+ * @returns {object} 整えた本
+ */
+function readBookFile(id) {
+  const url = new URL(`../../books/${id}/book.json`, import.meta.url);
+  const { book, problem } = parseBook(JSON.parse(readFileSync(url, 'utf8')));
+  assert.equal(problem, null);
+  return book;
+}
+
+test('kienai-hi の本は、3つの欄と持ち物1つと、書き直し2つを持つ', () => {
+  const book = readBookFile('kienai-hi');
+  assert.deepEqual(book.sheet.stats.map((stat) => stat.name), ['技術点', '体力', '運勢点']);
+  assert.deepEqual(book.sheet.belongings, ['空のランタン']);
+  assert.deepEqual(
+    book.items.filter((item) => item.changes !== undefined).map((item) => [item.id, item.changes]),
+    [['pot', [{ stat: '体力', by: 2 }]], ['store', [{ stat: '運勢点', by: 1 }]]],
+  );
+});
+
+test('sample-sheet の本は、欄が5つと持ち物が12個ある', () => {
+  const book = readBookFile('sample-sheet');
+  assert.equal(book.sheet.stats.length, 5);
+  assert.equal(book.sheet.belongings.length, 12);
 });

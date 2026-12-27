@@ -498,3 +498,64 @@ test('1項目の2つ目の絵の欄は間違いで、1つ目が残る', () => {
   const story = assertOneError(makeText('■ a', '絵：one', '絵：two'), 5, { id: 'a', heading: '' }, /2つある/);
   assert.deepEqual(story.items[0].picture, { name: 'one', line: 4 });
 });
+
+test('数字・持ち物・書き直しの欄を読み分ける。3つは同じ所に何行でも書ける', () => {
+  const { story, problems } = readStory(makeText(
+    '数字：技術点、7、1、2',
+    '数字 : 体力 , 5，1 、1',
+    '持ち物：空のランタン',
+    '持ち物：縄、小刀',
+    '■ pot　鍋',
+    '書き直し：体力、+2',
+    '書き直し：技術点、-1',
+  ));
+  assert.deepEqual(problems, []);
+  assert.deepEqual(story.stats, [
+    { rule: { name: '技術点', add: 7, dice: 1, divide: 2 }, line: 3 },
+    { rule: { name: '体力', add: 5, dice: 1, divide: 1 }, line: 4 },
+  ]);
+  assert.deepEqual(story.belongings, [{ text: '空のランタン', line: 5 }, { text: '縄、小刀', line: 6 }]);
+  assert.deepEqual(story.items[0].changes, [
+    { stat: '体力', by: 2, line: 8 },
+    { stat: '技術点', by: -1, line: 9 },
+  ]);
+});
+
+test('全角の数字と符号、U+2212 の符号を読める', () => {
+  const { story, problems } = readStory(makeText(
+    '数字：体力、５、１、１',
+    '■ pot',
+    '書き直し：体力、＋２',
+    '書き直し：体力、\u22123',
+    '書き直し：体力、\uFF0D４',
+  ));
+  assert.deepEqual(problems, []);
+  assert.deepEqual(story.stats[0].rule, { name: '体力', add: 5, dice: 1, divide: 1 });
+  assert.deepEqual(story.items[0].changes.map((change) => change.by), [2, -3, -4]);
+});
+
+test('欄を書かない文章は、数字・持ち物・書き直しの項目を持たない', () => {
+  const { story } = readStory(makeText('■ pot'));
+  assert.equal(Object.hasOwn(story, 'stats'), false);
+  assert.equal(Object.hasOwn(story, 'belongings'), false);
+  assert.equal(Object.hasOwn(story.items[0], 'changes'), false);
+});
+
+test('ほかの欄は、2つ目が間違いになる', () => {
+  assertOneError(makeText('持ち主の欄：あなた', '持ち主の欄：わたし', '■ pot'), 4, null, /2つある/);
+});
+
+test('数字の欄の、値の数・数・範囲の間違いは、値を入れない', () => {
+  for (const value of ['体力、5、1', '体力、5、1、1、1', '、5、1、1', '体力、a、1、1', '体力、-1、1、1', '体力、5、1、0', '体力、99、1、1', '体力、1.5、1、1']) {
+    const story = assertOneError(makeText(`数字：${value}`, '■ pot'), 3, null, /欄「数字」/);
+    assert.equal(Object.hasOwn(story, 'stats'), false, value);
+  }
+});
+
+test('書き直しの欄の、値の数・符号・範囲の間違いは、値を入れない', () => {
+  const place = { id: 'pot', heading: '' };
+  for (const value of ['体力', '体力、+1、+1', '、+1', '体力、2', '体力、+0', '体力、+100', '体力、+a']) {
+    const story = assertOneError(makeText('■ pot', `書き直し：${value}`), 4, place, /書き直し/);
+    assert.equal(Object.hasOwn(story.items[0], 'changes'), false, value);
+  }
+});

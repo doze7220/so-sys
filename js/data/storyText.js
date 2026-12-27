@@ -3,6 +3,7 @@
  *
  * 欄を1つ足すときに直す所（この順に直す）
  * 1. このファイルの表（本の全体の欄は BOOK_FIELDS、項目の欄は ITEM_FIELDS）に1行足す。
+ *    同じ所に何行でも書ける欄は、REPEATABLE_FIELDS にも名前を足す。
  * 2. 型（項目の欄は StoryItem、本の全体の欄は Story）に足す。
  * 3. storyBook.js の変換に足す。
  * 4. itemFormat.js（本の全体の欄は bookFormat.js）の検査に足す。
@@ -11,6 +12,7 @@
  * 名前に括弧などの文字でない字が入る欄は、FIELD_LINE にも要る（今は EPILOGUE_FIELDS の名前を FIELD_LINE に並べている）。
  */
 
+import { STAT_MAX, statRuleProblem } from './charSheetFormat.js';
 import { ENDING, EPILOGUE, MARK } from './itemFormat.js';
 
 /**
@@ -50,6 +52,22 @@ import { ENDING, EPILOGUE, MARK } from './itemFormat.js';
  * @property {Written[]} paragraphs 字下げを済ませた段落の並び（空いた1行は text が空）
  * @property {StoryChoice[]} choices 選択肢の並び
  * @property {string[]} marks 印の並び（MARK の値。同じ印は1つ）
+ * @property {WrittenChange[]} [changes] 数字の書き直し（書いた順。1つもない項目は持たない）
+ */
+
+/**
+ * 読み分けた、数字の欄1つ。
+ * @typedef {object} WrittenStat
+ * @property {import('./charSheetFormat.js').StatRule} rule 欄の決め方
+ * @property {number} line 1から数えた行
+ */
+
+/**
+ * 読み分けた、数字の書き直し1つ。
+ * @typedef {object} WrittenChange
+ * @property {string} stat 欄の名前（本にある欄かは storyCheck.js が調べる）
+ * @property {number} by 増減（0でない整数で、大きさは STAT_MAX 以下）
+ * @property {number} line 1から数えた行
  */
 
 /**
@@ -59,6 +77,8 @@ import { ENDING, EPILOGUE, MARK } from './itemFormat.js';
  * @property {Written|null} id 本の ID
  * @property {Written} [ownerLabel] 扉の名前の欄に添える言葉（欄を書かない本は持たない）
  * @property {{kept?: Written, broken?: Written}} [epilogue] 巻末の一言（鍵は EPILOGUE の値。どちらの欄も書かない本は持たない）
+ * @property {WrittenStat[]} [stats] 数字の欄（書いた順。1つもない本は持たない）
+ * @property {Written[]} [belongings] 初めの持ち物の名前（書いた順。1つもない本は持たない）
  * @property {StoryItem[]} items 書いた順の項目の並び
  */
 
@@ -92,6 +112,8 @@ const BOOK_FIELDS = new Map([
      */
     ([kind, name]) => [name, epilogueSetter(kind)],
   ),
+  ['数字', addStat],
+  ['持ち物', addBelonging],
 ]);
 
 /** 項目に書ける欄。欄を足すときは、このファイルの先頭のコメントの順に直す。 */
@@ -99,7 +121,14 @@ const ITEM_FIELDS = new Map([
   ['印', addMarks],
   ['ページ', setPage],
   ['絵', setPicture],
+  ['書き直し', addChange],
 ]);
+
+/** 同じ所に何行でも書ける欄の名前。ほかの欄は、同じ所に1つだけ。 */
+const REPEATABLE_FIELDS = new Set(['数字', '持ち物', '書き直し']);
+
+/** 1つの欄に並べる値の区切り。 */
+const VALUE_SEPARATOR = /[、,，]/u;
 
 /** この字で始まる段落は、字下げしない（開く括弧と、書き手が入れた全角の空白）。 */
 const NO_INDENT_HEADS = '「『（〈《【〔［｛“‘　';
@@ -258,7 +287,7 @@ function readField(reading, name, rest, line) {
     );
     return;
   }
-  if (reading.fields.has(name)) {
+  if (!REPEATABLE_FIELDS.has(name) && reading.fields.has(name)) {
     report(reading, line, `欄「${name}」が2つある`);
     return;
   }
@@ -402,6 +431,81 @@ function addMarks(item, value) {
     }
   }
   return messages;
+}
+
+/**
+ * 数字の欄の値（名前、足す数、ダイスの数、割る数）を分けて、本の欄に足す。
+ * 数の範囲は charSheetFormat.js の statRuleProblem で調べる。欄の名前と数は調べない（storyCheck.js が調べる）。
+ * @type {FieldSetter}
+ * @param {Story} story 欄を足す文章
+ * @param {Written} value 欄の値と行
+ * @returns {string[]} 間違いの文の並び。間違いがあれば、欄を足さない
+ */
+function addStat(story, value) {
+  const parts = splitValues(value.text);
+  if (parts.length !== 4 || parts[0] === '') {
+    return [`欄「数字」の値「${value.text}」が、「名前、足す数、ダイスの数、割る数」の4つではない`];
+  }
+  const [name, add, dice, divide] = parts;
+  const rule = { name, add: integerOf(add), dice: integerOf(dice), divide: integerOf(divide) };
+  const problem = statRuleProblem(rule);
+  if (problem !== null) {
+    return [`欄「数字」の値「${value.text}」：${problem}`];
+  }
+  story.stats = [...(story.stats ?? []), { rule, line: value.line }];
+  return [];
+}
+
+/**
+ * 持ち物の欄の値を、初めの持ち物の名前1つとして本に足す。区切りの字があっても分けない。
+ * @type {FieldSetter}
+ * @param {Story} story 持ち物を足す文章
+ * @param {Written} value 欄の値と行
+ * @returns {string[]} 空の並び
+ */
+function addBelonging(story, value) {
+  story.belongings = [...(story.belongings ?? []), value];
+  return [];
+}
+
+/**
+ * 書き直しの欄の値（欄の名前、符号の付いた増減）を分けて、項目に足す。
+ * @type {FieldSetter}
+ * @param {StoryItem} item 書き直しを足す項目
+ * @param {Written} value 欄の値と行
+ * @returns {string[]} 間違いの文の並び。間違いがあれば、書き直しを足さない
+ */
+function addChange(item, value) {
+  const parts = splitValues(value.text);
+  if (parts.length !== 2 || parts[0] === '') {
+    return [`欄「書き直し」の値「${value.text}」が、「欄の名前、増減」の2つではない`];
+  }
+  const [stat, amount] = parts;
+  const by = /^[+\-\u2212]/u.test(amount.normalize('NFKC')) ? integerOf(amount) : NaN;
+  if (!Number.isInteger(by) || by === 0 || Math.abs(by) > STAT_MAX) {
+    return [`欄「書き直し」の増減「${amount}」が、+ か - を付けた、1以上 ${STAT_MAX} 以下の整数ではない`];
+  }
+  item.changes = [...(item.changes ?? []), { stat, by, line: value.line }];
+  return [];
+}
+
+/**
+ * 欄の値を区切りで分け、それぞれの前後の空白を取る。
+ * @param {string} text 欄の値
+ * @returns {string[]} 分けた値の並び
+ */
+function splitValues(text) {
+  return text.split(VALUE_SEPARATOR).map((part) => part.trim());
+}
+
+/**
+ * 書かれた数を整数にする。全角は NFKC で半角にそろえ、符号は +、-、−（U+2212）を認める。
+ * @param {string} text 書かれた数
+ * @returns {number} 整数。整数の書き方でなければ NaN
+ */
+function integerOf(text) {
+  const digits = text.normalize('NFKC').replace('\u2212', '-');
+  return /^[+-]?[0-9]+$/.test(digits) ? Number(digits) : NaN;
 }
 
 /**

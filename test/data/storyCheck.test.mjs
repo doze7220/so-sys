@@ -442,3 +442,62 @@ test('絵の欄のない項目は知らせず、使わない絵は注意にな�
   assert.equal(problems[0].line, null);
   assert.deepEqual(problems[0].picture, { name: 'spare', stroke: null });
 });
+
+/**
+ * 数字の欄と持ち物を持つ、項目が1つの作り物の文章を調べ、知らせの重さと行を返す。
+ * @param {{names?: string[], belongings?: string[], changes?: string[], missing?: string}} parts
+ *   欄の名前（10行目から）、持ち物の名前（30行目から）、書き直しの欄の名前（51行目から）、書体にない字
+ * @returns {[string, number|null][]} 知らせの重さと行
+ */
+function checkSheet({ names = [], belongings = [], changes = [], missing = '' }) {
+  const story = {
+    title: null,
+    id: null,
+    stats: names.map((name, i) => ({ rule: { name, add: 1, dice: 0, divide: 1 }, line: 10 + i })),
+    belongings: belongings.map((text, i) => ({ text, line: 30 + i })),
+    items: [makeItem('a', 50, {
+      page: { number: 1, line: 50 },
+      changes: changes.map((stat, i) => ({ stat, by: 1, line: 51 + i })),
+    })],
+  };
+  return checkStory(story, lacking(missing)).map(({ level, line }) => [level, line]);
+}
+
+test('シートの欄と持ち物と書き直しが上限の内なら、知らせはない', () => {
+  assert.deepEqual(checkSheet({
+    names: ['あいうえお', 'b', 'c', 'd', 'e'],
+    belongings: ['あ'.repeat(12)],
+    changes: ['b', 'c'],
+  }), []);
+});
+
+test('同じ名前の欄は、2つ目の行の間違いになる', () => {
+  assert.deepEqual(checkSheet({ names: ['体力', '体力'] }), [['error', 11]]);
+});
+
+test('長すぎる欄の名前は間違いになる', () => {
+  assert.deepEqual(checkSheet({ names: ['あいうえおか'] }), [['error', 10]]);
+});
+
+test('多すぎる欄は、超えた最初の欄の行の間違いになる', () => {
+  assert.deepEqual(checkSheet({ names: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] }), [['error', 15]]);
+});
+
+test('長すぎる持ち物の名前は間違いになる', () => {
+  assert.deepEqual(checkSheet({ belongings: ['縄', 'あ'.repeat(13)] }), [['error', 31]]);
+});
+
+test('本にない欄の書き直しは間違いになる', () => {
+  assert.deepEqual(checkSheet({ names: ['体力'], changes: ['運'] }), [['error', 51]]);
+});
+
+test('1つの項目の同じ欄の書き直し2つは、2つ目の行の間違いになる', () => {
+  assert.deepEqual(checkSheet({ names: ['体力'], changes: ['体力', '体力'] }), [['error', 52]]);
+});
+
+test('欄と持ち物の名前の、書体にない字は間違いになる', () => {
+  assert.deepEqual(
+    checkSheet({ names: ['体力'], belongings: ['縄'], missing: '力縄' }),
+    [['error', 10], ['error', 30]],
+  );
+});

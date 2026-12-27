@@ -19,6 +19,7 @@ const BOOKS = [
   { label: '40ページの本', dir: '../books/sample-40' },
   { label: '400ページの本', dir: '../books/sample-400' },
   { label: 'ページのない本', dir: '../books/sample-empty' },
+  { label: 'キャラシートの本', dir: '../books/sample-sheet' },
 ];
 
 /** 描いた回数の表示。起動のときから受け取るので、項目を作る前に用意する */
