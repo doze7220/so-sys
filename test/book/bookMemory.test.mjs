@@ -283,3 +283,27 @@ test('始まりのない本では、冒険した回数は増えない', () => {
   assert.equal(memory.snapshot.adventures, 0);
   assert.equal(memory.snapshot.place, 'a');
 });
+
+test('raised を渡すと、道順どおりでも破ったことになる', () => {
+  const { memory, page } = setup();
+  memory.choose(page('start'), 0);
+  assert.equal(memory.snapshot.broken, false);
+  memory.choose(page('a'), 0, true);
+  assert.equal(memory.snapshot.broken, true);
+});
+
+test('raised は、始まりで新しい冒険を始めたときにも効き、次の冒険には残らない', () => {
+  const { memory, page } = setup();
+  assert.equal(memory.choose(page('start'), 0, true), true);
+  assert.equal(memory.snapshot.broken, true);
+  memory.choose(page('start'), 0);
+  assert.equal(memory.snapshot.broken, false);
+});
+
+test('結末から「巻末へ」を raised で選ぶと、一言は「破った」になる', () => {
+  const { memory, page } = setup();
+  memory.choose(page('start'), 0);
+  memory.choose(page('a'), 1);
+  memory.choose(page('end'), 0, true);
+  assert.equal(memory.snapshot.epilogue, 'broken');
+});

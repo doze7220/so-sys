@@ -1,0 +1,270 @@
+/**
+ * @file シートの数字、前の数字、本当の値、初めの数字、持ち物、書き直しが済んだ項目を持ち、それらを変える順を守る。
+ */
+
+/*
+ * 数字と持ち物は、ここだけで持つ。ページをめくる、読む、指や折り目で移るだけでは何も変えないので、そのことを知らせる口は作らない。
+ * ルールを破ったかの記憶は持たない（bookMemory.js）。ここは、数字を比べた結果を judge に渡すだけにする。
+ */
+
+import { DIE_FACES, STAT_MAX, STAT_MIN } from '../data/charSheetFormat.js';
+import { ENDING, storyStart } from '../data/itemFormat.js';
+
+/** 欄ごとに残す、線を引いた前の数字の数の上限（新しいものを残す）。 */
+export const CROSSED_MAX = 3;
+
+/**
+ * 数字の欄の、いまの値。
+ * @typedef {object} CharSheetRow
+ * @property {string} name 欄の名前
+ * @property {number} first 初めの数字（初めに戻すときの値。振り直さない）
+ * @property {number} value シートの数字
+ * @property {number} truth 本当の値（本が覚えている数字）
+ * @property {ReadonlyArray<number>} crossed 線を引いた前の数字（古い順。CROSSED_MAX 個まで）
+ */
+
+/**
+ * 端末に残す形。snapshot の形も同じで、中の並びと行まで凍結した値。
+ * @typedef {object} SavedCharSheet
+ * @property {ReadonlyArray<Readonly<CharSheetRow>>} stats 数字の欄（本のシートの並び）
+ * @property {ReadonlyArray<string>} belongings 持ち物の名前
+ * @property {ReadonlyArray<string>} done 今回の冒険で書き直しが済んだ項目の ID
+ * @property {boolean} fresh 初めに戻してから、まだ選択肢を選んでいないか
+ */
+
+/**
+ * 数字と持ち物の状態と、その口。
+ * @typedef {object} CharSheet
+ * @property {SavedCharSheet} snapshot いまの値（読み取り専用。凍結した値）
+ * @property {(name: string, by: number, joined?: boolean) => boolean} write 読者の書き換え。変わったら true
+ * @property {(name: string, by: number) => void} adjust 本の増減
+ * @property {(from: string, to: string, judge: (raised: boolean) => void) => ReadonlyArray<Readonly<CharSheetRow>>} choose
+ *   選択肢を選んだときに呼ぶ。本が書き直した欄の、書き直す前の行の並びを返す
+ */
+
+/**
+ * 数字を、欄の範囲で止める。
+ * @param {number} number 止める前の数字
+ * @returns {number} STAT_MIN〜STAT_MAX の数字
+ */
+function clamp(number) {
+  return Math.min(STAT_MAX, Math.max(STAT_MIN, number));
+}
+
+/**
+ * 欄の行を、呼び出し側の値を共有しない凍結した写しにする。
+ * @param {CharSheetRow} row 欄の行（書き換えない）
+ * @returns {Readonly<CharSheetRow>} 凍結した写し
+ */
+function freezeRow({ name, first, value, truth, crossed }) {
+  return Object.freeze({ name, first, value, truth, crossed: Object.freeze([...crossed]) });
+}
+
+/**
+ * 前の数字を1つ足した並びを返す。
+ * @param {ReadonlyArray<number>} crossed 今の並び（書き換えない）
+ * @param {number} number 線を引く数字
+ * @returns {number[]} 新しいものから CROSSED_MAX 個までの並び（古い順）
+ */
+function crossOut(crossed, number) {
+  return [...crossed, number].slice(-CROSSED_MAX);
+}
+
+/**
+ * 初めの数字を、ダイスを振って決める。
+ * @param {import('../data/charSheetFormat.js').StatRule} rule 欄の決め方
+ * @param {() => number} random 0以上1未満の値を返す乱数
+ * @returns {Readonly<CharSheetRow>} 決めたばかりの行（value と truth は first と同じ。前の数字はない）
+ */
+function rollRow({ name, add, dice, divide }, random) {
+  let sum = 0;
+  for (let i = 0; i < dice; i += 1) sum += 1 + Math.floor(random() * DIE_FACES);
+  const first = add + Math.ceil(sum / divide);
+  return freezeRow({ name, first, value: first, truth: first, crossed: [] });
+}
+
+/**
+ * 数字と持ち物の状態を作る。作るときは onChange を呼ばない。
+ * @param {object} options 作るもとの値
+ * @param {import('../data/charSheetFormat.js').CharSheetRules} [options.rules] 本のシートの決め方（Book.sheet）。
+ *   ない本は、欄も持ち物もない
+ * @param {ReadonlyArray<import('../data/itemFormat.js').Item>} [options.items] 本の項目（items を持たない本は undefined）
+ * @param {Partial<SavedCharSheet>} [options.saved] 保存してあった値。検査を通した値を渡す（ここでは検査し直さない。
+ *   書き換えない）。ない欄は random で決め直し、belongings がなければ本の初めの持ち物にする
+ * @param {() => number} options.random 0以上1未満の値を返す乱数（core/rng.js のもの）
+ * @param {() => void} [options.onChange] 値を変えたあとに、1回呼ぶ
+ * @returns {CharSheet} 新しい状態
+ */
+export function createCharSheet({ rules, items = [], saved, random, onChange = () => {} }) {
+  const start = storyStart(items);
+  const changesById = new Map(items.map((item) => [item.id, item.changes ?? []]));
+  const initialBelongings = Object.freeze([...(rules?.belongings ?? [])]);
+  const kept = rules === undefined ? undefined : saved;
+
+  let state = Object.freeze({
+    stats: Object.freeze((rules?.stats ?? []).map((rule) => {
+      const row = kept?.stats?.find((other) => other.name === rule.name);
+      return row === undefined ? rollRow(rule, random) : freezeRow(row);
+    })),
+    belongings: Object.freeze([...(kept?.belongings ?? initialBelongings)]),
+    done: Object.freeze([...(kept?.done ?? [])]),
+    fresh: kept?.fresh ?? true,
+  });
+
+  /**
+   * 読者の続きの書き換えの、始まりの値（欄の名前ごと）。端末には残さない。
+   * @type {Map<string, {value: number, crossed: ReadonlyArray<number>}>}
+   */
+  const runs = new Map();
+
+  /**
+   * 名前の欄の行を返す。
+   * @param {string} name 欄の名前
+   * @returns {Readonly<CharSheetRow>|undefined} 行。その欄がなければ undefined
+   */
+  const rowOf = (name) => state.stats.find((row) => row.name === name);
+
+  /**
+   * 同じ名前の欄の行を差し替える。
+   * @param {CharSheetRow} next 新しい行
+   * @returns {void}
+   */
+  function replaceRow(next) {
+    const stats = state.stats.map((row) => (row.name === next.name ? freezeRow(next) : row));
+    state = Object.freeze({ ...state, stats: Object.freeze(stats) });
+  }
+
+  /**
+   * 本の増減を1つ足す。onChange は呼ばない。
+   * @param {string} name 欄の名前
+   * @param {number} by 増減
+   * @returns {void}
+   */
+  function shift(name, by) {
+    const row = rowOf(name);
+    if (row === undefined) return;
+    const value = clamp(row.value + by);
+    const truth = clamp(row.truth + by);
+    if (value === row.value && truth === row.truth) return;
+    let { crossed } = row;
+    if (value !== row.value) {
+      crossed = crossOut(crossed, row.value);
+      runs.delete(name);
+    }
+    replaceRow({ ...row, value, truth, crossed });
+  }
+
+  /**
+   * 項目の書き直しが済んでいなければ行い、済んだことにする。
+   * @param {string} id 項目の ID（ENDING には書き直しがない）
+   * @param {Map<string, Readonly<CharSheetRow>>} before 数字を書き直した欄の、書き直す前の行を足す先
+   * @returns {void}
+   */
+  function rewrite(id, before) {
+    const changes = changesById.get(id) ?? [];
+    if (changes.length === 0 || state.done.includes(id)) return;
+    for (const { stat, by } of changes) {
+      const old = rowOf(stat);
+      shift(stat, by);
+      if (old !== undefined && rowOf(stat).value !== old.value && !before.has(stat)) before.set(stat, old);
+    }
+    state = Object.freeze({ ...state, done: Object.freeze([...state.done, id]) });
+  }
+
+  /**
+   * 初めに戻す。数字と本当の値は初めの数字、前の数字はなし、持ち物は本の初めの持ち物、済んだ項目はなしにする。
+   * 初めの数字は振り直さない。fresh は呼び出し側が決める。
+   * @returns {void}
+   */
+  function restore() {
+    runs.clear();
+    const stats = state.stats.map((row) => freezeRow({ ...row, value: row.first, truth: row.first, crossed: [] }));
+    state = Object.freeze({
+      ...state, stats: Object.freeze(stats), belongings: initialBelongings, done: Object.freeze([]),
+    });
+  }
+
+  return {
+    /**
+     * いまの値。
+     * @returns {SavedCharSheet} 凍結した値
+     */
+    get snapshot() {
+      return state;
+    },
+
+    /**
+     * 読者の書き換え。シートの数字だけを変え、STAT_MIN〜STAT_MAX で止める。
+     * 続きの書き換え（joined）は、前の数字を、続きの始まりの数字1つにまとめる。続きの間に始まりの数字へ戻ったら、
+     * 何も書き直していない形にする。始まりがないとき（作った直後、本が同じ欄を書き直したあと、初めに戻したあと）は、
+     * joined でも新しい書き直しとする。続きとみなす時間は、呼び出し側が見る。
+     * @param {string} name 欄の名前
+     * @param {number} by 増減
+     * @param {boolean} [joined] 前の書き換えの続きか
+     * @returns {boolean} 数字が変わったら true（変わったら onChange を呼ぶ）
+     */
+    write(name, by, joined = false) {
+      const row = rowOf(name);
+      if (row === undefined) return false;
+      const value = clamp(row.value + by);
+      if (value === row.value) return false;
+      let run = joined ? runs.get(name) : undefined;
+      if (run === undefined) {
+        run = { value: row.value, crossed: row.crossed };
+        runs.set(name, run);
+      }
+      const crossed = value === run.value ? run.crossed : crossOut(run.crossed, run.value);
+      replaceRow({ ...row, value, crossed });
+      onChange();
+      return true;
+    },
+
+    /**
+     * 本の増減。シートの数字と本当の値の両方に同じ数を足し、どちらも STAT_MIN〜STAT_MAX で止める。
+     * シートの数字が変われば、1回の書き直しとして前の数字に足す。本が数字を増減するときは、必ずこの口か choose を使う。
+     * @param {string} name 欄の名前（ない欄なら何もしない）
+     * @param {number} by 増減
+     * @returns {void}
+     */
+    adjust(name, by) {
+      const old = state;
+      shift(name, by);
+      if (state !== old) onChange();
+    },
+
+    /**
+     * 選択肢を選んだときに呼ぶ。次の順に変える。
+     * 1. from が始まりの項目で fresh でなければ、初めに戻す（自分でめくって戻って選んだとき）。そのあと fresh を false にする。
+     * 2. from の書き直しが済んでいなければ行う（めくって開いた項目で選んだとき）。
+     * 3. どれかの欄でシートの数字が本当の値より大きいかを、judge に渡す。本の書き直しを先に済ませてから比べるのは、
+     *    その項目を読み終えて選んだ時点の、本の増減まで済んだ数字どうしで比べるため。両方に同じ数を足すので、
+     *    端で止まらない限り、順番で判定は変わらない。止まるときは差が縮むだけなので、先に書き直すほうが、
+     *    破っていない側に寄る。文に従って先に自分で足した読者は、本が足したあともシートの数字が大きいままになる。
+     * 4. to が始まりの項目なら、初めに戻し、fresh を true にする。ほかは、to の書き直しが済んでいなければ行う。
+     * 5. onChange を1回呼ぶ。
+     * 始まりの項目の書き直しは、着いたときではなく、そこで選んだとき（2）に行う（4で行っても、初めに戻すので消えるため）。
+     * @param {string} from 選択肢のある項目の ID
+     * @param {string} to 行き先の項目の ID か、ENDING
+     * @param {(raised: boolean) => void} judge 3 の結果を受け取る口。必ず1回呼ぶ
+     * @returns {ReadonlyArray<Readonly<CharSheetRow>>} 本がシートの数字を書き直した欄の、書き直す前の行の並び（凍結）。
+     *   4 で初めに戻したときは、空
+     */
+    choose(from, to, judge) {
+      /** @type {Map<string, Readonly<CharSheetRow>>} */
+      const before = new Map();
+      if (from === start && !state.fresh) restore();
+      state = Object.freeze({ ...state, fresh: false });
+      rewrite(from, before);
+      judge(state.stats.some((row) => row.value > row.truth));
+      if (to !== ENDING && to === start) {
+        restore();
+        state = Object.freeze({ ...state, fresh: true });
+        before.clear();
+      } else {
+        rewrite(to, before);
+      }
+      onChange();
+      return Object.freeze([...before.values()]);
+    },
+  };
+}

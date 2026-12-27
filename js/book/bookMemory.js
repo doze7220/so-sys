@@ -43,7 +43,7 @@ import { ENDING, EPILOGUE, storyStart } from '../data/itemFormat.js';
  * 冒険の記憶と、その口。口はこの3つだけ。
  * @typedef {object} BookMemory
  * @property {SavedMemory} snapshot いまの記憶（読み取り専用。凍結した値）
- * @property {(page: import('../data/bookFormat.js').Page, index: number) => boolean} choose
+ * @property {(page: import('../data/bookFormat.js').Page, index: number, raised?: boolean) => boolean} choose
  *   選択肢を選んだときに呼ぶ。新しい冒険が始まったら true
  * @property {() => SavedMemory} renewed 違う名前にしたときに引き継ぐ値を返す（状態は変えない）
  */
@@ -133,15 +133,17 @@ export function createBookMemory(items = [], saved = startMemory(items), onChang
      * 選択肢を選んだときに呼ぶ、ただ1つの口。次の順に変える。
      * 1. 場面が分からなければ、選んだ項目に居たものとして place に書く（途中から読み続ける人を、破ったことにしないため）。
      * 2. 判定する。物語の始まりで選んだら新しい冒険が始まる。ほかは、LAWFUL のどれにも当たらなければ破ったとする。
+     *    そのあと、raised なら破ったとする（新しい冒険が始まったときも同じ）。
      * 3. 累計を増やす（巻末は、着いた回数に入れない）。
      * 4. 行き先を、いま居る場面にする。巻末では変えない（結末に戻ってもう一度選べるようにするため）。
      * 5. 行き先が巻末なら、一言を決める（「巻末へ」を選んだこと自体の判定も入るように、判定のあとにする）。
      * 6. onChange を1回呼ぶ。
      * @param {import('../data/bookFormat.js').Page} page 選んだ選択肢のある ITEM のページ
      * @param {number} index page.choices の番号
+     * @param {boolean} [raised] 本の知らない所で、読者が数字を増やしているか（charSheet.js の choose が judge に渡す値）
      * @returns {boolean} 新しい冒険が始まったら true。項目でないページか、ない選択肢なら、何もせず false
      */
-    choose(page, index) {
+    choose(page, index, raised = false) {
       const choice = page.type === PAGE_KIND.ITEM ? page.choices[index] : undefined;
       if (choice === undefined) return false;
       const from = page.id;
@@ -159,6 +161,7 @@ export function createBookMemory(items = [], saved = startMemory(items), onChang
       } else if (!LAWFUL.some((isLawful) => isLawful({ place, from, to }))) {
         broken = true;
       }
+      if (raised) broken = true;
 
       visits = countVisit(visits, from, 'read');
       picks = countPick(picks, { from, to, nth });
