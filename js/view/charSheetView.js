@@ -1,0 +1,258 @@
+/**
+ * @file キャラクターシートを描く。
+ */
+
+/*
+ * 動かない部分（紙、縁の線、名前の行、欄の名前、道具、中身）は1枚の画像にして、鍵（pictureKey）が
+ * 変わったときだけ作り直す。数字は、画像の上に毎回描く。位置は charSheetPlace.js と charSheetParts.js が
+ * 決め、ここでは数え直さない。
+ *
+ * 中身を足す手順
+ *   1. BODY_PAINTERS に、中身の名前と、描く関数を1行足す（範囲は parts.body をもらう）。
+ *   2. その中身が読む値を、CharSheetScene に足し、pictureKey にも足す（足し忘れると、値が変わっても
+ *      画像が古いままになる）。
+ *   3. scene を作る main.js で、body にその名前を入れ、値を渡す。
+ * 面を足すときは、FACE_PAINTERS に1行足し、charSheetParts.js の FACES にも足す。
+ */
+
+import { CHAR_SHEET_NAME_ROW, CHAR_SHEET_STAT_ROW } from '../core/charSheetSpec.js';
+import { bookFontOf } from './bookFont.js';
+import { belongingPlaces, charSheetParts } from './charSheetParts.js';
+import { charSheetPlace } from './charSheetPlace.js';
+import { INK, PENCIL } from './inkColor.js';
+import { nameFontOf } from './nameFont.js';
+import { drawPaperPiece } from './paperPiece.js';
+import { drawEraser, drawPencil, drawPencilNumbers } from './pencilView.js';
+import { createSharpSheet } from './texture.js';
+
+/** 紙の色 */
+const PAPER_COLOR = '#f1e8d2';
+
+/** 画像の、紙の外に持つ影の分の余白（CSS ピクセル） */
+const SHADOW_ROOM = 24;
+
+/** 紙の内側の縁の線の、紙の端からの距離 */
+const BORDER_INSET = 6.5;
+
+/** 行の上端から、字のベースラインまでの距離 */
+const BASELINE = 31;
+
+/** 行の上端から、下の線までの距離 */
+const UNDERLINE = 39;
+
+/** 中身の見出しの字の大きさ */
+const HEADING_SIZE = 15;
+
+/**
+ * 描くシート。
+ * @typedef {object} CharSheetScene
+ * @property {number} amount 出た度合い（CharSheetSlide の amount）
+ * @property {number} rise 顔を出している高さ（CSS ピクセル）
+ * @property {-1 | 0 | 1} goal 出入りの行き先
+ * @property {number} statCount 数字の欄の数
+ * @property {ReadonlyArray<Readonly<import('../book/charSheet.js').CharSheetRow>>} stats 数字の欄
+ * @property {string} owner 持ち主の名前（なければ空の文字列）
+ * @property {ReadonlyArray<string>} belongings 持ち物の名前
+ * @property {ReadonlyArray<Readonly<import('../book/charSheet.js').CharSheetRow>>} held
+ *   書き直しを見せるのを待っている欄の、書き直す前の行（なければ空）
+ * @property {ReadonlyArray<Readonly<{ name: string, progress: number }>>} writing
+ *   書いている途中の欄の名前と、書いた割合（0〜1。なければ空）
+ * @property {'front'} face 見せている面
+ * @property {'belongings'} body 中身の種類
+ */
+
+/**
+ * 線を1本引く。
+ * @param {CanvasRenderingContext2D} ctx 描く先
+ * @param {number} from 左端
+ * @param {number} to 右端
+ * @param {number} y 高さ
+ * @param {string} color 色
+ * @returns {void}
+ */
+function rule(ctx, from, to, y, color) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(from, y);
+  ctx.lineTo(to, y);
+  ctx.stroke();
+}
+
+/**
+ * 持ち物の中身（見出しと、持ち物の並び）を描く。
+ * @param {CanvasRenderingContext2D} ctx 描く先（紙の左上が 0,0、倍率1の長さ）
+ * @param {import('./charSheetParts.js').CharSheetParts['body']} body 中身の範囲
+ * @param {CharSheetScene} sheet 描くシート
+ * @returns {void}
+ */
+function paintBelongings(ctx, { heading, area }, sheet) {
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = INK;
+  ctx.globalAlpha = 0.85;
+  ctx.font = bookFontOf(HEADING_SIZE);
+  ctx.fillText('持ち物', heading.x, heading.y + heading.height / 2);
+  ctx.globalAlpha = 1;
+
+  const { fontSize, places } = belongingPlaces(area, sheet.belongings);
+  if (fontSize <= 0) return;
+  ctx.font = nameFontOf(fontSize);
+  for (const { name, x, y, width } of places) {
+    rule(ctx, x, x + width, y + fontSize * 0.66, 'rgba(90,58,28,.28)');
+    ctx.fillStyle = PENCIL;
+    ctx.fillText(name, x, y, width);
+  }
+}
+
+/** 中身ごとの描き方。中身を足すときは、ここに1行足す */
+const BODY_PAINTERS = Object.freeze({ belongings: paintBelongings });
+
+/**
+ * 表の面の動かない部分を描く。紙は呼び出し側が描く。
+ * @param {CanvasRenderingContext2D} ctx 描く先（紙の左上が 0,0、倍率1の長さ）
+ * @param {import('./charSheetParts.js').CharSheetParts} parts 各部の位置
+ * @param {CharSheetScene} sheet 描くシート
+ * @returns {void}
+ */
+function paintFront(ctx, { size, nameRow, stats, body }, sheet) {
+  ctx.strokeStyle = 'rgba(120,84,46,.5)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(BORDER_INSET, BORDER_INSET, size.width - BORDER_INSET * 2, size.height - BORDER_INSET * 2);
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = INK;
+  ctx.globalAlpha = 0.75;
+  ctx.font = bookFontOf(CHAR_SHEET_NAME_ROW.labelSize);
+  ctx.fillText('名前', nameRow.label.x, nameRow.label.y + BASELINE);
+  ctx.globalAlpha = 1;
+
+  const { name } = nameRow;
+  const nameLength = Array.from(sheet.owner).length;
+  if (nameLength > 0) {
+    ctx.fillStyle = PENCIL;
+    ctx.font = nameFontOf(Math.min(CHAR_SHEET_NAME_ROW.nameSize, name.width / nameLength));
+    ctx.fillText(sheet.owner, name.x, name.y + BASELINE + 2, name.width);
+  }
+  rule(ctx, name.x - 4, name.x + name.width, name.y + UNDERLINE, 'rgba(90,58,28,.45)');
+
+  const margin = CHAR_SHEET_STAT_ROW.label.left;
+  stats.forEach(({ label, eraser, pencil }, index) => {
+    const statName = sheet.stats[index].name;
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = INK;
+    ctx.globalAlpha = 0.85;
+    ctx.font = bookFontOf(Math.min(CHAR_SHEET_STAT_ROW.labelSize, label.width / Array.from(statName).length));
+    ctx.fillText(statName, label.x, label.y + BASELINE, label.width);
+    ctx.globalAlpha = 1;
+    rule(ctx, label.x, pencil.x + pencil.width - margin, label.y + UNDERLINE, 'rgba(90,58,28,.3)');
+
+    drawEraser(ctx, eraser.x + eraser.width / 2, eraser.y + eraser.height / 2, 1, -0.35);
+    // 鉛筆の絵の中央が、触れる範囲の中央に来るように、芯の先を左下へ置く
+    drawPencil(ctx, pencil.x + pencil.width / 2 - 9, pencil.y + pencil.height / 2 + 8.5, 0.8, -0.75);
+  });
+
+  BODY_PAINTERS[sheet.body](ctx, body, sheet);
+}
+
+/** 面ごとの描き方。面を足すときは、ここに1行足す（裏の面はまだない） */
+const FACE_PAINTERS = Object.freeze({ front: paintFront });
+
+/**
+ * 動かない部分の画像を作り直す条件を、1つの文字列にする。
+ * @param {import('./charSheetPlace.js').CharSheetPlace} place 配置
+ * @param {CharSheetScene} sheet 描くシート
+ * @param {{ dpr: number, fontLoaded: boolean, nameFontLoaded: boolean }} condition 画面の細かさと、書体の読み込み
+ * @returns {string} 鍵
+ */
+function pictureKey(place, sheet, { dpr, fontLoaded, nameFontLoaded }) {
+  const { paper, unit, form } = place;
+  return JSON.stringify([
+    paper.width, paper.height, unit, form, dpr, sheet.face, sheet.body, sheet.owner,
+    sheet.stats.map((row) => row.name), sheet.belongings, fontLoaded, nameFontLoaded,
+  ]);
+}
+
+/**
+ * 動かない部分の画像を作る。
+ * @param {import('./charSheetPlace.js').CharSheetPlace} place 配置
+ * @param {CharSheetScene} sheet 描くシート
+ * @param {number} dpr CSS ピクセル1つあたりの画面の画素数
+ * @param {number} pad 紙の外の余白（画素）
+ * @returns {HTMLCanvasElement} 紙の左上が (pad, pad) の画素にある画像
+ */
+function createPicture(place, sheet, dpr, pad) {
+  const { paper, unit } = place;
+  const room = pad / dpr;
+  const { canvas, ctx } = createSharpSheet(paper.width + room * 2, paper.height + room * 2, dpr);
+  ctx.translate(room, room);
+  drawPaperPiece(ctx, { x: 0, y: 0, width: paper.width, height: paper.height }, dpr, PAPER_COLOR);
+  ctx.scale(unit, unit);
+  FACE_PAINTERS[sheet.face](ctx, charSheetParts(sheet.face, place), sheet);
+  return canvas;
+}
+
+/**
+ * シートを描く部品を作る。
+ * @returns {{ draw: (ctx: CanvasRenderingContext2D, target: {
+ *   layout: import('./layout.js').Layout,
+ *   grid: { chars: number, lines: number },
+ *   sheet: CharSheetScene,
+ *   fontLoaded: boolean,
+ *   nameFontLoaded: boolean
+ * }) => void }} シートを描く部品
+ */
+export function createCharSheetView() {
+  /** @type {HTMLCanvasElement | null} 動かない部分の画像 */
+  let picture = null;
+  /** picture を作ったときの鍵 */
+  let builtFor = '';
+
+  return {
+    /**
+     * シートを描く。ctx の状態は元に戻す。
+     * @param {CanvasRenderingContext2D} ctx 描く先
+     * @param {object} target 描くもの
+     * @param {import('./layout.js').Layout} target.layout 本をずらす前の配置
+     * @param {{ chars: number, lines: number }} target.grid 字数・行数
+     * @param {CharSheetScene} target.sheet 描くシート
+     * @param {boolean} target.fontLoaded 本の書体を読み終えていれば true
+     * @param {boolean} target.nameFontLoaded 名前の書体を読み終えていれば true
+     * @returns {void}
+     */
+    draw(ctx, { layout, grid, sheet, fontLoaded, nameFontLoaded }) {
+      const { statCount, amount, rise } = sheet;
+      const place = charSheetPlace(layout, { grid, statCount, amount, rise });
+      const { paper, unit } = place;
+      if (paper.y - SHADOW_ROOM >= layout.height || unit <= 0) return;
+
+      const { dpr } = layout;
+      const pad = Math.ceil(SHADOW_ROOM * dpr);
+      const key = pictureKey(place, sheet, { dpr, fontLoaded, nameFontLoaded });
+      if (!picture || key !== builtFor) {
+        picture = createPicture(place, sheet, dpr, pad);
+        builtFor = key;
+      }
+
+      // 画像は画素の整数の位置へ等倍で置き、数字も同じ位置を基準にする
+      const x = Math.round(paper.x * dpr);
+      const y = Math.round(paper.y * dpr);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(picture, x - pad, y - pad);
+      ctx.setTransform(dpr * unit, 0, 0, dpr * unit, x, y);
+      charSheetParts(sheet.face, place).stats.forEach(({ number }, index) => {
+        const row = sheet.stats[index];
+        drawPencilNumbers(ctx, {
+          x: number.x,
+          y: number.y + BASELINE,
+          width: number.width,
+          crossed: row.crossed,
+          value: row.value,
+          seed: index + 1,
+        });
+      });
+      ctx.restore();
+    },
+  };
+}

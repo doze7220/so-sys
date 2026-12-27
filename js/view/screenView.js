@@ -1,10 +1,11 @@
 /**
  * @file 画面全体（机、本の下の影、本の厚み、各ページ、途中の文の出方と巻末の一言、ページの角、選択肢の薄い線、
- * 指しおりの指、浮いている紙、説明のメモ、折り目の一覧）を1枚のキャンバスに組み立てて描く。
+ * 指しおりの指、浮いている紙、キャラシート、説明のメモ、折り目の一覧）を1枚のキャンバスに組み立てて描く。
  */
 
 import { PAGE_KIND } from '../core/pageKind.js';
 import { bookPose } from './bookPose.js';
+import { createCharSheetView } from './charSheetView.js';
 import { drawChoiceMark } from './choiceMarkView.js';
 import { cornerAnchor, cornerSize } from './cornerPlace.js';
 import { drawCorner } from './cornerView.js';
@@ -114,6 +115,8 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
  * @property {Readonly<import('../book/pageTurn.js').TurnPlan> | null} plan これから引き始めるかもしれない紙（なければ null）。
  *   画像を先に作るためと、描く画像の細かさの判断に使う。続けてめくれている間は、その計画（PageTurn の riffling）を
  *   入れる。いま読んでいるページと layout の mode で作ったものだけを渡す
+ * @property {Readonly<import('./charSheetView.js').CharSheetScene> | null} [charSheet] キャラシート。省くか null なら、
+ *   描かない（シートがないか、すっかり隠れている）
  */
 
 /**
@@ -134,6 +137,7 @@ export function createScreenView(canvas) {
   const picker = createImagePicker();
   const fingerView = createFingerView();
   const textFadeView = createTextFadeView();
+  const charSheetView = createCharSheetView();
 
   /**
    * 指を描く。指の位置は CSS ピクセルなので、その座標にして描き、ctx の状態は元に戻す。
@@ -238,7 +242,7 @@ export function createScreenView(canvas) {
      * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、途中の文の出方、
      * 浮かび上がる途中の巻末の一言、それらの角、選択肢の薄い線、寝ている紙に挟んだ指、
      * 浮いている紙（BookPose の leaves の順に、紙ごとの影、紙、その紙の表に乗っている指）、
-     * 説明のメモ、折り目の一覧。
+     * キャラシート、説明のメモ、折り目の一覧。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
      * @returns {boolean} 作りきれない画像か、絵の加工を待つ画像を、小さい絵か代わりの姿か無地で代えたら true
      *   （次のコマで描き直す。姿が HEADING のページの絵を待つ間も true）
@@ -315,7 +319,16 @@ export function createScreenView(canvas) {
         drawFingers(pose.fingers, leaf.first, dpr);
       });
       ctx.restore();
-      // メモと一覧は本の上に出るので、最後に、一覧を手前にして描く。本のずらしに合わせないため、ずらす前の配置を渡す
+      // シート、メモ、一覧は本の上に出るので、最後に、この順に描く。本のずらしに合わせないため、ずらす前の配置を渡す
+      if (scene.charSheet) {
+        charSheetView.draw(ctx, {
+          layout,
+          grid: scene.grid,
+          sheet: scene.charSheet,
+          fontLoaded: scene.fontLoaded,
+          nameFontLoaded: scene.nameFontLoaded,
+        });
+      }
       if (scene.note) drawFoldNote(ctx, { layout, note: scene.note });
       if (scene.list) drawFoldList(ctx, { layout, list: scene.list, pageCount: book.pageCount });
       return taken.lacking;

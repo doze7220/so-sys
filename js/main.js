@@ -29,6 +29,7 @@ import { createTextInput } from './input/textInput.js';
 import { attachTurnInput } from './input/turnInput.js';
 import { loadBookFont } from './view/bookFont.js';
 import { createBookShift } from './view/bookShift.js';
+import { createCharSheetSlide } from './view/charSheetSlide.js';
 import { createChoiceMark } from './view/choiceMark.js';
 import { createCornerMotion } from './view/cornerMotion.js';
 import { createEpilogueFade } from './view/epilogueFade.js';
@@ -122,6 +123,36 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
   const note = createFoldNote();
   const epilogue = createEpilogueFade();
   const textFade = createTextFade();
+  const charSheetSlide = createCharSheetSlide();
+
+  /**
+   * キャラシートが見える場面かどうか。
+   * @returns {boolean} 本にシートがあり、開いていて、いまのページが扉でなければ true
+   */
+  function isCharSheetVisible() {
+    return Boolean(current?.data.sheet) && book.closed === null && book.pageAt(book.current).type !== PAGE_KIND.TITLE;
+  }
+
+  /**
+   * いま画面に描くキャラシート。
+   * @returns {import('./view/charSheetView.js').CharSheetScene | null} シートがないか、すっかり隠れていれば null
+   */
+  function charSheetScene() {
+    const motion = charSheetSlide.active;
+    if (!motion || !current?.data.sheet) return null;
+    const { stats, belongings } = charSheet.snapshot;
+    return {
+      ...motion,
+      statCount: stats.length,
+      stats,
+      owner: current.owner,
+      belongings,
+      held: [],
+      writing: [],
+      face: 'front',
+      body: 'belongings',
+    };
+  }
 
   /**
    * いま画面に描くもの。
@@ -151,16 +182,17 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     nameFontLoaded,
     writing: nameInput.writing,
     plan: turn?.riffling ?? input.getPlan() ?? nameInput.plan ?? choiceInput.plan,
+    charSheet: charSheetScene(),
   });
 
   /**
-   * 扉が開いていて、名前の書体をまだ読み込んでいなければ、読み込みを始める（始めるのは1回だけ）。
-   * 閉じた表紙の current も扉のページ番号になるので、開いていることも条件にする。
+   * 扉が開いているか、キャラシートが見える場面で、名前の書体をまだ読み込んでいなければ、読み込みを始める
+   * （始めるのは1回だけ）。閉じた表紙の current も扉のページ番号になるので、開いていることも条件にする。
    * @returns {void}
    */
   function requestNameFont() {
     if (nameFontRequested || !book || book.closed !== null) return;
-    if (book.pageAt(book.current).type !== PAGE_KIND.TITLE) return;
+    if (book.pageAt(book.current).type !== PAGE_KIND.TITLE && !isCharSheetVisible()) return;
     nameFontRequested = true;
     loadNameFont().then((loaded) => {
       if (!loaded) return;
@@ -288,10 +320,10 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
   }
 
   /**
-   * 紙と本と指と角と折り目の一覧と説明のメモと巻末の一言と文の出方の動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
+   * 紙と本と指と角と折り目の一覧と説明のメモと巻末の一言と文の出方とキャラシートの動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
    * （めくり終えた紙の位置は、ずらしていないときの位置と同じなので、絵は飛ばない）。
    * @param {number} dt 進める秒数
-   * @returns {boolean} 紙か本か指か角か一覧かメモか一言か文のどれかが、まだ動くなら true
+   * @returns {boolean} 紙か本か指か角か一覧かメモか一言か文かシートのどれかが、まだ動くなら true
    */
   function step(dt) {
     // 紙が増えるのは操作の受け取りの中だけなので、進める前を見れば、このコマのめくりが分かる
@@ -317,7 +349,10 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     const listing = list.advance(dt);
     const noting = note.advance(dt);
     const rising = epilogue.advance(dt);
-    const moving = turning || shifting || sliding || peeking || cornering || listing || noting || rising || fading;
+    charSheetSlide.attend({ visible: isCharSheetVisible(), turnId: frameTurnId });
+    const sheeting = charSheetSlide.advance(dt);
+    const moving = turning || shifting || sliding || peeking || cornering || listing || noting || rising || fading
+      || sheeting;
     // 止まった紙面で、マウスの下の選択肢を調べ直す
     if (!moving) choiceInput.refresh();
     return moving;
@@ -497,7 +532,8 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
 
   /**
    * 読んだ本の状態を記録から作り、いまの本を置き換える。ページは、記録の持ち主の名前の並びに作り直す。
-   * 前の本のめくりは、呼ぶ前に終わらせる。出ている説明のメモと、書いている途中の名前は、ここで消す。
+   * 前の本のめくりは、呼ぶ前に終わらせる。出ている説明のメモと、書いている途中の名前と、出ているキャラシートは、
+   * ここで消す。
    * 記録で決まっている巻末の一言は、はじめから全部見える状態にする。
    * 作る間は onChange が呼ばれないので、読み込みだけでは記録は変わらない。
    * @param {import('./data/bookFormat.js').Book} data 読み込んだままの、整えた本
@@ -508,6 +544,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
   function setBook(data, saved) {
     nameInput.reset();
     foldNoteInput.reset();
+    charSheetSlide.reset();
     const record = createBookRecord(data.id, data.pages.length, data.items, data.sheet);
     const source = saved ?? record.saved;
     const owner = source.owner ?? '';
