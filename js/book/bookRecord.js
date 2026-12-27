@@ -3,22 +3,30 @@
  */
 
 import { readStored, removeStored, writeStored } from '../core/storage.js';
-import { EPILOGUE } from '../data/itemFormat.js';
+import { STAT_MAX, STAT_MIN, statRange } from '../data/charSheetFormat.js';
+import { EPILOGUE, storyStart } from '../data/itemFormat.js';
 import { cleanOwnerName } from '../data/ownerName.js';
 import { startMemory } from './bookMemory.js';
+import { CROSSED_MAX } from './charSheet.js';
 import { paperOf, totalSheets } from './sheetOrder.js';
 
 /** @typedef {import('./bookState.js').BookState} BookState */
 /** @typedef {import('./bookFolds.js').BookFolds} BookFolds */
 /** @typedef {import('./bookFolds.js').SavedFolds} SavedFolds */
 /** @typedef {import('./bookMemory.js').SavedMemory} SavedMemory */
+/** @typedef {import('./charSheet.js').SavedCharSheet} SavedCharSheet */
+/** @typedef {import('./charSheet.js').CharSheetRow} CharSheetRow */
 /** @typedef {import('../data/itemFormat.js').Item} Item */
+/** @typedef {import('../data/charSheetFormat.js').StatRule} StatRule */
+/** @typedef {import('../data/charSheetFormat.js').CharSheetRules} CharSheetRules */
 
 /*
- * 記録は、本1冊につき1つ。名前は 'book:<本の id>'、形は { v, page, folds, creases, explained, owner?, memory?, shown? }。
+ * 記録は、本1冊につき1つ。名前は 'book:<本の id>'、形は { v, page, folds, creases, explained, owner?, memory?, shown?, sheet? }。
  * owner は本の持ち主の名前で、名前がないときは項目そのものを持たない。
  * memory は冒険の記憶（bookMemory.js の SavedMemory の形）で、項目を持たない本の記録には書かない。
  * shown は今回の冒険で文を表示した項目の ID の並び（shownItems.js）で、1つもないときと、項目を持たない本の記録には書かない。
+ * sheet はキャラシートの数字と持ち物（charSheet.js の SavedCharSheet の形）で、シートのない本の記録には書かない。
+ * 読むときは使える欄だけを残し、足りない欄の初めの数字は charSheet.js が決める（乱数はここに持ち込まない）。
  * 版の決まり：後から項目を足すときは、版を変えず、ない項目は最初の値とする。
  * ただし、記録があるのに memory がないときは、場面（place）を分からない（null）とする。
  * 今ある項目の意味を変えるときだけ、版を上げる。
@@ -26,7 +34,7 @@ import { paperOf, totalSheets } from './sheetOrder.js';
  *
  * 版 1 と版 2 は、ページ番号の指すページが違う（紙の並びが変わった）。
  * 版 1 の記録からは、explained・owner・memory だけを版 2 と同じ検査で引き継ぎ、
- * page・folds・creases は使わない（続きなし、折り目とシワは空）。書くのは、いつも版 2。
+ * page・folds・creases は使わない（続きなし、折り目とシワは空）。shown と sheet は読まない。書くのは、いつも版 2。
  */
 
 /** 記録の版 */
@@ -38,12 +46,15 @@ const FIRST_VERSION = 1;
 /**
  * 検査を通した記録。folds・creases・explained は、そのまま createBookFolds に渡せる。
  * @typedef {SavedFolds & { page: number | null, owner?: string, memory?: SavedMemory,
- *   shown?: ReadonlyArray<string> }} SavedRecord
+ *   shown?: ReadonlyArray<string>, sheet?: Readonly<Partial<SavedCharSheet>> }} SavedRecord
  *   page は、次に表紙をめくると開くページ（BookState の resume）。続きのページがなければ null
  *   （最初に開くページは、本によって違うので bookState.js が決める）。
  *   owner は、そろえた持ち主の名前（cleanOwnerName の結果）。名前がなければ持たない。
  *   memory は、冒険の記憶。本の項目を渡さずに読んだ記録は持たない。
- *   shown は、今回の冒険で文を表示した、本にある項目の ID（重なりなし）。1つもなければ持たない
+ *   shown は、今回の冒険で文を表示した、本にある項目の ID（重なりなし）。1つもなければ持たない。
+ *   sheet は、キャラシートの数字と持ち物。本のシートの決め方を渡さずに読んだ記録は持たない。
+ *   stats は使える欄だけ（createCharSheet が足りない欄を決める）、belongings は使えるときだけ持つ。
+ *   done と fresh は必ず持つ
  */
 
 /**
@@ -51,7 +62,7 @@ const FIRST_VERSION = 1;
  * @typedef {object} BookRecord
  * @property {Readonly<SavedRecord>} saved 作るときに読んで検査した記録（save しても変わらない）
  * @property {(book: BookState, folds: BookFolds, owner?: string, memory?: SavedMemory,
- *   shown?: ReadonlyArray<string>) => void} save いまの状態を記録の形にして書く
+ *   shown?: ReadonlyArray<string>, charSheet?: SavedCharSheet) => void} save いまの状態を記録の形にして書く
  * @property {() => void} remove この本の記録を消す
  */
 
@@ -61,11 +72,12 @@ const FIRST_VERSION = 1;
  * @param {string} id 本の識別子
  * @param {number} pageCount 本のページ数
  * @param {ReadonlyArray<Item>} [items] 本の項目。省くと（items を持たない本は undefined）、saved は memory と shown を持たない
+ * @param {CharSheetRules} [rules] 本のシートの決め方（Book.sheet）。省くと（シートのない本）、saved は sheet を持たない
  * @returns {BookRecord} 記録の口
  */
-export function createBookRecord(id, pageCount, items) {
+export function createBookRecord(id, pageCount, items, rules) {
   const key = id === '' ? null : `book:${id}`;
-  const saved = parseRecord(key === null ? null : readStored(key), pageCount, items);
+  const saved = parseRecord(key === null ? null : readStored(key), pageCount, items, rules);
 
   return {
     saved,
@@ -79,9 +91,11 @@ export function createBookRecord(id, pageCount, items) {
      *   記録全体を書き直すので、項目を持つ本では毎回渡す（省くと、端末の記憶は消える）
      * @param {ReadonlyArray<string>} [shown] 今回の冒険で文を表示した項目の ID（ShownItems の snapshot）。
      *   省くか空なら書かない。記録全体を書き直すので、項目を持つ本では毎回渡す
+     * @param {SavedCharSheet} [charSheet] キャラシートの値（CharSheet の snapshot）。省くと書かない。
+     *   記録全体を書き直すので、シートのある本では毎回渡す（省くと、端末の数字と持ち物は消える）
      * @returns {void}
      */
-    save(book, folds, owner = '', memory, shown = []) {
+    save(book, folds, owner = '', memory, shown = [], charSheet) {
       if (key === null) return;
       writeStored(key, {
         v: VERSION,
@@ -92,6 +106,7 @@ export function createBookRecord(id, pageCount, items) {
         ...(owner === '' ? {} : { owner }),
         ...(memory === undefined ? {} : { memory }),
         ...(shown.length === 0 ? {} : { shown }),
+        ...(charSheet === undefined ? {} : { sheet: charSheet }),
       });
     },
 
@@ -108,7 +123,7 @@ export function createBookRecord(id, pageCount, items) {
 /**
  * 持ち主の名前を違う名前にしたときの記録の値を作る。端末には書かない。
  * 名前と、説明を出したかと、渡された記憶だけを引き継ぎ、続きのページはなし（null）、折り目とシワは空にする。
- * 文を表示した項目（shown）は引き継がない。
+ * 文を表示した項目（shown）と、キャラシートの数字と持ち物（sheet。決め直しになる）は引き継がない。
  * @param {string} owner そろえた持ち主の名前（cleanOwnerName の結果）。空の文字列は名前なし
  * @param {boolean} explained 折り目の説明を出したか
  * @param {SavedMemory} [memory] 引き継ぐ記憶（BookMemory の renewed()）。省くと持たない
@@ -131,9 +146,10 @@ export function renewedRecord(owner, explained, memory) {
  * @param {unknown} raw 端末から読んだ値（なければ null）
  * @param {number} pageCount 本のページ数
  * @param {ReadonlyArray<Item>} [items] 本の項目。省くと memory と shown を持たせない
+ * @param {CharSheetRules} [rules] 本のシートの決め方。省くと sheet を持たせない
  * @returns {Readonly<SavedRecord>} 凍結した記録（使えない値は、最初の値に置き換える）
  */
-function parseRecord(raw, pageCount, items) {
+function parseRecord(raw, pageCount, items, rules) {
   const version = typeof raw === 'object' && raw !== null ? raw.v : undefined;
   const found = version === VERSION || version === FIRST_VERSION;
   const record = found ? raw : {};
@@ -157,20 +173,27 @@ function parseRecord(raw, pageCount, items) {
     .filter((paper) => Number.isInteger(paper) && paper >= 0 && paper < paperCount));
   for (const paper of folded.keys()) creased.add(paper);
 
+  const memory = items === undefined ? undefined : parseMemory(found, record.memory, items);
+  // sheet は版 2 で足した項目なので、版 1 の記録からは読まない
+  const sheet = rules === undefined
+    ? undefined
+    : parseSheet(version === VERSION ? record.sheet : undefined, rules, items, memory?.place ?? null);
+
   return Object.freeze({
     page: paperOf(pageCount, page) === null ? null : page,
     folds: Object.freeze([...folded.values()]),
     creases: Object.freeze([...creased]),
     explained: explained === true,
     ...(named ? { owner } : {}),
-    ...(items === undefined ? {} : { memory: parseMemory(found, record.memory, items) }),
+    ...(memory === undefined ? {} : { memory }),
     ...(shown.length === 0 ? {} : { shown }),
+    ...(sheet === undefined ? {} : { sheet }),
   });
 }
 
 /**
- * 読んだ、文を表示した項目の並びを検査する。本にない ID、文字列でない値、重なりは捨てる。
- * @param {unknown} raw 記録の shown の値
+ * 読んだ、項目の ID の並び（文を表示した項目、シートの書き直しが済んだ項目）を検査する。本にない ID、文字列でない値、重なりは捨てる。
+ * @param {unknown} raw 記録の shown か sheet.done の値
  * @param {ReadonlyArray<Item>} [items] 本の項目。省くと、何も残さない
  * @returns {ReadonlyArray<string>} 凍結した並び（並びでない値は空）
  */
@@ -211,6 +234,66 @@ function parseMemory(found, raw, items) {
         : null),
       ({ from, to, nth }) => [from, to, nth]),
   });
+}
+
+/**
+ * 読んだキャラシートの値を検査し、使える分だけを残す。足りない欄と持ち物は持たせない
+ * （createCharSheet が決める。ここでは乱数を引かない）。
+ * fresh が真偽でないとき（値がない、壊れているときを含む）は、いま居る場面が物語の始まりかで決める。
+ * 前の記録を途中で開いた人は、始まりへ戻って選んだときに初めに戻り、始まりに居る人は、書き換えた数字が消えない。
+ * @param {unknown} raw 記録の sheet の値
+ * @param {CharSheetRules} rules 本のシートの決め方
+ * @param {ReadonlyArray<Item>} [items] 本の項目
+ * @param {string|null} place 検査した、いま居る場面（分からなければ null）
+ * @returns {Readonly<Partial<SavedCharSheet>>} 凍結した値
+ */
+function parseSheet(raw, rules, items = [], place) {
+  const { stats, belongings, done, fresh } = typeof raw === 'object' && raw !== null ? raw : {};
+  const rows = Array.isArray(stats) ? stats : [];
+  const listed = Array.isArray(belongings)
+    && belongings.every((name) => typeof name === 'string' && name !== '');
+
+  return Object.freeze({
+    stats: Object.freeze(rules.stats
+      .map((rule) => parseStatRow(rows.find((row) => row?.name === rule.name), rule))
+      .filter((row) => row !== null)),
+    ...(listed ? { belongings: Object.freeze([...belongings]) } : {}),
+    done: parseShown(done, items),
+    fresh: typeof fresh === 'boolean' ? fresh : place !== null && place === storyStart(items),
+  });
+}
+
+/**
+ * 読んだ数字の欄の行を検査する。初めの数字が、いまの決め方の範囲になければ使わない。
+ * シートの数字か本当の値が使えなければ、両方を初めの数字にして前の数字をなくす
+ * （シートの数字だけが残って、本当の値より大きくならないように）。
+ * @param {object|undefined} row 欄の名前が合う行（なければ undefined）
+ * @param {StatRule} rule 欄の決め方
+ * @returns {Readonly<CharSheetRow>|null} 凍結した行。使えなければ null
+ */
+function parseStatRow(row, rule) {
+  if (row === undefined) return null;
+  const { first, value, truth, crossed } = row;
+  const { min, max } = statRange(rule);
+  if (!Number.isInteger(first) || first < min || first > max) return null;
+  const whole = isStat(value) && isStat(truth);
+
+  return Object.freeze({
+    name: rule.name,
+    first,
+    value: whole ? value : first,
+    truth: whole ? truth : first,
+    crossed: Object.freeze(whole && Array.isArray(crossed) ? crossed.filter(isStat).slice(-CROSSED_MAX) : []),
+  });
+}
+
+/**
+ * 欄の数字として使える値か。
+ * @param {unknown} value 調べる値
+ * @returns {boolean} STAT_MIN〜STAT_MAX の整数なら true
+ */
+function isStat(value) {
+  return Number.isInteger(value) && value >= STAT_MIN && value <= STAT_MAX;
 }
 
 /**

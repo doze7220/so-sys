@@ -7,6 +7,7 @@ import { createBookFolds } from './book/bookFolds.js';
 import { createBookMemory } from './book/bookMemory.js';
 import { createBookRecord, renewedRecord } from './book/bookRecord.js';
 import { createBookState } from './book/bookState.js';
+import { createCharSheet } from './book/charSheet.js';
 import { createPageTurn } from './book/pageTurn.js';
 import { createShownItems } from './book/shownItems.js';
 import { feel } from './core/feel.js';
@@ -71,9 +72,12 @@ import { createTextFade } from './view/textFade.js';
  *   numberOf: (id: string) => number | null) => void} [options.onMemory] 本の状態を作り直したあと
  *   （本の切り替え、名前の書き直し、記録を消したとき）と、選択肢を選んだあとに毎回呼ぶ。
  *   冒険の記憶と、いまの並びでの項目の番号を返す関数（本にない ID は null）を渡す
+ * @param {(snapshot: import('./book/charSheet.js').SavedCharSheet | null) => void} [options.onCharSheet]
+ *   本の状態を作り直したあとと、キャラシートの数字が変わるたびと、選択肢を選んだあとに呼ぶ。
+ *   いまのシートの値を渡す（シートのない本では null）
  * @returns {Engine} 操作の口
  */
-export function startBook({ canvas, bookDir, onDraw, onMemory }) {
+export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
   let layout = computeLayout(readScreen());
   let book = null;
   /** いまの本のめくりの状態。book と組で作り替える（本を読み込む前は null） */
@@ -84,6 +88,8 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
   let folds = null;
   /** いまの本の冒険の記憶。book と組で作り替える（本を読み込む前は null） */
   let memory = null;
+  /** いまの本のキャラシートの数字と持ち物。book と組で作り替える（本を読み込む前は null） */
+  let charSheet = null;
   /** いまの本の、今回の冒険で文を表示した項目。book と組で作り替える（本を読み込む前は null） */
   let shownItems = null;
   /**
@@ -336,6 +342,14 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     onMemory?.(memory.snapshot, (id) => numberOfItem(bound, id));
   }
 
+  /**
+   * いまの本のキャラシートの値を、外へ渡す。シートのない本では null。
+   * @returns {void}
+   */
+  function reportCharSheet() {
+    onCharSheet?.(current.data.sheet ? charSheet.snapshot : null);
+  }
+
   const loop = createLoop({
     step,
     draw: () => screen.draw(scene()),
@@ -380,7 +394,12 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
     pageOf: (to) => (current ? pageOfTarget(current.bound, to) : null),
     // 記憶が変わると、その onChange がその場で記録に書く
     onChoose: (page, index) => {
-      const renewed = memory.choose(book.pageAt(page), index);
+      const chosen = book.pageAt(page);
+      let renewed = false;
+      // 本の書き直しと数字の比べと記憶の判定の順は、charSheet.choose が持つ
+      charSheet.choose(chosen.id, chosen.choices[index].to, (raised) => {
+        renewed = memory.choose(chosen, index, raised);
+      });
       if (renewed) shownItems.restart(storyStart(current.data.items));
       reportMemory();
       if (epilogue.decide(memory.snapshot.epilogue, renewed)) loop.request();
@@ -489,12 +508,12 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
   function setBook(data, saved) {
     nameInput.reset();
     foldNoteInput.reset();
-    const record = createBookRecord(data.id, data.pages.length, data.items);
+    const record = createBookRecord(data.id, data.pages.length, data.items, data.sheet);
     const source = saved ?? record.saved;
     const owner = source.owner ?? '';
     /**
-     * この回に作った本の状態と持ち主の名前と冒険の記憶と文を表示した項目を、記録に書く。
-     * 項目を持たない本の記録には、記憶も文を表示した項目も書かない。
+     * この回に作った本の状態と持ち主の名前と冒険の記憶と文を表示した項目とキャラシートを、記録に書く。
+     * 項目を持たない本の記録には、記憶も文を表示した項目も書かない。シートのない本の記録には、シートを書かない。
      * main.js の変数を後から読むと、本を切り替えたときに別の本の状態を書くので、この回に作った組を渡す。
      * @returns {void}
      */
@@ -504,22 +523,35 @@ export function startBook({ canvas, bookDir, onDraw, onMemory }) {
       owner,
       data.items && nextMemory.snapshot,
       data.items && nextShown.snapshot,
+      data.sheet && nextCharSheet.snapshot,
     );
     const bound = bindBook(data, owner);
     const nextBook = createBookState(bound, { resume: source.page, onChange: save });
     const nextFolds = createBookFolds(nextBook.pageCount, source, save);
     const nextMemory = createBookMemory(data.items, source.memory, save);
     const nextShown = createShownItems(source.shown, save);
+    const nextCharSheet = createCharSheet({
+      rules: data.sheet,
+      items: data.items,
+      saved: source.sheet,
+      random: createFreshRng(),
+      onChange: () => {
+        save();
+        reportCharSheet();
+      },
+    });
     current = { data, bound, record, owner };
     book = nextBook;
     folds = nextFolds;
     memory = nextMemory;
     shownItems = nextShown;
+    charSheet = nextCharSheet;
     epilogue.reset(nextMemory.snapshot.epilogue);
     textFade.reset();
     fingers = createBookFingers(book);
     turn = createPageTurn(book, fingers, createFreshRng());
     reportMemory();
+    reportCharSheet();
   }
 
   /**

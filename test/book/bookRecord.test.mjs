@@ -8,6 +8,7 @@ import { createBookFolds } from '../../js/book/bookFolds.js';
 import { createBookMemory, startMemory } from '../../js/book/bookMemory.js';
 import { createBookRecord, renewedRecord } from '../../js/book/bookRecord.js';
 import { createBookState } from '../../js/book/bookState.js';
+import { createCharSheet } from '../../js/book/charSheet.js';
 import { PAGE_KIND } from '../../js/core/pageKind.js';
 import { parseBook } from '../../js/data/bookFormat.js';
 
@@ -614,5 +615,189 @@ test('項目のない本には、shown を書かず、読まない', () => {
     assert.equal('shown' in record.saved, false);
     record.save(createBookState(makeBook(6)), createBookFolds(6, record.saved, () => {}));
     assert.equal('shown' in JSON.parse(storage.data.get('so-sys:book:kari')), false);
+  });
+});
+
+/**
+ * キャラシートのある、作り物の小さな本を作る。start が始まり、pot は体力を2増やす。
+ * @param {object} [sheet] シートの決め方（本のデータの sheet の形）
+ * @returns {import('../../js/data/bookFormat.js').Book} 整えた本
+ */
+function makeSheetBook(sheet = SHEET) {
+  const item = (id, targets, overrides = {}) => ({
+    id, text: '本文', choices: targets.map((to) => ({ to, text: '進む' })), ...overrides,
+  });
+  const changes = sheet.stats.some((stat) => stat.name === '体力') ? { changes: [{ stat: '体力', by: 2 }] } : {};
+  const { book, problem } = parseBook({
+    id: 'kari',
+    ownerLabel: '持ち主',
+    sheet,
+    items: [item('start', ['pot'], { page: 1 }), item('pot', ['巻末'], changes)],
+  });
+  assert.equal(problem, null);
+  return book;
+}
+
+/** 体力は初め 5、金は初め 3〜8 の、シートの決め方 */
+const SHEET = {
+  stats: [
+    { name: '体力', add: 5, dice: 0, divide: 1 },
+    { name: '金', add: 2, dice: 1, divide: 1 },
+  ],
+  belongings: ['ランタン'],
+};
+
+/** 途中まで読んだ、シートの値 */
+const SAVED_SHEET = {
+  stats: [
+    { name: '体力', first: 5, value: 9, truth: 7, crossed: [5, 7] },
+    { name: '金', first: 4, value: 2, truth: 4, crossed: [4] },
+  ],
+  belongings: ['空のランタン'],
+  done: ['pot'],
+  fresh: false,
+};
+
+/**
+ * 版を含む記録の値を置いて、シートのある本の記録を読む。
+ * @param {object|null} stored 端末に置く記録（null なら何も置かない）
+ * @param {import('../../js/data/bookFormat.js').Book} [book] 本
+ * @returns {Readonly<import('../../js/book/bookRecord.js').SavedRecord>} 読んだ記録
+ */
+function readSheetRecord(stored, book = makeSheetBook()) {
+  let saved;
+  withStorage((storage) => {
+    if (stored !== null) storage.data.set('so-sys:book:kari', JSON.stringify(stored));
+    ({ saved } = createBookRecord('kari', book.pages.length, book.items, book.sheet));
+  });
+  return saved;
+}
+
+/**
+ * 記録の値から、シートと記憶を作る。ダイスの目はいつも 1。
+ * @param {Readonly<import('../../js/book/bookRecord.js').SavedRecord>} saved 記録の値
+ * @returns {{sheet: import('../../js/book/charSheet.js').CharSheet,
+ *   memory: import('../../js/book/bookMemory.js').BookMemory,
+ *   pick: (id: string) => void}} pick は、項目の最初の選択肢を選ぶ
+ */
+function openSheet(saved) {
+  const book = makeSheetBook();
+  const sheet = createCharSheet({ rules: book.sheet, items: book.items, saved: saved.sheet, random: () => 0 });
+  const memory = createBookMemory(book.items, saved.memory);
+  const pick = (id) => {
+    const page = book.pages.find((other) => other.type === PAGE_KIND.ITEM && other.id === id);
+    sheet.choose(id, page.choices[0].to, (raised) => memory.choose(page, 0, raised));
+  };
+  return { sheet, memory, pick };
+}
+
+test('キャラシートは、書いて読むと同じになる', () => {
+  const book = makeSheetBook();
+  withStorage((storage) => {
+    const record = createBookRecord('kari', book.pages.length, book.items, book.sheet);
+    const state = createBookState(book);
+    const folds = createBookFolds(book.pages.length, record.saved, () => {});
+    record.save(state, folds, '', record.saved.memory, [], SAVED_SHEET);
+    assert.deepStrictEqual(JSON.parse(storage.data.get('so-sys:book:kari')).sheet, SAVED_SHEET);
+    const { saved } = createBookRecord('kari', book.pages.length, book.items, book.sheet);
+    assert.deepStrictEqual(saved.sheet, SAVED_SHEET);
+    assert.deepStrictEqual(openSheet(saved).sheet.snapshot, SAVED_SHEET);
+  });
+});
+
+test('シートのない記録は、版 2 でも版 1 でも、ほかの項目が残り、fresh が場面で決まる', () => {
+  for (const v of [1, 2]) {
+    for (const [place, fresh] of [['start', true], ['pot', false], ['gone', false]]) {
+      const old = {
+        v, page: 2, folds: [1], creases: [0], explained: true, owner: 'たろう', memory: { ...MEMORY, place },
+      };
+      const saved = readSheetRecord(old);
+      assert.deepStrictEqual(saved.sheet, { stats: [], done: [], fresh }, `${v} ${place}`);
+      assert.equal(saved.owner, 'たろう');
+      assert.equal(saved.memory.adventures, 2);
+      assert.deepStrictEqual(saved.folds, v === 2 ? [1] : []);
+      assert.equal(saved.page, v === 2 ? 2 : null);
+    }
+  }
+  // 版 1 の sheet は読まない
+  assert.deepStrictEqual(readSheetRecord({ v: 1, sheet: SAVED_SHEET }).sheet, { stats: [], done: [], fresh: false });
+});
+
+test('シートの壊れた記録でも、シートの数字は本当の値より大きくならない', () => {
+  const memory = { ...MEMORY, place: 'pot' };
+  for (const sheet of [null, 1, 'a', []]) {
+    assert.deepStrictEqual(readSheetRecord({ v: 2, memory, sheet }).sheet,
+      { stats: [], done: [], fresh: false }, JSON.stringify(sheet));
+  }
+  const row = SAVED_SHEET.stats[0];
+  const reset = { name: '体力', first: 5, value: 5, truth: 5, crossed: [] };
+  for (const broken of [{ truth: undefined }, { truth: 100 }, { value: -1 }, { value: '9' }, { value: 1.5 }]) {
+    const sheet = { ...SAVED_SHEET, stats: [{ ...row, ...broken }] };
+    assert.deepStrictEqual(readSheetRecord({ v: 2, sheet }).sheet.stats, [reset], JSON.stringify(broken));
+  }
+  for (const first of [undefined, 4, 6, 5.5]) {
+    const sheet = { ...SAVED_SHEET, stats: [{ ...row, first }] };
+    assert.deepStrictEqual(readSheetRecord({ v: 2, sheet }).sheet.stats, [], `${first}`);
+  }
+  const sheet = {
+    stats: [null, 1, { ...row, crossed: [1, '2', -1, 100, 3, 4, 5] }],
+    belongings: ['a', ''],
+    done: ['pot', 'pot', 'gone', 1],
+    fresh: 'true',
+  };
+  assert.deepStrictEqual(readSheetRecord({ v: 2, memory, sheet }).sheet,
+    { stats: [{ ...row, crossed: [3, 4, 5] }], done: ['pot'], fresh: false });
+  assert.deepStrictEqual(readSheetRecord({ v: 2, sheet: { belongings: [] } }).sheet.belongings, []);
+  for (const belongings of ['a', [1], null]) {
+    assert.equal('belongings' in readSheetRecord({ v: 2, sheet: { belongings } }).sheet, false);
+  }
+});
+
+test('欄が増えた・減った・名前が変わった・決め方が変わった本では、合う欄だけが残る', () => {
+  const stored = { v: 2, sheet: SAVED_SHEET };
+  const [hp, gold] = SHEET.stats;
+  const names = (stats) => readSheetRecord(stored, makeSheetBook({ stats })).sheet.stats.map((row) => row.name);
+  assert.deepStrictEqual(names([hp, gold, { name: '運', add: 1, dice: 0, divide: 1 }]), ['体力', '金']);
+  assert.deepStrictEqual(names([gold]), ['金']);
+  assert.deepStrictEqual(names([hp, { ...gold, name: '銀貨' }]), ['体力']);
+  assert.deepStrictEqual(names([{ ...hp, add: 6 }, gold]), ['金']);
+  assert.deepStrictEqual(names([gold, hp]), ['金', '体力']);
+});
+
+test('名前を書き直した記録と、記録がないときは、初めの値になり、始まりで増やして選ぶと破ったことになる', () => {
+  const book = makeSheetBook();
+  const old = openSheet(readSheetRecord({ v: 2, memory: MEMORY, sheet: SAVED_SHEET }));
+  const renewed = renewedRecord('はなこ', true, old.memory.renewed());
+  assert.equal('sheet' in renewed, false);
+
+  let cleared;
+  withStorage(() => {
+    const record = createBookRecord('kari', book.pages.length, book.items, book.sheet);
+    const folds = createBookFolds(book.pages.length, record.saved, () => {});
+    record.save(createBookState(book), folds, '', MEMORY, [], SAVED_SHEET);
+    record.remove();
+    ({ saved: cleared } = createBookRecord('kari', book.pages.length, book.items, book.sheet));
+  });
+
+  for (const [label, saved] of [['書き直し', renewed], ['記録なし', readSheetRecord(null)], ['消した', cleared]]) {
+    const { sheet, memory, pick } = openSheet(saved);
+    assert.equal(sheet.snapshot.fresh, true, label);
+    assert.deepStrictEqual(sheet.snapshot.done, [], label);
+    assert.deepStrictEqual(sheet.snapshot.belongings, ['ランタン'], label);
+    sheet.write('体力', 1);
+    pick('start');
+    assert.equal(sheet.snapshot.stats[0].value, 8, label);
+    assert.equal(sheet.snapshot.stats[0].truth, 7, label);
+    assert.equal(memory.snapshot.broken, true, label);
+  }
+});
+
+test('シートのない本の記録には sheet がなく、読まない', () => {
+  withStorage((storage) => {
+    storage.data.set('so-sys:book:kari', JSON.stringify({ v: 2, sheet: SAVED_SHEET }));
+    const record = openItemRecord();
+    assert.equal('sheet' in record.saved, false);
+    record.save(createBookState(makeItemBook()), createBookFolds(6, record.saved, () => {}), '', record.saved.memory, []);
+    assert.equal('sheet' in JSON.parse(storage.data.get('so-sys:book:kari')), false);
   });
 });

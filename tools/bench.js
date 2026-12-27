@@ -9,6 +9,7 @@
 
 import { startBook } from '../js/main.js';
 import { createBenchPanel } from './benchPanel.js';
+import { createCharSheetPanel } from './charSheetPanel.js';
 import { createFeelPanel } from './feelPanel.js';
 import { createMemoryPanel } from './memoryPanel.js';
 import { createSlowestFrame } from './slowestFrame.js';
@@ -34,6 +35,9 @@ const slowestFrame = createSlowestFrame();
 
 /** 冒険の記憶の表示。本を読み込むと onMemory で書き換わるので、描いた回数と同じく起動の前に用意する */
 const memoryPanel = createMemoryPanel();
+
+/** キャラシートの表示。本を読み込むと onCharSheet で書き換わるので、冒険の記憶と同じく起動の前に用意する */
+const charSheetPanel = createCharSheetPanel();
 
 /**
  * 選ぶ欄を作る。
@@ -132,6 +136,16 @@ const ITEMS = [
     },
   },
   {
+    label: 'キャラシート',
+    /**
+     * キャラシートの値の表示を返す。文字は onCharSheet で書き換わる。
+     * @returns {HTMLElement} シートの表示
+     */
+    build() {
+      return charSheetPanel.element;
+    },
+  },
+  {
     label: '描いた回数',
     /**
      * 描いた回数の表示を返す。文字は onDraw で書き換わる。
@@ -175,6 +189,7 @@ const engine = startBook({
     }
   },
   onMemory: memoryPanel.show,
+  onCharSheet: charSheetPanel.show,
 });
 
 const panel = createBenchPanel();
