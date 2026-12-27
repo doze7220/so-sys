@@ -19,6 +19,7 @@ import { loadBook } from './data/bookLoader.js';
 import { bindBook, numberOfItem, pageOfNumber, pageOfTarget } from './data/bookPages.js';
 import { storyStart } from './data/itemFormat.js';
 import { cleanOwnerName } from './data/ownerName.js';
+import { createCharSheetInput } from './input/charSheetInput.js';
 import { createChoiceInput } from './input/choiceInput.js';
 import { createCornerInput } from './input/cornerInput.js';
 import { createFingerInput } from './input/fingerInput.js';
@@ -349,7 +350,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     const listing = list.advance(dt);
     const noting = note.advance(dt);
     const rising = epilogue.advance(dt);
-    charSheetSlide.attend({ visible: isCharSheetVisible(), turnId: frameTurnId });
+    charSheetInput.attend({ visible: isCharSheetVisible(), turnId: frameTurnId });
     const sheeting = charSheetSlide.advance(dt);
     const moving = turning || shifting || sliding || peeking || cornering || listing || noting || rising || fading
       || sheeting;
@@ -403,6 +404,13 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
 
   const foldNoteInput = createFoldNoteInput({
     note,
+    requestDraw: loop.request,
+    wait: loop.wait,
+  });
+
+  const charSheetInput = createCharSheetInput({
+    slide: charSheetSlide,
+    getSheet: () => charSheet,
     requestDraw: loop.request,
     wait: loop.wait,
   });
@@ -480,6 +488,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     choiceInput,
     foldListInput,
     foldNoteInput,
+    charSheetInput,
     nameInput,
     textInput,
     revealEpilogue,
@@ -544,7 +553,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
   function setBook(data, saved) {
     nameInput.reset();
     foldNoteInput.reset();
-    charSheetSlide.reset();
+    charSheetInput.reset();
     const record = createBookRecord(data.id, data.pages.length, data.items, data.sheet);
     const source = saved ?? record.saved;
     const owner = source.owner ?? '';

@@ -1,11 +1,12 @@
 /**
- * @file 画面の位置に、本のどこ（挟んだ指とページの角を含む）か、折り目の一覧か、説明のメモが描かれているか、指を挟み始められる所か、扉の名前の欄か、選択肢かを答える。
+ * @file 画面の位置に、本のどこ（挟んだ指とページの角を含む）か、折り目の一覧か、説明のメモが描かれているか、指を挟み始められる所か、扉の名前の欄か、選択肢か、キャラクターシートかを答える。
  */
 
 import { paperOf, turnedSheets } from '../book/sheetOrder.js';
 import { feel } from '../core/feel.js';
 import { PAGE_KIND } from '../core/pageKind.js';
 import { bookPose } from './bookPose.js';
+import { charSheetPartAt, charSheetPlace } from './charSheetPlace.js';
 import { cornerAnchor, cornerReach } from './cornerPlace.js';
 import { fingerEntryArea } from './fingerEntryPlace.js';
 import { foldListPlace } from './foldListPlace.js';
@@ -18,8 +19,11 @@ import { titlePagePlace } from './titlePagePlace.js';
 /**
  * 画面の位置にあるもの。
  * @typedef {object} BookHit
- * @property {'list' | 'note' | 'finger' | 'stack' | 'page' | 'cover' | 'desk'} kind 折り目の一覧、説明のメモ、
- *   挟んだ指、本の厚み、ページ、閉じた本の表紙か裏表紙、机（本のないところ）のどれか
+ * @property {'list' | 'note' | 'charSheet' | 'finger' | 'stack' | 'page' | 'cover' | 'desk'} kind 折り目の一覧、
+ *   説明のメモ、キャラクターシート、挟んだ指、本の厚み、ページ、閉じた本の表紙か裏表紙、机（本のないところ）のどれか
+ * @property {import('./charSheetPlace.js').CharSheetPart['part']} [part] シートのどこか（kind が 'charSheet' の
+ *   ときだけ）
+ * @property {string} [stat] 欄の名前（part が 'eraser' か 'pencil' のときだけ）
  * @property {number | null} [item] 触れた行の折ったページ。行のない所と紙の外は null（kind が 'list' のときだけ）
  * @property {boolean} [inside] 一覧の紙の上なら true（kind が 'list' のときだけ）
  * @property {number} [page] 指を挟んだページ（kind が 'finger' のときだけ）
@@ -72,6 +76,21 @@ function fingerAt({ layout: { slots, pageHeight }, fingers }, x, y) {
     if (!found || distance < Math.abs(x - found.x)) found = finger;
   }
   return found;
+}
+
+/**
+ * 画面の位置がシートの紙の上なら、そのどこかを返す。シートの位置は本の動き（ずらしとめくり）に関わらないので、
+ * ずらす前の配置から求める。行き先が画面の外の間は当たらない。道具は、行き先が出きった所のときだけ答える。
+ * @param {import('./screenView.js').Scene} scene 描いているもの
+ * @param {number} x 横の位置（CSS ピクセル）
+ * @param {number} y 縦の位置（CSS ピクセル）
+ * @returns {import('./charSheetPlace.js').CharSheetPart | null} 紙の上でなければ null
+ */
+function charSheetAt({ layout, grid, charSheet }, x, y) {
+  if (!charSheet || charSheet.goal === -1) return null;
+  const { statCount, amount, rise, goal, stats } = charSheet;
+  const place = charSheetPlace(layout, { grid, statCount, amount, rise });
+  return charSheetPartAt(place, { names: stats.map(({ name }) => name), tools: goal === 1 }, x, y);
 }
 
 /**
@@ -185,9 +204,12 @@ function listAt({ layout, list, book }, x, y) {
  * 画面の位置に、本のどこが描かれているかを答える。状態は変えない。
  * 描く側と同じ bookPose の位置と枚数から答える。操作の受け取りは、配置から計算し直さず、ここに尋ねる。
  * 一覧とメモは本の手前にあるので、本が閉じていても、一覧の紙、説明のメモ、一覧の紙の外の順に調べる。
+ * キャラクターシートはその次で、本のどの部分よりも先に調べる。帯の中の紙も 'charSheet'（part が 'none'）と答える。
+ * ただし、しまってある（出た度合いが 0。顔を出している間も同じ）シートは、挟んである指に当たる所だけは指に譲り、
+ * 'finger' と答える。片面の右のふちと右の厚みに重なる所は、譲らずにシートと答える。
  * 折り目の一覧が開いている間（開く途中を含み、閉じる途中を除く）は、メモのほかのどの位置でも 'list' と
  * 答える。閉じる途中の一覧は、ないものとする。説明のメモは、出る途中と戻る途中も 'note' と答える。
- * 指（BookPose.fingers）は一覧とメモの次に先に調べ、本を左へずらしている間も 'finger' と答える。
+ * 指（BookPose.fingers）は、一覧とメモとキャラクターシートの次に調べ、本を左へずらしている間も 'finger' と答える。
  * 閉じた本では指を答えない。
  * 厚みは、縦はページの高さの範囲、横はページの外の端から外へ、厚みの幅か feel.edgeGrab の広いほうまで。
  * ページの上は、端の近くでもページとする。ページの角は 'page' のうちで、corner にページ番号を持つ
@@ -198,7 +220,7 @@ function listAt({ layout, list, book }, x, y) {
  * 閉じている本は、表紙か裏表紙の上なら 'cover'、ほかは厚みの上も含めて机と答える。
  * @param {import('./screenView.js').Scene} scene 描いているもの。book が null のときは机と答える。
  *   grabbed は寝ている紙を数えるので、紙が動いていない状態で尋ねる。紙や本が動いている間に尋ねてよいのは、
- *   'note' かどうかだけ
+ *   'note' と 'charSheet' かどうかだけ
  * @param {number} x 横の位置（CSS ピクセル）
  * @param {number} y 縦の位置（CSS ピクセル）
  * @returns {BookHit} その位置にあるもの
@@ -212,7 +234,12 @@ export function hitBook(scene, x, y) {
   }
   if (listed) return { kind: 'list', ...listed, spineX: scene.layout.spineX };
 
+  const sheet = charSheetAt(scene, x, y);
   const pose = bookPose(scene);
+  if (sheet) {
+    const yields = scene.charSheet.amount === 0 && !scene.book.closed && fingerAt(pose, x, y) !== null;
+    if (!yields) return { kind: 'charSheet', ...sheet, spineX: scene.layout.spineX };
+  }
   const { layout, places, left, right, readSide } = pose;
   const { mode, spineX, slots, pageHeight } = layout;
   const base = { spineX };
