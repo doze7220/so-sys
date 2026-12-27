@@ -331,3 +331,29 @@ test('壊れた線があっても本は読めて、残りの線の絵が残る',
   assert.equal(problem, null);
   assert.deepEqual(book.pictures, { village: { seed: 1, strokes: [line] } });
 });
+
+test('sheet と changes のない items の本は、どちらも持たない', () => {
+  const { book } = parseBook(makeItemRaw(textItems(2)));
+  assert.equal(Object.hasOwn(book, 'sheet'), false);
+  assert.equal(book.items.some((item) => Object.hasOwn(item, 'changes')), false);
+});
+
+test('sheet と changes は、本と項目に残る。欄も持ち物もない sheet は持たせない', () => {
+  const sheet = { stats: [{ name: '力', add: 7, dice: 1, divide: 2 }], belongings: ['袋'] };
+  const items = [{ id: 'a', text: 'あ', changes: [{ stat: '力', by: 2 }] }];
+  const { book, problem } = parseBook({ id: 'test', items, sheet });
+  assert.equal(problem, null);
+  assert.deepStrictEqual(book.sheet, sheet);
+  assert.deepStrictEqual(book.items[0].changes, [{ stat: '力', by: 2 }]);
+  assert.equal(Object.hasOwn(parseBook({ ...makeItemRaw(textItems(2)), sheet: {} }).book, 'sheet'), false);
+});
+
+test('同じ名前の欄、本にない欄、0 の増減、pages の本の sheet は、失敗する', () => {
+  const stat = { name: '力', add: 7, dice: 1, divide: 2 };
+  const changing = (change) => [{ id: 'a', text: 'あ', changes: [change] }];
+  assertRejected({ ...makeItemRaw(textItems(2)), sheet: { stats: [stat, stat] } }, /重なっている/);
+  assertRejected({ id: 'test', items: changing({ stat: '技', by: 1 }), sheet: { stats: [stat] } }, /欄 "技" がない/);
+  assertRejected({ id: 'test', items: changing({ stat: '力', by: 1 }) }, /欄 "力" がない/);
+  assertRejected({ id: 'test', items: changing({ stat: '力', by: 0 }), sheet: { stats: [stat] } }, /by/);
+  assertRejected(makeRaw({ sheet: { stats: [stat] } }), /sheet は items の本にだけ/);
+});

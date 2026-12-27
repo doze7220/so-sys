@@ -6,6 +6,7 @@ import { PAGE_KIND } from '../core/pageKind.js';
 import { EPILOGUE, parseItems } from './itemFormat.js';
 import { bindBook, bindContents } from './bookPages.js';
 import { readPictures } from './pictureFormat.js';
+import { parseCharSheet } from './charSheetFormat.js';
 import { isPlainObject } from './plainObject.js';
 
 /**
@@ -45,6 +46,8 @@ import { isPlainObject } from './plainObject.js';
  * @property {string} [ownerLabel] 持ち主の名前の欄に添える言葉（書いた本だけ。扉が付き、最後のページが巻末になる）
  * @property {{kept?: string, broken?: string}} [epilogue] 巻末の一言（鍵は EPILOGUE の値。どれか1つでも書いた items の本だけ）
  * @property {import('./pictureFormat.js').Pictures} [pictures] 名前ごとの絵（読めた絵が1つでもある items の本だけ）
+ * @property {import('./charSheetFormat.js').CharSheetRules} [sheet] キャラクターシートの決め方
+ *   （欄か持ち物を書いた items の本だけ）
  */
 
 /**
@@ -59,7 +62,7 @@ export function emptyBook() {
  * 本のファイルの中身を検査し、本に整える。
  * 本の中身は pages（ページの並び）か items（項目の並び）のどちらか1つで持つ。
  * pages の本のページは、pages の要素から data/bookPages.js が作る。
- * items の本は、項目と ownerLabel と epilogue（どちらも items の本にだけ書ける）を本に残し、名前のない本のページを data/bookPages.js で作る。raw は書き換えない。知らない項目は写さない。
+ * items の本は、項目と ownerLabel と epilogue と sheet（後の3つは items の本にだけ書ける）を本に残し、名前のない本のページを data/bookPages.js で作る。raw は書き換えない。知らない項目は写さない。
  * pictures は items の本だけで読み、壊れた所は data/pictureFormat.js の readPictures が飛ばす（本の読み込みは失敗しない）。
  * @param {unknown} raw JSON として読んだ値
  * @returns {{book: Book|null, problem: string|null}} 成功すれば book、形が違えば problem に理由の文
@@ -68,7 +71,7 @@ export function parseBook(raw) {
   if (!isPlainObject(raw)) {
     return fail('本のデータがオブジェクトではない');
   }
-  const { id, title, cover, pages, items, ownerLabel, epilogue, pictures } = raw;
+  const { id, title, cover, pages, items, ownerLabel, epilogue, pictures, sheet } = raw;
   if (typeof id !== 'string' || id === '') {
     return fail('id が空でない文字列ではない');
   }
@@ -103,15 +106,25 @@ export function parseBook(raw) {
     return fail(parsedEpilogue.problem);
   }
 
+  if (sheet !== undefined && items === undefined) {
+    return fail('sheet は items の本にだけ書ける');
+  }
+  const parsedSheet = parseCharSheet(sheet);
+  if (parsedSheet.problem !== null) {
+    return fail(parsedSheet.problem);
+  }
+
   const book = { id, title: title ?? null, cover: parsedCover.cover, pages: [] };
   if (items !== undefined) {
-    const parsed = parseItems(items);
+    const statNames = parsedSheet.charSheet?.stats.map((stat) => stat.name);
+    const parsed = parseItems(items, statNames);
     if (parsed.problem !== null) {
       return fail(parsed.problem);
     }
     book.items = parsed.items;
     if (ownerLabel !== undefined) book.ownerLabel = ownerLabel;
     if (parsedEpilogue.epilogue !== null) book.epilogue = parsedEpilogue.epilogue;
+    if (parsedSheet.charSheet !== null) book.sheet = parsedSheet.charSheet;
     const parsedPictures = readPictures(pictures);
     if (Object.keys(parsedPictures).length > 0) book.pictures = parsedPictures;
     return { book: bindBook(book, ''), problem: null };

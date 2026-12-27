@@ -228,3 +228,21 @@ test('picture は、空でない文字列のときだけ持つ', () => {
     assert.equal(Object.hasOwn(item, 'picture'), false);
   }
 });
+
+test('changes は、欄の名前を渡すと持ち、ない項目は持たせない', () => {
+  const { items, problem } = parseItems(
+    [makeItem('a', { changes: [{ stat: '力', by: -1 }] }), makeItem('b', { changes: [] }), makeItem('c')],
+    ['力'],
+  );
+  assert.equal(problem, null);
+  assert.deepStrictEqual(items[0].changes, [{ stat: '力', by: -1 }]);
+  assert.equal(Object.hasOwn(items[1], 'changes'), false);
+  assert.equal(Object.hasOwn(items[2], 'changes'), false);
+});
+
+test('changes の間違いは、項目の場所を入れて失敗する。欄の名前を省くと、欄は1つもない', () => {
+  assertRejected(
+    [makeItem('a', { changes: [{ stat: '力', by: 1 }] })],
+    /^items\[0\]（a）: changes\[0\]: 欄 "力" がない$/,
+  );
+});

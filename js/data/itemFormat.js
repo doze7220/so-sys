@@ -2,6 +2,7 @@
  * @file 項目の並びの形（どれが物語の始まりかを含む）と、本のデータの言葉（巻末、印、巻末の一言の種類）を決め、項目の並びを検査して整える。
  */
 
+import { parseChanges } from './charSheetFormat.js';
 import { isPlainObject } from './plainObject.js';
 
 /**
@@ -21,6 +22,7 @@ import { isPlainObject } from './plainObject.js';
  * @property {Choice[]} choices 選択肢の並び（ないときは空）
  * @property {string[]} marks 印の並び（MARK の値。ないときは空）
  * @property {number} [page] 固定した番号（1〜項目の数の整数で、本の中で重ならない。固定しない項目は持たない）
+ * @property {import('./charSheetFormat.js').StatChange[]} [changes] 数字の書き直し（1つもない項目は持たない）
  */
 
 /** 選択肢の行き先に書く、巻末を指す言葉。 */
@@ -72,10 +74,12 @@ export function storyStart(items) {
  * 項目の並びを検査し、整える。raw は書き換えない。知らない項目は写さない。
  * 省いた choices と marks は空の並びに、省いた選択肢の text は null にする。省いた page は持たせない。
  * heading と picture は、空でない文字列のときだけ持たせる（ほかの値は、間違いにせず、持たせない）。
+ * changes は data/charSheetFormat.js の parseChanges で検査し、1つもなければ持たせない。
  * @param {unknown} raw JSON として読んだ items の値
+ * @param {ReadonlyArray<string>} [statNames] 本のシートの欄の名前（省くと、欄が1つもない）
  * @returns {{items: Item[]|null, problem: string|null}} 成功すれば items、形が違えば problem に理由の文
  */
-export function parseItems(raw) {
+export function parseItems(raw, statNames = []) {
   if (!Array.isArray(raw)) {
     return fail('items が配列ではない');
   }
@@ -102,7 +106,7 @@ export function parseItems(raw) {
   const items = [];
   const pages = new Set();
   for (let i = 0; i < raw.length; i += 1) {
-    const { id, page, heading, picture, text, choices, marks } = raw[i];
+    const { id, page, heading, picture, text, choices, marks, changes } = raw[i];
     const place = `items[${i}]（${id}）`;
     if (page !== undefined) {
       if (!Number.isInteger(page) || page < 1 || page > raw.length) {
@@ -131,10 +135,15 @@ export function parseItems(raw) {
     if (problem !== null) {
       return fail(`${place}: ${problem}`);
     }
+    const parsedChanges = parseChanges(changes, statNames);
+    if (parsedChanges.problem !== null) {
+      return fail(`${place}: ${parsedChanges.problem}`);
+    }
     const item = { id, text, choices: parsedChoices, marks: parsedMarks };
     if (page !== undefined) item.page = page;
     if (typeof heading === 'string' && heading !== '') item.heading = heading;
     if (typeof picture === 'string' && picture !== '') item.picture = picture;
+    if (parsedChanges.changes !== null) item.changes = parsedChanges.changes;
     items.push(item);
   }
 
