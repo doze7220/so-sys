@@ -7,6 +7,7 @@ import { feel } from '../core/feel.js';
 import { PAGE_KIND } from '../core/pageKind.js';
 import { bookPose } from './bookPose.js';
 import { cornerAnchor, cornerReach } from './cornerPlace.js';
+import { fingerEntryArea } from './fingerEntryPlace.js';
 import { foldListPlace } from './foldListPlace.js';
 import { foldNotePlace } from './foldNotePlace.js';
 import { FOOT_ROOM, isOnPage } from './layout.js';
@@ -74,9 +75,8 @@ function fingerAt({ layout: { slots, pageHeight }, fingers }, x, y) {
 }
 
 /**
- * 画面の位置が指を挟み始められる所なら、挟んだ指を見せる横の位置を返す。範囲は、横はいちばん左のページの
- * 左の端から feel.fingerZone（ページの幅の倍率）、縦はページの下の端の feel.fingerReach（mm）上から
- * 画面の下の端まで。本をずらしている間と、BookPose.entryX がないとき（閉じた本とめくっている間）はない。
+ * 画面の位置が指を挟み始められる所なら、挟んだ指を見せる横の位置を返す。範囲は fingerEntryPlace.js の
+ * fingerEntryArea に尋ねる。本をずらしている間と、BookPose.entryX がないとき（閉じた本とめくっている間）はない。
  * @param {import('./screenView.js').Scene} scene 描いているもの
  * @param {import('./bookPose.js').BookPose} pose 本の各部のいまの位置
  * @param {number} x 横の位置（CSS ピクセル）
@@ -85,10 +85,8 @@ function fingerAt({ layout: { slots, pageHeight }, fingers }, x, y) {
  */
 function entryAt({ shift }, { layout, entryX }, x, y) {
   if (shift || entryX === null) return null;
-  const { slots, pageWidth, pageHeight, scale, height } = layout;
-  const edge = Math.min(...slots.map((slot) => slot.x));
-  const top = slots[0].y + pageHeight - feel.fingerReach * scale;
-  const inside = x >= edge && x <= edge + feel.fingerZone * pageWidth && y >= top && y <= height;
+  const { left, right, top, bottom } = fingerEntryArea(layout);
+  const inside = x >= left && x <= right && y >= top && y <= bottom;
   return inside ? { x: entryX } : null;
 }
 

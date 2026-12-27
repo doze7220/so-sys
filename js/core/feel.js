@@ -113,6 +113,7 @@ export const FEEL_ITEMS = Object.freeze([
   { key: 'riffleLast', label: '続けてめくれるときの、最後の紙が倒れる秒数', unit: '秒', initial: 0.46, min: 0.1, max: 1.5, step: 0.02 },
   { key: 'riffleAir', label: '同時に浮く紙の上限', unit: '枚', initial: 24, min: 4, max: 40, step: 2 },
   { key: 'riffleCount', label: '続けてめくれる回数の上限', unit: '回', initial: 45, min: 5, max: 100, step: 5 },
+  { key: 'charSheetEdge', label: 'しまったシートの、端が見えている長さ', unit: 'px', initial: 44, min: 44, max: 120, step: 2 },
 ].map((item) => Object.freeze(item)));
 
 /** いまの値の置き場。書き換えるのは setFeel と resetFeel だけ。 */

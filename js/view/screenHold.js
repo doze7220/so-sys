@@ -25,7 +25,7 @@ export function createScreenHold({ getLayout, relayout, wait }) {
   let cancelWait = null;
 
   /**
-   * 画面の大きさか devicePixelRatio が、いまの配置と違えば、配置を作り直す。
+   * 画面の大きさか devicePixelRatio か帯の余地が、いまの配置と違えば、配置を作り直す。
    * @returns {void}
    */
   function relayoutIfResized() {
@@ -33,13 +33,14 @@ export function createScreenHold({ getLayout, relayout, wait }) {
   }
 
   /**
-   * 画面の大きさか devicePixelRatio が、いまの配置と違うかどうか。
+   * 画面の大きさか devicePixelRatio か帯の余地が、いまの配置と違うかどうか。
    * @returns {boolean} 違えば true
    */
   function differs() {
     const screen = readScreen();
     const layout = getLayout();
-    return screen.width !== layout.width || screen.height !== layout.height || screen.dpr !== layout.dpr;
+    return screen.width !== layout.width || screen.height !== layout.height || screen.dpr !== layout.dpr
+      || screen.safeBottom !== layout.safeBottom || screen.safeRight !== layout.safeRight;
   }
 
   return {

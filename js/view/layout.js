@@ -1,13 +1,13 @@
 /**
  * @file 画面の大きさから、片面・見開きと、ページや綴じ目など各部の位置と大きさを決める。
- * 本を横へずらすときの動かす幅と動かした配置、閉じた本の綴じ目の位置も、ここで求める。
+ * 端末の帯の余地を読み、本を横へずらすときの動かす幅と配置、閉じた本の綴じ目の位置も、ここで求める。
  */
 
 import { PAGE_RATIO, PAGE_WIDTH } from '../core/pageSpec.js';
 
 /*
- * 画面の大きさと devicePixelRatio は、このファイルだけで読む。
- * ほかの場所で innerWidth・innerHeight・devicePixelRatio を読まない。
+ * 画面の大きさと devicePixelRatio と帯の余地（safe-area-inset）は、このファイルだけで読む。
+ * ほかの場所で innerWidth・innerHeight・devicePixelRatio・env(safe-area-inset-*) を読まない。
  * 長さの単位は CSS ピクセル。
  */
 
@@ -27,11 +27,21 @@ const ROUNDING_SLACK = 1e-6;
 export const FOOT_ROOM = 44;
 
 /**
+ * 帯の余地を読むために html 要素に置く CSS の変数。値の env() は、getComputedStyle で読むと長さに置き換わる。
+ */
+const SAFE_VARIABLES = Object.freeze({ bottom: '--so-safe-bottom', right: '--so-safe-right' });
+
+/** SAFE_VARIABLES を置いたら true */
+let safeVariablesPlaced = false;
+
+/**
  * 画面の大きさ。
  * @typedef {object} Screen
  * @property {number} width 表示領域の幅（CSS ピクセル）
  * @property {number} height 表示領域の高さ（CSS ピクセル）
  * @property {number} dpr CSS ピクセル1つあたりの画面の画素数
+ * @property {number} [safeBottom] 画面の下の端の、端末の帯の高さ（CSS ピクセル。帯がなければ 0）
+ * @property {number} [safeRight] 画面の右の端の、端末の帯やカメラの穴の幅（CSS ピクセル。なければ 0）
  */
 
 /**
@@ -52,6 +62,8 @@ export const FOOT_ROOM = 44;
  * @property {number} width 表示領域の幅
  * @property {number} height 表示領域の高さ
  * @property {number} dpr CSS ピクセル1つあたりの画面の画素数
+ * @property {number} safeBottom 画面の下の端の、端末の帯の高さ（帯がなければ 0。本の大きさと位置には使わない）
+ * @property {number} safeRight 画面の右の端の、端末の帯やカメラの穴の幅（なければ 0。本の大きさと位置には使わない）
  * @property {number} scale 紙面の 1mm あたりの CSS ピクセル
  * @property {number} pageWidth ページの幅
  * @property {number} pageHeight ページの高さ
@@ -61,11 +73,34 @@ export const FOOT_ROOM = 44;
  */
 
 /**
- * いまの画面の大きさを読む。
+ * いまの帯の余地を読む。最初の1回だけ、html 要素のスタイルに SAFE_VARIABLES を置く（DOM の要素は増やさない）。
+ * 読めないときは 0 にする。
+ * @returns {{ safeBottom: number, safeRight: number }} 下と右の余地（CSS ピクセル）
+ */
+function readSafeArea() {
+  const root = document.documentElement;
+  if (!safeVariablesPlaced) {
+    for (const [side, name] of Object.entries(SAFE_VARIABLES)) {
+      root.style.setProperty(name, `env(safe-area-inset-${side}, 0px)`);
+    }
+    safeVariablesPlaced = true;
+  }
+  const style = getComputedStyle(root);
+  /**
+   * 変数の値を長さにする。
+   * @param {string} name 変数の名前
+   * @returns {number} 長さ（CSS ピクセル。数でなければ 0）
+   */
+  const read = (name) => parseFloat(style.getPropertyValue(name)) || 0;
+  return { safeBottom: read(SAFE_VARIABLES.bottom), safeRight: read(SAFE_VARIABLES.right) };
+}
+
+/**
+ * いまの画面の大きさと、帯の余地を読む。
  * @returns {Screen} 画面の大きさ
  */
 export function readScreen() {
-  return { width: innerWidth, height: innerHeight, dpr: devicePixelRatio || 1 };
+  return { width: innerWidth, height: innerHeight, dpr: devicePixelRatio || 1, ...readSafeArea() };
 }
 
 /**
@@ -102,7 +137,7 @@ export function watchScreen(onChange) {
  * @returns {Layout} 配置
  */
 export function computeLayout(screen) {
-  const { width, height, dpr } = screen;
+  const { width, height, dpr, safeBottom = 0, safeRight = 0 } = screen;
   const mode = width > height ? 'spread' : 'single';
 
   /**
@@ -143,6 +178,8 @@ export function computeLayout(screen) {
     width,
     height,
     dpr,
+    safeBottom,
+    safeRight,
     scale: pageWidth / PAGE_WIDTH,
     pageWidth,
     pageHeight,
