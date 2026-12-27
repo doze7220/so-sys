@@ -31,6 +31,7 @@ import { attachTurnInput } from './input/turnInput.js';
 import { loadBookFont } from './view/bookFont.js';
 import { createBookShift } from './view/bookShift.js';
 import { createCharSheetSlide } from './view/charSheetSlide.js';
+import { createCharSheetWriting } from './view/charSheetWriting.js';
 import { createChoiceMark } from './view/choiceMark.js';
 import { createCornerMotion } from './view/cornerMotion.js';
 import { createEpilogueFade } from './view/epilogueFade.js';
@@ -125,6 +126,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
   const epilogue = createEpilogueFade();
   const textFade = createTextFade();
   const charSheetSlide = createCharSheetSlide();
+  const charSheetWriting = createCharSheetWriting();
 
   /**
    * キャラシートが見える場面かどうか。
@@ -148,8 +150,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
       stats,
       owner: current.owner,
       belongings,
-      held: [],
-      writing: [],
+      ...charSheetWriting.active,
       face: 'front',
       body: 'belongings',
     };
@@ -350,10 +351,13 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     const listing = list.advance(dt);
     const noting = note.advance(dt);
     const rising = epilogue.advance(dt);
-    charSheetInput.attend({ visible: isCharSheetVisible(), turnId: frameTurnId });
+    // 文の出方を進めたあとに呼ぶ（本の書き直しは、紙が止まり、文が出きってから見せる）
+    const settled = Boolean(turn) && !turn.active && textFade.textShown;
+    charSheetInput.attend({ visible: isCharSheetVisible(), turnId: frameTurnId, settled });
+    const penning = charSheetWriting.advance(dt);
     const sheeting = charSheetSlide.advance(dt);
     const moving = turning || shifting || sliding || peeking || cornering || listing || noting || rising || fading
-      || sheeting;
+      || penning || sheeting;
     // 止まった紙面で、マウスの下の選択肢を調べ直す
     if (!moving) choiceInput.refresh();
     return moving;
@@ -410,6 +414,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
 
   const charSheetInput = createCharSheetInput({
     slide: charSheetSlide,
+    writing: charSheetWriting,
     getSheet: () => charSheet,
     requestDraw: loop.request,
     wait: loop.wait,
@@ -440,9 +445,11 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
       const chosen = book.pageAt(page);
       let renewed = false;
       // 本の書き直しと数字の比べと記憶の判定の順は、charSheet.choose が持つ
-      charSheet.choose(chosen.id, chosen.choices[index].to, (raised) => {
+      const rewritten = charSheet.choose(chosen.id, chosen.choices[index].to, (raised) => {
         renewed = memory.choose(chosen, index, raised);
       });
+      // シートの数字はもう変わっている。見せるのは、行き先に着いて文が出きってから
+      charSheetWriting.hold(rewritten);
       if (renewed) shownItems.restart(storyStart(current.data.items));
       reportMemory();
       if (epilogue.decide(memory.snapshot.epilogue, renewed)) loop.request();

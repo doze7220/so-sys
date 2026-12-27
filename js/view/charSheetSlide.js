@@ -13,7 +13,8 @@ import { feel } from '../core/feel.js';
  * 画面の外ではないシート。
  * @typedef {object} ActiveCharSheetSlide
  * @property {number} amount 出た度合い（-1 が画面の外、0 がしまった所、1 が出きった所。動きはなめらかにした後の値）
- * @property {number} rise 顔を出している高さ（CSS ピクセル。顔を出していなければ 0）
+ * @property {number} rise 顔を出している高さ（CSS ピクセル。顔を出していなければ 0）。紙の位置は charSheetPlace が、
+ *   出し入れと同じ道筋の上に決める
  * @property {CharSheetGoal} goal 行き先
  */
 
@@ -27,7 +28,7 @@ import { feel } from '../core/feel.js';
  *   めくっている紙の通し番号（めくっていなければ null）を知らせる
  * @property {(amount: number) => void} drag 出た度合いを、指の位置に置く
  * @property {(goal: CharSheetGoal) => void} settle 行き先へ動き始める
- * @property {() => void} nod しまってあるシートに、顔を出させる
+ * @property {() => void} nod しまってあるシートに、顔を出させる（出し入れの道筋を少し進んで戻る）
  * @property {(dt: number) => boolean} advance 動きを dt 秒進める（まだ動くなら true）
  * @property {() => void} reset 動かさずに、すぐ画面の外の状態に戻す
  */

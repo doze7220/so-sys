@@ -136,7 +136,9 @@ function restCorner(layout, grid, floor, outX) {
  * @param {{ chars: number, lines: number }} options.grid 字数・行数
  * @param {number} options.statCount 数字の欄の数
  * @param {number} options.amount 出た度合い（-1 が画面の外、0 がしまった所、1 が出きった所）
- * @param {number} [options.rise] 顔を出す高さ（CSS ピクセル。amount が 0 のときだけ、上へ足す）
+ * @param {number} [options.rise] 顔を出す高さ（CSS ピクセル。amount が 0 のときだけ使う）。紙は出し入れと同じ
+ *   道筋を、rise ÷ travel の割合だけ出きった所へ寄る（縦に rise 上がり、横も同じ割合で動く。出きった所は越えない）。
+ *   同じ位置を amount で表すと amount + rise ÷ travel になる
  * @returns {CharSheetPlace} 配置
  */
 export function charSheetPlace(layout, { grid, statCount, amount, rise = 0 }) {
@@ -153,15 +155,16 @@ export function charSheetPlace(layout, { grid, statCount, amount, rise = 0 }) {
   const floor = height - (safeBottom > 0 ? safeBottom + MARGIN : 0);
   const rest = restCorner(layout, grid, floor, out.x);
 
+  const travel = Math.max(1, rest.y - out.y);
+
   // 画面の外へは、横は変えずに、下へ抜ける
   const target = amount >= 0 ? out : { x: rest.x, y: height + SHADOW_ROOM };
-  const rate = Math.abs(amount);
-  const lift = amount === 0 ? rise : 0;
+  const rate = amount === 0 ? Math.min(1, rise / travel) : Math.abs(amount);
 
   return {
     paper: {
       x: mix(rest.x, target.x, rate),
-      y: mix(rest.y, target.y, rate) - lift,
+      y: mix(rest.y, target.y, rate),
       width: paperWidth,
       height: paperHeight,
     },
@@ -170,7 +173,7 @@ export function charSheetPlace(layout, { grid, statCount, amount, rise = 0 }) {
     statCount,
     bodyHeight,
     floor,
-    travel: Math.max(1, rest.y - out.y),
+    travel,
   };
 }
 

@@ -117,6 +117,7 @@ export const FEEL_ITEMS = Object.freeze([
   { key: 'charSheetTime', label: 'シートが出る・戻る秒数', unit: '秒', initial: 0.3, min: 0.1, max: 1, step: 0.02 },
   { key: 'charSheetCommit', label: 'シートが出る・戻ると判断する割合', unit: '', initial: 0.25, min: 0.05, max: 0.9, step: 0.05 },
   { key: 'charSheetJoin', label: '続けて書いたとみなす時間', unit: '秒', initial: 1.6, min: 0.2, max: 4, step: 0.1 },
+  { key: 'charSheetWrite', label: '鉛筆で数字を書く秒数', unit: '秒', initial: 0.4, min: 0, max: 2, step: 0.05 },
   { key: 'charSheetNod', label: 'しまったシートが、顔を出す高さ', unit: 'px', initial: 72, min: 0, max: 200, step: 4 },
   { key: 'charSheetNodTime', label: '顔を出して戻る秒数', unit: '秒', initial: 1.5, min: 0.3, max: 4, step: 0.1 },
 ].map((item) => Object.freeze(item)));

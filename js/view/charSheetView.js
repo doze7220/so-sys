@@ -4,7 +4,8 @@
 
 /*
  * 動かない部分（紙、縁の線、名前の行、欄の名前、道具、中身）は1枚の画像にして、鍵（pictureKey）が
- * 変わったときだけ作り直す。数字は、画像の上に毎回描く。位置は charSheetPlace.js と charSheetParts.js が
+ * 変わったときだけ作り直す。数字は、画像の上に毎回描く（書き直しを見せるのを待っている欄は held の行で、
+ * 書いている途中の欄は writing の割合で描く。どちらも画像に入らないので、鍵には足さない）。位置は charSheetPlace.js と charSheetParts.js が
  * 決め、ここでは数え直さない。
  *
  * 中身を足す手順
@@ -242,7 +243,8 @@ export function createCharSheetView() {
       ctx.drawImage(picture, x - pad, y - pad);
       ctx.setTransform(dpr * unit, 0, 0, dpr * unit, x, y);
       charSheetParts(sheet.face, place).stats.forEach(({ number }, index) => {
-        const row = sheet.stats[index];
+        const { name } = sheet.stats[index];
+        const row = sheet.held.find((other) => other.name === name) ?? sheet.stats[index];
         drawPencilNumbers(ctx, {
           x: number.x,
           y: number.y + BASELINE,
@@ -250,6 +252,7 @@ export function createCharSheetView() {
           crossed: row.crossed,
           value: row.value,
           seed: index + 1,
+          progress: sheet.writing.find((other) => other.name === name)?.progress,
         });
       });
       ctx.restore();

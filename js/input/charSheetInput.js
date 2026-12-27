@@ -1,5 +1,6 @@
 /**
- * @file キャラクターシートの操作（出し入れ、引く、鉛筆と消しゴム）を、出入りの状態と、シートの数字の変更に訳す。
+ * @file キャラクターシートの操作（出し入れ、引く、鉛筆と消しゴム）を、出入りと書き直しを見せる状態と、
+ * シートの数字の変更に訳す。
  */
 
 import { feel } from '../core/feel.js';
@@ -8,18 +9,21 @@ import { charSheetPlace } from '../view/charSheetPlace.js';
 /** @typedef {import('../book/charSheet.js').CharSheet} CharSheet */
 /** @typedef {import('../view/bookHit.js').BookHit} BookHit */
 /** @typedef {import('../view/charSheetSlide.js').CharSheetSlide} CharSheetSlide */
+/** @typedef {import('../view/charSheetWriting.js').CharSheetWriting} CharSheetWriting */
 /** @typedef {import('../view/screenView.js').Scene} Scene */
 /** @typedef {import('./fingerInput.js').FingerGrip} FingerGrip */
 
 /**
  * シートの操作の口。ポインタのイベントは受けず、hold は turnInput.js から、attend と reset は main.js から呼ばれる。
  * @typedef {object} CharSheetInput
- * @property {(state: { visible: boolean, turnId: number | null }) => void} attend 毎コマ呼び、出入りの状態に、
- *   見えるかどうかと、めくっている紙の通し番号（進める前の値。めくっていなければ null）を知らせる
+ * @property {(state: { visible: boolean, turnId: number | null, settled: boolean }) => void} attend 毎コマ、
+ *   文の出方を進めたあとに呼び、出入りの状態に、見えるかどうかと、めくっている紙の通し番号（進める前の値。
+ *   めくっていなければ null）を知らせる。見えていて settled（紙が止まり、文が出きっている）なら、待っている
+ *   書き直しを見せ始め、しまってあるシートに顔を出させる
  * @property {(scene: Scene, hit: BookHit) => FingerGrip} hold シートに触れた（hit は kind が 'charSheet' のもの）。
  *   呼ぶ側は、紙や本の動きを終わらせずに呼んでよい（シートの位置は本の動きと関わらない）
- * @property {() => void} reset 書き換えの続きを待つのをやめ、シートを動かさずに画面の外へ戻す
- *   （本を置き換えるときに呼ぶ。描き直しは呼び出し側が頼む）
+ * @property {() => void} reset 書き換えの続きを待つのをやめ、書き直しを見せる状態をなくし、シートを動かさずに
+ *   画面の外へ戻す（本を置き換えるときに呼ぶ。描き直しは呼び出し側が頼む）
  */
 
 /**
@@ -37,13 +41,14 @@ const IDLE_GRIP = Object.freeze({
  * シートの操作を作る。
  * @param {object} options 受け取る先と、参照の取り方
  * @param {CharSheetSlide} options.slide シートの出入りの状態（ここから動かす）
+ * @param {CharSheetWriting} options.writing 書き直しを見せる状態（ここから動かす。advance は呼び出し側が呼ぶ）
  * @param {() => CharSheet | null} options.getSheet いまの本のシートの数字と持ち物を返す（本がない間は null）
  * @param {() => void} options.requestDraw 描き直しを頼む
  * @param {(seconds: number, action: () => void) => () => void} options.wait 描かずに時間を待つ口
  *   （core/loop.js の wait。取り消す関数を返す）
  * @returns {CharSheetInput} 操作の口
  */
-export function createCharSheetInput({ slide, getSheet, requestDraw, wait }) {
+export function createCharSheetInput({ slide, writing, getSheet, requestDraw, wait }) {
   /**
    * 続きの書き換えとみなして待っている欄と、待つのをやめる関数。
    * @type {Map<string, () => void>}
@@ -59,8 +64,9 @@ export function createCharSheetInput({ slide, getSheet, requestDraw, wait }) {
   }
 
   /**
-   * いま見えている紙の高さを、度合いで求める。指で紙を動かし始める所（slide.drag の始まり）は、顔を出している
-   * 途中でも紙が下へ飛ばないように、ここで求める（顔を出している高さを、度合いに足す）。
+   * いま見えている紙の位置を、度合いで求める。指で紙を動かし始める所（slide.drag の始まり）は、顔を出している
+   * 途中でも紙が飛ばないように、ここで求める（顔を出している高さは出し入れと同じ道筋の上にあるので、
+   * rise ÷ travel を度合いに足すと、縦も横も同じ位置になる）。
    * @param {number} travel しまった所から出きった所まで、紙が縦に動く長さ（px）
    * @returns {number} 度合い（画面の外から入る途中は負）
    */
@@ -80,13 +86,17 @@ export function createCharSheetInput({ slide, getSheet, requestDraw, wait }) {
   }
 
   /**
-   * 読者の書き換え。数字が変わったら、その欄の次の書き換えを続きとみなす時間を、待ち直す。
+   * 読者の書き換え。数字が変わったら、続きでなければ書く動きで、続きならすぐ見せて、その欄の次の書き換えを
+   * 続きとみなす時間を、待ち直す。
    * @param {string} stat 欄の名前
    * @param {number} by 増減
    * @returns {void}
    */
   function write(stat, by) {
-    if (!getSheet().write(stat, by, waits.has(stat))) return;
+    const joined = waits.has(stat);
+    if (!getSheet().write(stat, by, joined)) return;
+    if (joined) writing.release(stat);
+    else writing.start(stat);
     waits.get(stat)?.();
     waits.set(stat, wait(feel.charSheetJoin, () => waits.delete(stat)));
     requestDraw();
@@ -169,12 +179,14 @@ export function createCharSheetInput({ slide, getSheet, requestDraw, wait }) {
 
   return {
     /**
-     * 出入りの状態に、いまの様子を知らせる。
-     * @param {{ visible: boolean, turnId: number | null }} state CharSheetSlide.attend に渡す値
+     * 出入りの状態に、いまの様子を知らせてから、見せられるなら、待っている書き直しを見せ始める。
+     * 顔を出すのは、行き先がしまった所のときだけ（slide.nod が決める）。
+     * @param {{ visible: boolean, turnId: number | null, settled: boolean }} state いまの様子
      * @returns {void}
      */
-    attend(state) {
-      slide.attend(state);
+    attend({ visible, turnId, settled }) {
+      slide.attend({ visible, turnId });
+      if (visible && settled && writing.play()) slide.nod();
     },
 
     /**
@@ -190,12 +202,13 @@ export function createCharSheetInput({ slide, getSheet, requestDraw, wait }) {
     },
 
     /**
-     * 書き換えの続きを待つのをやめ、出入りの状態をなくす。
+     * 書き換えの続きを待つのをやめ、書き直しを見せる状態と、出入りの状態をなくす。
      * @returns {void}
      */
     reset() {
       for (const stop of waits.values()) stop();
       waits.clear();
+      writing.reset();
       slide.reset();
     },
   };
