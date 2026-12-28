@@ -1,5 +1,5 @@
 /**
- * @file 指とマウスの操作を受け取り、紙をめくる操作と本をずらす操作に訳し、ほかの操作（指しおり、角、選択肢、折り目の一覧、説明のメモ、キャラクターシート、名前を書く、文を消す・出す）は、それぞれの担当のファイルに任せる。
+ * @file 指とマウスの操作を受け取り、紙をめくる操作と本をずらす操作に訳し、ほかの操作（指しおり、角、選択肢、アイテムを取る、折り目の一覧、説明のメモ、キャラクターシート、名前を書く、文を消す・出す）は、それぞれの担当のファイルに任せる。
  */
 
 import { feel } from '../core/feel.js';
@@ -24,6 +24,8 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
 /** @typedef {import('./foldNoteInput.js').FoldNoteInput} FoldNoteInput */
 /** @typedef {import('./nameInput.js').NameInput} NameInput */
 /** @typedef {import('./textInput.js').TextInput} TextInput */
+/** @typedef {import('./thingInput.js').ThingGrip} ThingGrip */
+/** @typedef {import('./thingInput.js').ThingInput} ThingInput */
 
 /**
  * 引いている紙と、引き具合を求めるための値。
@@ -44,7 +46,7 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * @property {boolean} shifted 触れたときに本をずらしていたら true
  * @property {boolean} revealed 触れたことで項目の文が出たなら true（この指では、文を消さない）
  * @property {boolean} moving 触れる前に紙がめくれていたか、本がずれていたら true（動きを終わらせる前の値。
- *   true の指では、名前を書き始めず、選択肢も選ばない）
+ *   true の指では、名前を書き始めず、選択肢も選ばず、アイテムも取らない）
  * @property {Readonly<TurnPlan> | null} plan 厚みをつかんで決めた、まだ引き始めていない紙。
  *   触れたときに1回だけ決め、引き始めたとき、指を離したとき、指を無視させたときに null にする
  * @property {number} x0 触れた所の横の位置（px）
@@ -54,7 +56,8 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * @property {FingerGrip | null} grip 指しおり、折り目の一覧、説明のメモ、キャラクターシート、文を消す・出す操作を
  *   任せているときの口（ほかは null）
  * @property {CornerGrip | null} corner 角の操作を任せているときの口（ほかは null）
- * @property {ChoiceGrip | null} choice 選択肢の操作を任せているときの口（ほかは null）
+ * @property {ChoiceGrip | ThingGrip | null} aim 離したときに決まる操作（選択肢か、アイテムを取る）を
+ *   任せているときの口（ほかは null）
  */
 
 /**
@@ -73,6 +76,9 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * feel.dragStart を超えて動いたら選ぶのをやめて、ほかの所と同じドラッグにする。ただし、紙か本が動いている間に
  * 触れた指では、選択肢を選ばず、線も出さない。指を置いていないマウスの動きと、キャンバスの外へ出たことも、
  * choiceInput.js に渡す。
+ * 浮かぶアイテム（BookHit.thing）に触れたときは、取る操作を thingInput.js に任せ、選択肢と同じく扱う
+ * （タップにはしないので、文を消していれば消えたまま。feel.dragStart を超えて動いたら取るのをやめて、
+ * ほかの所と同じドラッグにする。紙か本が動いている間に触れた指と、触れたことで文が出た指では、取らない）。
  * 指しおりの操作は fingerInput.js に任せ、離すまでその指では紙も本のずらしも動かさない。
  * - 挟んである指に触れたとき（折り目の一覧と説明のメモの次に優先する）。ただし、本をずらしている間は任せない
  *   （タップは本を元の位置へ戻すだけで、ドラッグは無視する）。
@@ -93,7 +99,7 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * キャラクターシートに触れたとき（BookHit.kind が 'charSheet'）は、charSheetInput.js に任せ、説明のメモと同じく
  * finishMotion を呼ばず、離すまでその指では紙も本のずらしも動かさない。動きを終わらせてから尋ね直した答えが
  * シートのときも、同じ操作に任せる。片面の右のふちや右の厚みに重なる所でも、ほかの操作には届かない。
- * 挟んである指、ページの角、選択肢、折り目の一覧、説明のメモ、キャラクターシートに触れている間は、
+ * 挟んである指、ページの角、選択肢、浮かぶアイテム、折り目の一覧、説明のメモ、キャラクターシートに触れている間は、
  * 端末のメニュー（contextmenu）を出さない。
  * 名前を書くのは nameInput.js に任せる。扉の名前の欄（BookHit.nameField）のタップで書き始める。ただし、
  * 紙か本が動いている間に触れた指では書き始めない。書いている間に触れた指は、書き終えるだけにして、
@@ -122,6 +128,7 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * @param {FingerInput} options.fingerInput 指しおりの操作
  * @param {CornerInput} options.cornerInput 角の操作
  * @param {ChoiceInput} options.choiceInput 選択肢の操作
+ * @param {ThingInput} options.thingInput アイテムを取る操作
  * @param {FoldListInput} options.foldListInput 折り目の一覧の操作
  * @param {FoldNoteInput} options.foldNoteInput 説明のメモの操作
  * @param {CharSheetInput} options.charSheetInput キャラクターシートの操作
@@ -141,7 +148,7 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  */
 export function attachTurnInput({
   canvas, getScene, getTurn, requestDraw, requestPrepare, shift, finishMotion, fingerInput,
-  cornerInput, choiceInput, foldListInput, foldNoteInput, charSheetInput, nameInput, textInput, revealEpilogue,
+  cornerInput, choiceInput, thingInput, foldListInput, foldNoteInput, charSheetInput, nameInput, textInput, revealEpilogue,
   revealText,
 }) {
   /** @type {Finger | null} */
@@ -192,13 +199,13 @@ export function attachTurnInput({
   }
 
   /**
-   * 選択肢の操作を任せていれば、選ぶのをやめる。
+   * 選択肢かアイテムの操作を任せていれば、選ぶ（取る）のをやめる。
    * @param {Finger} active いまの指
    * @returns {void}
    */
-  function leaveChoice(active) {
-    active.choice?.leave();
-    active.choice = null;
+  function leaveAim(active) {
+    active.aim?.leave();
+    active.aim = null;
   }
 
   /**
@@ -211,7 +218,7 @@ export function attachTurnInput({
     if (active.grip) cancelGrip(active.grip);
     active.grip = null;
     leaveCorner(active);
-    leaveChoice(active);
+    leaveAim(active);
     discardPlan(active);
   }
 
@@ -312,7 +319,7 @@ export function attachTurnInput({
   }
 
   /**
-   * 指を使い終える。引いていれば手を離して、紙を倒し始める。指しおり、一覧、メモ、シート、角、選択肢の操作が
+   * 指を使い終える。引いていれば手を離して、紙を倒し始める。指しおり、一覧、メモ、シート、角、選択肢、アイテムの操作が
    * 残っていれば打ち切る。
    * @param {(pull: Pull) => boolean} decide 引いている紙を、めくり終わる側へ倒すなら true を返す
    * @returns {void}
@@ -321,7 +328,7 @@ export function attachTurnInput({
     const { ignored, pull, grip } = finger;
     if (grip) cancelGrip(grip);
     leaveCorner(finger);
-    leaveChoice(finger);
+    leaveAim(finger);
     discardPlan(finger);
     finger = null;
     // 描き直しを頼まないと倒れる動きが進まず、紙が途中で止まる
@@ -360,7 +367,7 @@ export function attachTurnInput({
       pull: null,
       grip: null,
       corner: null,
-      choice: null,
+      aim: null,
     };
   }
 
@@ -411,6 +418,10 @@ export function attachTurnInput({
     const shifted = scene.shift !== null;
     const cornerPage = hit?.corner ?? null;
     const choice = revealed ? null : hit?.choice ?? null;
+    const thing = revealed ? null : hit?.thing ?? null;
+    let aim = null;
+    if (!moving && choice !== null) aim = choiceInput.hold(scene, choice);
+    else if (!moving && thing !== null) aim = thingInput.hold(thing, layout.scale);
     let grip = null;
     if (hit?.kind === 'list') {
       grip = foldListInput.hold(scene, hit);
@@ -436,13 +447,13 @@ export function attachTurnInput({
       pull: null,
       grip,
       corner: cornerPage === null ? null : cornerInput.hold(scene, cornerPage),
-      choice: choice === null || moving ? null : choiceInput.hold(scene, choice),
+      aim,
     };
     if (plan || finger.grip?.plan) requestPrepare();
   }
 
   /**
-   * いまの指が動いた。ドラッグとみなしたら（角と選択肢の操作はやめて）操作を決めて、紙か指しおりの指か一覧かシートを動かす（メモは動かさない）。
+   * いまの指が動いた。ドラッグとみなしたら（角と選択肢とアイテムの操作はやめて）操作を決めて、紙か指しおりの指か一覧かシートを動かす（メモは動かさない）。
    * 指を置いていないマウスの動きは、選択肢の操作に渡す。
    * @param {PointerEvent} event イベント
    * @returns {void}
@@ -457,7 +468,7 @@ export function attachTurnInput({
     const dy = event.offsetY - finger.y0;
     if (!finger.pull && !finger.grip) {
       if (Math.hypot(dx, dy) <= feel.dragStart) return;
-      leaveChoice(finger);
+      leaveAim(finger);
       if (!leaveCorner(finger)) {
         ignore(finger);
         return;
@@ -478,7 +489,7 @@ export function attachTurnInput({
   }
 
   /**
-   * いまの指を離した。指しおり、一覧、メモ、シート、角、選択肢の操作かタップを行い、引いている紙を倒し始める。
+   * いまの指を離した。指しおり、一覧、メモ、シート、角、選択肢、アイテムの操作かタップを行い、引いている紙を倒し始める。
    * マウスは、離した位置を選択肢の操作に渡す。
    * @param {PointerEvent} event イベント
    * @returns {void}
@@ -497,9 +508,9 @@ export function attachTurnInput({
     } else if (finger.corner) {
       finger.corner.release(moved, seconds);
       finger.corner = null;
-    } else if (finger.choice) {
-      finger.choice.release(moved);
-      finger.choice = null;
+    } else if (finger.aim) {
+      finger.aim.release(moved);
+      finger.aim = null;
     } else if (!finger.ignored && !finger.pull && moved <= feel.dragStart) {
       tap(finger);
     }
@@ -537,7 +548,7 @@ export function attachTurnInput({
   }
 
   /**
-   * 挟んである指、ページの角、選択肢、折り目の一覧、説明のメモ、シートに触れている間は、長押しで端末のメニューを
+   * 挟んである指、ページの角、選択肢、浮かぶアイテム、折り目の一覧、説明のメモ、シートに触れている間は、長押しで端末のメニューを
    * 出さない。
    * @param {Event} event contextmenu のイベント
    * @returns {void}
@@ -545,7 +556,8 @@ export function attachTurnInput({
   function suppressMenu(event) {
     const hit = finger?.hit;
     const held = hit?.kind === 'finger' || hit?.kind === 'list' || hit?.kind === 'note' || hit?.kind === 'charSheet'
-      || (hit?.corner ?? null) !== null || (hit?.choice ?? null) !== null;
+      || (hit?.corner ?? null) !== null || (hit?.choice ?? null) !== null
+      || (hit?.thing ?? null) !== null;
     if (held) event.preventDefault();
   }
 

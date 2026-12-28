@@ -17,6 +17,8 @@ import { openFaces } from '../view/itemFace.js';
 const BLOCKED = Object.freeze([
   // 指を挟み始められる所
   (hit) => Boolean(hit.entry),
+  // 浮かぶアイテムの上
+  (hit) => Boolean(hit.thing),
 ]);
 
 /**

@@ -1,10 +1,11 @@
 /**
  * @file 画面全体（机、本の下の影、本の厚み、各ページ、途中の文の出方と巻末の一言、ページの角、選択肢の薄い線、
- * 指しおりの指、浮かんだアイテム、浮いている紙、キャラシート、説明のメモ、折り目の一覧）を1枚のキャンバスに組み立てて描く。
+ * 指しおりの指、浮かんだアイテム、浮いている紙、キャラシート、取られて動くアイテム、説明のメモ、折り目の一覧）を1枚のキャンバスに組み立てて描く。
  */
 
 import { PAGE_KIND } from '../core/pageKind.js';
 import { bookPose } from './bookPose.js';
+import { charSheetDrop, charSheetPlace } from './charSheetPlace.js';
 import { createCharSheetView } from './charSheetView.js';
 import { drawChoiceMark } from './choiceMarkView.js';
 import { cornerAnchor, cornerSize } from './cornerPlace.js';
@@ -121,6 +122,8 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
  * @property {Readonly<{ id: string, taken: ReadonlyArray<string>, amount: number, lift: number }> | null} [things]
  *   浮かんでいるアイテム。id は開いている項目、taken はその項目で取ったアイテムの名前、amount は浮かび上がった
  *   度合い（0〜1）、lift は紙からの高さ（mm）。省くか null なら、浮かんでいない
+ * @property {ReadonlyArray<Readonly<import('./thingFlight.js').ActiveFlight>>} [flights] 取られてシートへ動く途中の
+ *   アイテム（ThingFlight の flights）。省くか空なら、描かない
  */
 
 /**
@@ -143,6 +146,21 @@ export function createScreenView(canvas) {
   const textFadeView = createTextFadeView();
   const charSheetView = createCharSheetView();
   const thingView = createThingView();
+
+  /**
+   * 取られて動く途中のアイテムを描く。届く所は毎コマ求めるので、シートが動いていても届く。
+   * @param {Scene} scene 描くもの
+   * @returns {void}
+   */
+  function drawThingFlights({ layout, grid, charSheet, flights }) {
+    if (!flights || flights.length === 0) return;
+    let to = null;
+    if (charSheet) {
+      const { statCount, amount, rise } = charSheet;
+      to = charSheetDrop(charSheetPlace(layout, { grid, statCount, amount, rise }), amount);
+    }
+    thingView.drawFlights(ctx, { layout, flights, to });
+  }
 
   /**
    * 指を描く。指の位置は CSS ピクセルなので、その座標にして描き、ctx の状態は元に戻す。
@@ -247,7 +265,7 @@ export function createScreenView(canvas) {
      * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、途中の文の出方、
      * 浮かび上がる途中の巻末の一言、それらの角、選択肢の薄い線、寝ている紙に挟んだ指、浮かんでいるアイテム
      * （紙が浮いている間は描かない）、浮いている紙（BookPose の leaves の順に、紙ごとの影、紙、その紙の表に乗っている指）、
-     * キャラシート、説明のメモ、折り目の一覧。
+     * キャラシート、取られて動く途中のアイテム、説明のメモ、折り目の一覧。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
      * @returns {boolean} 作りきれない画像か、絵の加工を待つ画像を、小さい絵か代わりの姿か無地で代えたら true
      *   （次のコマで描き直す。姿が HEADING のページの絵を待つ間も true）
@@ -325,7 +343,7 @@ export function createScreenView(canvas) {
         drawFingers(pose.fingers, leaf.first, dpr);
       });
       ctx.restore();
-      // シート、メモ、一覧は本の上に出るので、最後に、この順に描く。本のずらしに合わせないため、ずらす前の配置を渡す
+      // シート、動くアイテム、メモ、一覧は本の上に出るので、最後に、この順に描く。本のずらしに合わせないため、ずらす前の配置を渡す
       if (scene.charSheet) {
         charSheetView.draw(ctx, {
           layout,
@@ -335,6 +353,8 @@ export function createScreenView(canvas) {
           nameFontLoaded: scene.nameFontLoaded,
         });
       }
+      // シートに届く所を見せるため、シートより手前に描く
+      drawThingFlights(scene);
       if (scene.note) drawFoldNote(ctx, { layout, note: scene.note });
       if (scene.list) drawFoldList(ctx, { layout, list: scene.list, pageCount: book.pageCount });
       return taken.lacking;

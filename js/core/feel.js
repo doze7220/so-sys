@@ -127,6 +127,7 @@ export const FEEL_ITEMS = Object.freeze([
   // ・触れられる範囲の余白（box ×（1 − pictureRate）÷ 2 ＝ 約1.17mm）を超えない（超えると、絵が範囲からはみ出す）。
   { key: 'thingSway', label: '浮かんだアイテムが上下する大きさ（0で止まる）', unit: 'mm', initial: 0.6, min: 0, max: 1, step: 0.1 },
   { key: 'thingSwayTime', label: '浮かんだアイテムが1回上下する秒数', unit: '秒', initial: 3, min: 1, max: 8, step: 0.5 },
+  { key: 'thingFly', label: '取ったアイテムが、シートに届くまでの秒数', unit: '秒', initial: 0.5, min: 0.1, max: 2, step: 0.05 },
 ].map((item) => Object.freeze(item)));
 
 /** いまの値の置き場。書き換えるのは setFeel と resetFeel だけ。 */

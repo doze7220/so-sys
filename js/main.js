@@ -27,6 +27,7 @@ import { createFoldListInput } from './input/foldListInput.js';
 import { createFoldNoteInput } from './input/foldNoteInput.js';
 import { createNameInput } from './input/nameInput.js';
 import { createTextInput } from './input/textInput.js';
+import { createThingInput } from './input/thingInput.js';
 import { attachTurnInput } from './input/turnInput.js';
 import { loadBookFont } from './view/bookFont.js';
 import { createBookShift } from './view/bookShift.js';
@@ -45,6 +46,7 @@ import { loadNameFont } from './view/nameFont.js';
 import { createScreenHold } from './view/screenHold.js';
 import { createScreenView } from './view/screenView.js';
 import { createTextFade } from './view/textFade.js';
+import { createThingFlight } from './view/thingFlight.js';
 import { createThingFloat } from './view/thingFloat.js';
 
 /**
@@ -129,6 +131,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
   const charSheetSlide = createCharSheetSlide();
   const charSheetWriting = createCharSheetWriting();
   const thingFloat = createThingFloat();
+  const thingFlight = createThingFlight();
   /** いまのコマで続いている動きが、アイテムの浮かぶ動きだけなら true */
   let drifting = false;
 
@@ -153,7 +156,8 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
       statCount: stats.length,
       stats,
       owner: current.owner,
-      belongings,
+      // 取ったアイテムは、シートに届くまで書かない
+      belongings: thingFlight.shownBelongings(belongings),
       ...charSheetWriting.active,
       face: 'front',
       body: 'belongings',
@@ -208,6 +212,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     plan: turn?.riffling ?? input.getPlan() ?? nameInput.plan ?? choiceInput.plan,
     charSheet: charSheetScene(),
     things: thingScene(),
+    flights: thingFlight.flights,
   });
 
   /**
@@ -377,7 +382,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
   }
 
   /**
-   * 紙と本と指と角と折り目の一覧と説明のメモと巻末の一言と文の出方とアイテムとキャラシートの動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
+   * 紙と本と指と角と折り目の一覧と説明のメモと巻末の一言と文の出方と浮かぶアイテムと取ったアイテムとキャラシートの動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
    * （めくり終えた紙の位置は、ずらしていないときの位置と同じなので、絵は飛ばない）。
    * @param {number} dt 進める秒数
    * @returns {boolean} 紙か本か指か角か一覧かメモか一言か文かアイテムかシートのどれかが、まだ動くなら true
@@ -412,9 +417,12 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     const settled = Boolean(turn) && !turn.active && textFade.textShown;
     charSheetInput.attend({ visible: isCharSheetVisible(), turnId: frameTurnId, settled });
     const penning = charSheetWriting.advance(dt);
+    // 届いたコマから顔を出し始めるように、シートの出入りを進める前に、この順で呼ぶ
+    const taking = thingFlight.advance(dt);
+    thingInput.attend();
     const sheeting = charSheetSlide.advance(dt);
     const busy = turning || shifting || sliding || peeking || cornering || listing || noting || rising || fading
-      || penning || sheeting;
+      || penning || taking || sheeting;
     // 止まった紙面で、マウスの下の選択肢を調べ直す（アイテムが浮かんでいる間も、紙面は止まっている）
     if (!busy) choiceInput.refresh();
     drifting = !busy && floating;
@@ -477,6 +485,19 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     getSheet: () => charSheet,
     requestDraw: loop.request,
     wait: loop.wait,
+  });
+
+  const thingInput = createThingInput({
+    // 記憶とシートが変わると、それぞれの onChange がその場で記録に書く
+    take: (id, name) => {
+      const taken = charSheet.take(id, name, () => memory.take(id));
+      if (taken) reportMemory();
+      return taken;
+    },
+    float: thingFloat,
+    flight: thingFlight,
+    slide: charSheetSlide,
+    requestDraw: loop.request,
   });
 
   const cornerInput = createCornerInput({
@@ -553,6 +574,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     fingerInput,
     cornerInput,
     choiceInput,
+    thingInput,
     foldListInput,
     foldNoteInput,
     charSheetInput,
@@ -662,6 +684,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     epilogue.reset(nextMemory.snapshot.epilogue);
     textFade.reset();
     thingFloat.reset();
+    thingFlight.reset();
     fingers = createBookFingers(book);
     turn = createPageTurn(book, fingers, createFreshRng());
     reportMemory();

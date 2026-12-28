@@ -1,5 +1,5 @@
 /**
- * @file キャラクターシートの画面の位置と大きさと、触れた所がシートのどこかを決める（描画はしない）。
+ * @file キャラクターシートの画面の位置と大きさと、取ったアイテムが届く所と、触れた所がシートのどこかを決める（描画はしない）。
  */
 
 import { CHAR_SHEET_BODY } from '../core/charSheetSpec.js';
@@ -175,6 +175,33 @@ export function charSheetPlace(layout, { grid, statCount, amount, rise = 0 }) {
     floor,
     travel,
   };
+}
+
+/**
+ * 取ったアイテムがシートに届く所を求める。しまってあるときは名前の行の中央、出ているときは持ち物の欄の中央で、
+ * その間は amount で混ぜる。
+ * @param {CharSheetPlace} place charSheetPlace の結果
+ * @param {number} amount 出た度合い（0 より小さければ 0、1 より大きければ 1 とする）
+ * @returns {{ x: number, y: number }} 画面の位置（CSS ピクセル）
+ */
+export function charSheetDrop(place, amount) {
+  const { paper, unit } = place;
+  const { nameRow, body } = charSheetParts('front', place);
+  const rate = Math.min(1, Math.max(0, amount));
+
+  /**
+   * 紙の中の範囲の中央を、画面の位置にする。
+   * @param {{ x: number, y: number, width: number, height: number }} rect 紙の中の範囲
+   * @returns {{ x: number, y: number }} 画面の位置
+   */
+  const center = ({ x, y, width, height }) => ({
+    x: paper.x + (x + width / 2) * unit,
+    y: paper.y + (y + height / 2) * unit,
+  });
+
+  const rest = center(nameRow.rect);
+  const out = center(body.area);
+  return { x: mix(rest.x, out.x, rate), y: mix(rest.y, out.y, rate) };
 }
 
 /**
