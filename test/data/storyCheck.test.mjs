@@ -501,3 +501,132 @@ test('欄と持ち物の名前の、書体にない字は間違いになる', ()
     [['error', 10], ['error', 30]],
   );
 });
+
+/**
+ * アイテムと使うの欄を持つ項目と、持ち物を持つ、項目が2つの作り物の文章を検査する。
+ * 項目 a の ■ は3行目、項目 b の ■ は40行目。
+ * @param {object} [parts] 差し替える部分
+ * @param {object} [parts.item] 項目 a の欄
+ * @param {boolean} [parts.sheet] 初めの持ち物を持つか
+ * @param {(ch: string) => boolean} [parts.hasGlyph] 書体に字があるかを返す関数
+ * @returns {object[]} 知らせの並び
+ */
+function checkThings({ item = {}, sheet = true, hasGlyph = hasAll } = {}) {
+  const items = [
+    makeItem('a', 3, { page: { number: 1, line: 3 }, choices: [{ to: 'b', text: null, line: 30 }], ...item }),
+    makeItem('b', 40),
+  ];
+  const story = { title: null, id: null, items, ...(sheet && { belongings: [{ text: '縄', line: 1 }] }) };
+  // 絵は、アイテムがあるときだけ渡す（使わない絵の注意を出さないため）。
+  return checkStory(story, hasGlyph, item.things === undefined ? [] : ['key']);
+}
+
+/**
+ * アイテムの欄1つを作る。
+ * @param {string} name 名前
+ * @param {number} line 行
+ * @returns {object} アイテムの欄
+ */
+function thing(name, line) {
+  return { name, picture: 'key', line };
+}
+
+/**
+ * 項目 a の知らせを作る。
+ * @param {number} line 行
+ * @param {string} message 知らせの文
+ * @param {string} [level] 重さ
+ * @returns {object} 知らせ
+ */
+function atA(line, message, level = 'error') {
+  return { level, line, item: { id: 'a', heading: '見出し3' }, message };
+}
+
+test('正しいアイテムと使うの欄は、知らせがない。持ち物は、アイテムか初めの持ち物で手に入る', () => {
+  assert.deepEqual(checkThings({
+    item: {
+      things: [thing('あ'.repeat(12), 5)],
+      uses: [{ to: 'b', name: 'あ'.repeat(12), line: 6 }, { to: 'b', name: '縄', line: 7 }],
+    },
+  }), []);
+});
+
+test('アイテムの絵がないのは、アイテムの欄の行の間違い', () => {
+  assert.deepEqual(
+    checkThings({ item: { things: [{ name: '鍵', picture: 'ghost', line: 5 }] } })
+      .filter((problem) => problem.level === 'error'),
+    [atA(5, '絵「ghost」がない')],
+  );
+});
+
+test('アイテムの名前は、長すぎる、同じ項目に2つ、書体にない字が、間違いになる', () => {
+  assert.deepEqual(
+    checkThings({ item: { things: [thing('あ'.repeat(13), 5)] } }),
+    [atA(5, `アイテムの名前「${'あ'.repeat(13)}」が長すぎる（12字まで）`)],
+  );
+  assert.deepEqual(
+    checkThings({ item: { things: [thing('鍵', 5), thing('鍵', 6)] } }),
+    [atA(6, 'アイテム「鍵」が2つある')],
+  );
+  assert.deepEqual(
+    checkThings({ item: { things: [thing('é', 5)] }, hasGlyph: lacking('é') }),
+    [atA(5, '書体にない文字「é」（U+00E9）')],
+  );
+});
+
+test('使うの行き先の選択肢がないか、2つ以上あるのは間違い', () => {
+  assert.deepEqual(
+    checkThings({ item: { uses: [{ to: 'c', name: '縄', line: 5 }] } }),
+    [atA(5, '行き先が「c」の選択肢が、この項目にない')],
+  );
+  assert.deepEqual(
+    checkThings({
+      item: {
+        choices: [{ to: 'b', text: '一', line: 30 }, { to: 'b', text: '二', line: 31 }],
+        uses: [{ to: 'b', name: '縄', line: 5 }],
+      },
+    }),
+    [atA(5, '行き先が「b」の選択肢が2つあって、どれか決められない')],
+  );
+});
+
+test('使うの同じ組が1つの項目に2つあるのと、手に入らない持ち物は、間違い', () => {
+  assert.deepEqual(
+    checkThings({ item: { uses: [{ to: 'b', name: '縄', line: 5 }, { to: 'b', name: '縄', line: 6 }] } }),
+    [atA(6, '欄「使う」の「b、縄」が2つある')],
+  );
+  assert.deepEqual(
+    checkThings({ item: { uses: [{ to: 'b', name: '鍵', line: 5 }] } }),
+    [atA(5, '持ち物「鍵」が、本のどこでも手に入らない')],
+  );
+});
+
+test('数字も持ち物もない本のアイテムと使うは、最初の欄の行の間違いを1件だけ', () => {
+  assert.deepEqual(
+    checkThings({
+      sheet: false,
+      item: { things: [thing('鍵', 6), thing('縄', 7)], uses: [{ to: 'b', name: '鍵', line: 5 }] },
+    }),
+    [atA(5, '欄「数字」も「持ち物」もない本には、欄「アイテム」と「使う」を書けない')],
+  );
+  assert.deepEqual(checkThings({ sheet: false }), []);
+});
+
+test('アイテムのある項目は、10行は注意なし、11行は ■ の行の注意。アイテムがなければ知らせない', () => {
+  const things = [thing('鍵', 5)];
+  assert.deepEqual(checkThings({ item: { things, choices: [], paragraphs: paragraphs(9) } }), []);
+  assert.deepEqual(
+    checkThings({ item: { things, choices: [], paragraphs: paragraphs(10) } }),
+    [atA(3, 'アイテムのある項目が10行を超えている（11行）', 'warning')],
+  );
+  assert.deepEqual(checkThings({ item: { choices: [], paragraphs: paragraphs(10) } }), []);
+});
+
+test('1つの項目のアイテムは、4つは注意なし、5つは ■ の行の注意', () => {
+  const things = ['一', '二', '三', '四', '五'].map((name, i) => thing(name, 5 + i));
+  assert.deepEqual(checkThings({ item: { things: things.slice(0, 4) } }), []);
+  assert.deepEqual(
+    checkThings({ item: { things } }),
+    [atA(3, 'アイテムが多すぎる（4つまで。いまは 5つ）', 'warning')],
+  );
+});

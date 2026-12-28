@@ -4,14 +4,14 @@
 
 import { checkPictures } from './pictureFormat.js';
 import { isPlainObject } from './plainObject.js';
-import { bookDataOf } from './storyBook.js';
+import { bookDataOf, usedPictureNames } from './storyBook.js';
 import { checkStory } from './storyCheck.js';
 import { readStory } from './storyText.js';
 
 /**
  * 文章と絵のデータを、本のファイル（book.json）の中身にする。読む、検査する、変換するを、この順に呼ぶ。
  * 注意だけなら作り、間違いが1つでもあれば作らない。同じ文章と絵からは、同じ文字列ができる。
- * 本のデータの pictures には、項目が使う絵だけを、絵のファイルの順に入れる（1つもなければ pictures を書かない）。
+ * 本のデータの pictures には、項目が使う絵（アイテムの絵を含む）だけを、絵のファイルの順に入れる（1つもなければ pictures を書かない）。
  * @param {string} text 文章のファイルの中身
  * @param {(ch: string) => boolean} hasGlyph 1字を受け取り、本の書体に字があるかを返す関数
  * @param {unknown} [art] 絵のファイル（art.json）を JSON として読んだ値（ファイルがなければ null）
@@ -33,7 +33,7 @@ export function compileStory(text, hasGlyph, art = null) {
   if (problems.some(isError)) {
     return { json: null, problems };
   }
-  const used = new Set(story.items.map((item) => item.picture?.name));
+  const used = usedPictureNames(story.items);
   const pictures = Object.entries(checked.pictures).filter(([name]) => used.has(name));
   return { json: jsonOf(bookDataOf(story), pictures), problems };
 }

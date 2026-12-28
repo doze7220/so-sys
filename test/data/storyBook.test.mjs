@@ -146,3 +146,40 @@ test('持ち物だけの本の sheet は stats を持たず、どちらもない
   assert.equal(Object.hasOwn(bookDataOf(base), 'sheet'), false);
   assert.equal(Object.hasOwn(itemOf(STORY_ITEM), 'changes'), false);
 });
+
+test('アイテムは行の番号を除いて項目に入り、使うの持ち物は行き先の合う選択肢に付く', () => {
+  const storyItem = {
+    ...STORY_ITEM,
+    things: [{ name: '小さな鍵', picture: 'key', line: 14 }],
+    uses: [
+      { to: 'yard', name: '小さな鍵', line: 15 },
+      { to: 'road', name: '縄', line: 16 },
+      { to: 'road', name: '小さな鍵', line: 17 },
+    ],
+  };
+  const item = itemOf(storyItem);
+  assert.deepStrictEqual(item.things, [{ name: '小さな鍵', picture: 'key' }]);
+  assert.deepStrictEqual(item.choices, [
+    { to: 'yard', text: '中へ入る', uses: ['小さな鍵'] },
+    { to: 'road', text: null, uses: ['縄', '小さな鍵'] },
+    { to: '巻末', text: '本を閉じる' },
+  ]);
+  const data = bookDataOf({ title: { text: '試し', line: 1 }, id: { text: 'trial', line: 2 }, items: [storyItem] });
+  assert.deepStrictEqual(data.items[0].things, [{ name: '小さな鍵', picture: 'key' }]);
+  assert.deepStrictEqual(data.items[0].choices, [
+    { to: 'yard', text: '中へ入る', uses: ['小さな鍵'] },
+    { to: 'road', uses: ['縄', '小さな鍵'] },
+    { to: '巻末', text: '本を閉じる' },
+  ]);
+});
+
+test('行き先の合う選択肢が1つでない使うは、どの選択肢にも付かない', () => {
+  const choices = [{ to: 'a', text: '一', line: 3 }, { to: 'a', text: '二', line: 4 }];
+  const item = itemOf({
+    ...STORY_ITEM,
+    choices,
+    uses: [{ to: 'a', name: '縄', line: 2 }, { to: 'b', name: '縄', line: 5 }],
+  });
+  assert.deepStrictEqual(item.choices, [{ to: 'a', text: '一' }, { to: 'a', text: '二' }]);
+  assert.equal(Object.hasOwn(item, 'things'), false);
+});

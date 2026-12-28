@@ -559,3 +559,35 @@ test('書き直しの欄の、値の数・符号・範囲の間違いは、値�
     assert.equal(Object.hasOwn(story.items[0], 'changes'), false, value);
   }
 });
+
+test('アイテムと使うの欄を読み分ける。2つは同じ所に何行でも書け、書かない項目は持たない', () => {
+  const { story, problems } = readStory(makeText(
+    '■ porch',
+    'アイテム：小さな鍵、key',
+    'アイテム : 縄 , rope',
+    '使う：store、小さな鍵',
+    '使う：yard，縄',
+    '■ yard',
+  ));
+  assert.deepEqual(problems, []);
+  assert.deepEqual(story.items[0].things, [
+    { name: '小さな鍵', picture: 'key', line: 4 },
+    { name: '縄', picture: 'rope', line: 5 },
+  ]);
+  assert.deepEqual(story.items[0].uses, [
+    { to: 'store', name: '小さな鍵', line: 6 },
+    { to: 'yard', name: '縄', line: 7 },
+  ]);
+  assert.equal(Object.hasOwn(story.items[1], 'things'), false);
+  assert.equal(Object.hasOwn(story.items[1], 'uses'), false);
+});
+
+test('アイテムと使うの欄は、値が2つでないか、どちらかが空なら間違いで、値を入れない', () => {
+  const place = { id: 'porch', heading: '' };
+  for (const [name, key] of [['アイテム', 'things'], ['使う', 'uses']]) {
+    for (const value of ['a', 'a、b、c', '、b', 'a、']) {
+      const story = assertOneError(makeText('■ porch', `${name}：${value}`), 4, place, new RegExp(`欄「${name}」.*2つではない`));
+      assert.equal(Object.hasOwn(story.items[0], key), false, value);
+    }
+  }
+});

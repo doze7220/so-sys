@@ -53,6 +53,8 @@ import { ENDING, EPILOGUE, MARK } from './itemFormat.js';
  * @property {StoryChoice[]} choices 選択肢の並び
  * @property {string[]} marks 印の並び（MARK の値。同じ印は1つ）
  * @property {WrittenChange[]} [changes] 数字の書き直し（書いた順。1つもない項目は持たない）
+ * @property {WrittenThing[]} [things] 浮かぶアイテム（書いた順。1つもない項目は持たない）
+ * @property {WrittenUse[]} [uses] 選択肢の要る持ち物（書いた順。1つもない項目は持たない）
  */
 
 /**
@@ -67,6 +69,22 @@ import { ENDING, EPILOGUE, MARK } from './itemFormat.js';
  * @typedef {object} WrittenChange
  * @property {string} stat 欄の名前（本にある欄かは storyCheck.js が調べる）
  * @property {number} by 増減（0でない整数で、大きさは STAT_MAX 以下）
+ * @property {number} line 1から数えた行
+ */
+
+/**
+ * 読み分けた、アイテム1つ。
+ * @typedef {object} WrittenThing
+ * @property {string} name 持ち物に書き足される名前（長さと重なりは storyCheck.js が調べる）
+ * @property {string} picture 絵の名前（その名前の絵があるかは storyCheck.js が調べる）
+ * @property {number} line 1から数えた行
+ */
+
+/**
+ * 読み分けた、選択肢の要る持ち物1つ。
+ * @typedef {object} WrittenUse
+ * @property {string} to 持ち物が要る選択肢の行き先（その項目の選択肢にあるかは storyCheck.js が調べる）
+ * @property {string} name 要る持ち物の名前
  * @property {number} line 1から数えた行
  */
 
@@ -122,10 +140,12 @@ const ITEM_FIELDS = new Map([
   ['ページ', setPage],
   ['絵', setPicture],
   ['書き直し', addChange],
+  ['アイテム', addThing],
+  ['使う', addUse],
 ]);
 
 /** 同じ所に何行でも書ける欄の名前。ほかの欄は、同じ所に1つだけ。 */
-const REPEATABLE_FIELDS = new Set(['数字', '持ち物', '書き直し']);
+const REPEATABLE_FIELDS = new Set(['数字', '持ち物', '書き直し', 'アイテム', '使う']);
 
 /** 1つの欄に並べる値の区切り。 */
 const VALUE_SEPARATOR = /[、,，]/u;
@@ -486,6 +506,41 @@ function addChange(item, value) {
     return [`欄「書き直し」の増減「${amount}」が、+ か - を付けた、1以上 ${STAT_MAX} 以下の整数ではない`];
   }
   item.changes = [...(item.changes ?? []), { stat, by, line: value.line }];
+  return [];
+}
+
+/**
+ * アイテムの欄の値（名前、絵の名前）を分けて、項目に足す。
+ * @type {FieldSetter}
+ * @param {StoryItem} item アイテムを足す項目
+ * @param {Written} value 欄の値と行
+ * @returns {string[]} 間違いの文の並び。間違いがあれば、アイテムを足さない
+ */
+function addThing(item, value) {
+  const parts = splitValues(value.text);
+  if (parts.length !== 2 || parts.includes('')) {
+    return [`欄「アイテム」の値「${value.text}」が、「名前、絵の名前」の2つではない`];
+  }
+  const [name, picture] = parts;
+  item.things = [...(item.things ?? []), { name, picture, line: value.line }];
+  return [];
+}
+
+/**
+ * 使うの欄の値（行き先、持ち物の名前）を分けて、項目に足す。
+ * 選択肢より前に書く欄なので、ここでは選択肢に付けない（付けるのは storyBook.js の itemOf）。
+ * @type {FieldSetter}
+ * @param {StoryItem} item 要る持ち物を足す項目
+ * @param {Written} value 欄の値と行
+ * @returns {string[]} 間違いの文の並び。間違いがあれば、足さない
+ */
+function addUse(item, value) {
+  const parts = splitValues(value.text);
+  if (parts.length !== 2 || parts.includes('')) {
+    return [`欄「使う」の値「${value.text}」が、「行き先、持ち物の名前」の2つではない`];
+  }
+  const [to, name] = parts;
+  item.uses = [...(item.uses ?? []), { to, name, line: value.line }];
   return [];
 }
 

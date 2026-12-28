@@ -4,9 +4,10 @@
 
 import { BELONGING_NAME_MAX, STAT_COUNT_MAX, STAT_NAME_MAX } from '../core/charSheetSpec.js';
 import { PAGE_GRID } from '../core/pageSpec.js';
+import { THING_COUNT_MAX, THING_LINES_MAX } from '../core/thingSpec.js';
 import { ENDING, EPILOGUE, MARK } from './itemFormat.js';
 import { headingRoom, layoutEpilogue, layoutItem, longestNumberLength } from './itemLayout.js';
-import { itemOf } from './storyBook.js';
+import { itemOf, usedPictureNames } from './storyBook.js';
 import { EPILOGUE_FIELDS } from './storyText.js';
 
 /** 書体にない字の代わりに使う字。 */
@@ -43,6 +44,10 @@ export function checkStory(story, hasGlyph, pictureNames = []) {
     ...findBadStats(story.stats ?? []),
     ...findLongBelongings(story.belongings ?? []),
     ...findBadChanges(story),
+    ...findBadThings(story.items),
+    ...findBadUses(story.items, story.belongings ?? []),
+    ...findThingsWithoutSheet(story),
+    ...findCrowdedThings(story.items),
   ];
 }
 
@@ -186,7 +191,7 @@ function findBadPages(items) {
 }
 
 /**
- * 題名、持ち主の欄、巻末の一言、数字の欄の名前、持ち物の名前、見出し、段落、選択肢の文から、
+ * 題名、持ち主の欄、巻末の一言、数字の欄の名前、持ち物の名前、アイテムの名前、見出し、段落、選択肢の文から、
  * 書体に字がない文字を見つける。シートの名前も、本の書体で調べる（鉛筆の書体にない字は、本の書体で出るため）。
  * @param {import('./storyText.js').Story} story 読み分けた文章
  * @param {(ch: string) => boolean} hasGlyph 本の書体に字があるかを返す関数
@@ -234,6 +239,9 @@ function findMissingGlyphs(story, hasGlyph) {
       if (text !== null) {
         check(text, line, item);
       }
+    }
+    for (const { name, line } of item.things ?? []) {
+      check(name, line, item);
     }
   }
   return problems;
@@ -359,15 +367,25 @@ function findUnusedEpilogue(story) {
 }
 
 /**
- * ない絵の名前を書いた項目を見つける。絵の欄のない項目は知らせない。
+ * ない絵の名前を書いた、絵の欄とアイテムの欄を見つける。絵の欄のない項目は知らせない。
  * @param {import('./storyText.js').StoryItem[]} items 項目の並び
  * @param {Set<string>} names 絵のファイルにある絵の名前
- * @returns {import('./storyText.js').Problem[]} 絵の欄の行の間違いの並び
+ * @returns {import('./storyText.js').Problem[]} その欄の行の間違いの並び
  */
 function findMissingPictures(items, names) {
-  return items
-    .filter((item) => item.picture !== undefined && !names.has(item.picture.name))
-    .map((item) => makeProblem('error', item.picture.line, item, `絵「${item.picture.name}」がない`));
+  const problems = [];
+  for (const item of items) {
+    const written = [
+      ...(item.picture === undefined ? [] : [item.picture]),
+      ...(item.things ?? []).map(({ picture, line }) => ({ name: picture, line })),
+    ];
+    for (const { name, line } of written) {
+      if (!names.has(name)) {
+        problems.push(makeProblem('error', line, item, `絵「${name}」がない`));
+      }
+    }
+  }
+  return problems;
 }
 
 /**
@@ -377,7 +395,7 @@ function findMissingPictures(items, names) {
  * @returns {import('./storyText.js').Problem[]} 行のない、絵の名前を持つ注意の並び
  */
 function findUnusedPictures(items, names) {
-  const used = new Set(items.map((item) => item.picture?.name));
+  const used = usedPictureNames(items);
   return [...names]
     .filter((name) => !used.has(name))
     .map((name) => ({
@@ -454,6 +472,132 @@ function findBadChanges(story) {
         problems.push(makeProblem('error', line, item, `欄「${stat}」の書き直しが2つある`));
       }
       written.add(stat);
+    }
+  }
+  return problems;
+}
+
+/**
+ * アイテムの名前の間違いを見つける。長すぎる名前と、1つの項目の中の同じ名前の2つ目からの2つ。
+ * @param {import('./storyText.js').StoryItem[]} items 項目の並び
+ * @returns {import('./storyText.js').Problem[]} アイテムの欄の行の間違いの並び
+ */
+function findBadThings(items) {
+  const problems = [];
+  for (const item of items) {
+    const written = new Set();
+    for (const { name, line } of item.things ?? []) {
+      if (Array.from(name).length > BELONGING_NAME_MAX) {
+        problems.push(makeProblem(
+          'error',
+          line,
+          item,
+          `アイテムの名前「${name}」が長すぎる（${BELONGING_NAME_MAX}字まで）`,
+        ));
+      }
+      if (written.has(name)) {
+        problems.push(makeProblem('error', line, item, `アイテム「${name}」が2つある`));
+      }
+      written.add(name);
+    }
+  }
+  return problems;
+}
+
+/**
+ * 使うの欄の間違いを見つける。行き先の選択肢がないか2つ以上ある、1つの項目の同じ組の2つ目から、
+ * 持ち物が本のどこでも手に入らない（どのアイテムにも、初めの持ち物にもない）の3つ。
+ * @param {import('./storyText.js').StoryItem[]} items 項目の並び
+ * @param {import('./storyText.js').Written[]} belongings 初めの持ち物の名前の並び
+ * @returns {import('./storyText.js').Problem[]} 使うの欄の行の間違いの並び
+ */
+function findBadUses(items, belongings) {
+  const obtainable = new Set([
+    ...belongings.map(({ text }) => text),
+    ...items.flatMap((item) => (item.things ?? []).map(({ name }) => name)),
+  ]);
+  const problems = [];
+  for (const item of items) {
+    const written = new Set();
+    for (const { to, name, line } of item.uses ?? []) {
+      const count = item.choices.filter((choice) => choice.to === to).length;
+      if (count === 0) {
+        problems.push(makeProblem('error', line, item, `行き先が「${to}」の選択肢が、この項目にない`));
+      } else if (count > 1) {
+        problems.push(makeProblem(
+          'error',
+          line,
+          item,
+          `行き先が「${to}」の選択肢が${count}つあって、どれか決められない`,
+        ));
+      }
+      // 欄の値は区切りの字で分けてあるので、'、' でつなげば組が重ならない。
+      const pair = `${to}、${name}`;
+      if (written.has(pair)) {
+        problems.push(makeProblem('error', line, item, `欄「使う」の「${pair}」が2つある`));
+      }
+      written.add(pair);
+      if (!obtainable.has(name)) {
+        problems.push(makeProblem('error', line, item, `持ち物「${name}」が、本のどこでも手に入らない`));
+      }
+    }
+  }
+  return problems;
+}
+
+/**
+ * 数字の欄も持ち物もない文章の、アイテムと使うの欄を見つける（書き足す先がないため）。
+ * @param {import('./storyText.js').Story} story 読み分けた文章
+ * @returns {import('./storyText.js').Problem[]} 最初の欄の行の間違いの並び（0件か1件）
+ */
+function findThingsWithoutSheet(story) {
+  if (story.stats !== undefined || story.belongings !== undefined) {
+    return [];
+  }
+  const [first] = story.items
+    .flatMap((item) => [...(item.things ?? []), ...(item.uses ?? [])].map(({ line }) => ({ item, line })))
+    .sort((a, b) => a.line - b.line);
+  if (first === undefined) {
+    return [];
+  }
+  return [makeProblem(
+    'error',
+    first.line,
+    first.item,
+    '欄「数字」も「持ち物」もない本には、欄「アイテム」と「使う」を書けない',
+  )];
+}
+
+/**
+ * アイテムが浮かぶ場所の足りない項目を見つける。行の多すぎる項目と、アイテムの多すぎる項目の2つ。
+ * アイテムのない項目は調べない。行の数は itemLayout.js の layoutItem で数える。
+ * @param {import('./storyText.js').StoryItem[]} items 項目の並び
+ * @returns {import('./storyText.js').Problem[]} ■ の行の注意の並び
+ */
+function findCrowdedThings(items) {
+  // 行の数は番号で変わらないので、番号はどれも 1 にする。
+  const numbering = { numberOf: numberOne, numberLength: longestNumberLength(items.length) };
+  const problems = [];
+  for (const item of items) {
+    if (item.things === undefined) {
+      continue;
+    }
+    const lines = layoutItem(itemOf(item), numbering).lines.length;
+    if (lines > THING_LINES_MAX) {
+      problems.push(makeProblem(
+        'warning',
+        item.line,
+        item,
+        `アイテムのある項目が${THING_LINES_MAX}行を超えている（${lines}行）`,
+      ));
+    }
+    if (item.things.length > THING_COUNT_MAX) {
+      problems.push(makeProblem(
+        'warning',
+        item.line,
+        item,
+        `アイテムが多すぎる（${THING_COUNT_MAX}つまで。いまは ${item.things.length}つ）`,
+      ));
     }
   }
   return problems;

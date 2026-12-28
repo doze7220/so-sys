@@ -249,3 +249,35 @@ test('sample-sheet の本は、欄が5つと持ち物が12個ある', () => {
   assert.equal(book.sheet.stats.length, 5);
   assert.equal(book.sheet.belongings.length, 12);
 });
+
+test('アイテムと使うの欄は、book.json の things と uses になり、アイテムだけが使う絵も pictures に入る', () => {
+  const text = [
+    '題名：試しの本',
+    'ID：trial',
+    '持ち物：縄',
+    '■ porch',
+    'ページ：1',
+    'アイテム：小さな鍵、key',
+    '使う：store、小さな鍵',
+    '使う：yard、小さな鍵',
+    '玄関だ。',
+    '→ store　鍵を持っているなら',
+    '→ yard',
+    '■ store',
+    '印：行き止まり',
+    '■ yard',
+    '印：行き止まり',
+  ].join('\n');
+  const art = { key: { seed: 3, strokes: [] }, spare: ART.spare };
+  const { json, problems } = compileStory(text, hasAll, art);
+  assert.deepEqual(problems.map(levelAndLine), [['warning', null]]);
+  assert.equal(problems[0].picture.name, 'spare');
+  const data = JSON.parse(json);
+  assert.deepEqual(data.pictures, { key: art.key });
+  assert.deepEqual(data.items[0].things, [{ name: '小さな鍵', picture: 'key' }]);
+  assert.deepEqual(data.items[0].choices, [
+    { to: 'store', text: '鍵を持っているなら', uses: ['小さな鍵'] },
+    { to: 'yard', uses: ['小さな鍵'] },
+  ]);
+  assert.equal(parseBook(data).problem, null);
+});
