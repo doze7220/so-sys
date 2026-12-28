@@ -244,6 +244,20 @@ test('kienai-hi の本は、3つの欄と持ち物1つと、書き直し2つを�
   );
 });
 
+test('kienai-hi の本のアイテムは porch の鍵1つで、持ち物の要る選択肢は down と hall の store への2つ', () => {
+  const book = readBookFile('kienai-hi');
+  assert.deepEqual(
+    book.items.filter((item) => item.things !== undefined).map((item) => [item.id, item.things]),
+    [['porch', [{ name: '小さな鍵', picture: 'key' }]]],
+  );
+  assert.deepEqual(
+    book.items.flatMap((item) => item.choices
+      .filter((choice) => choice.uses !== undefined)
+      .map((choice) => [item.id, choice.to, choice.uses])),
+    [['down', 'store', ['小さな鍵']], ['hall', 'store', ['小さな鍵']]],
+  );
+});
+
 test('sample-sheet の本は、欄が5つと持ち物が12個ある', () => {
   const book = readBookFile('sample-sheet');
   assert.equal(book.sheet.stats.length, 5);
