@@ -5,11 +5,14 @@
 /*
  * 動かない部分（紙、縁の線、名前の行、欄の名前、道具、中身）は1枚の画像にして、鍵（pictureKey）が
  * 変わったときだけ作り直す。数字は、画像の上に毎回描く（書き直しを見せるのを待っている欄は held の行で、
- * 書いている途中の欄は writing の割合で描く。どちらも画像に入らないので、鍵には足さない）。位置は charSheetPlace.js と charSheetParts.js が
- * 決め、ここでは数え直さない。
+ * 書いている途中の欄は writing の割合で描く。どちらも画像に入らないので、鍵には足さない）。
+ * 書き足している途中の持ち物の名前（penned）も、画像には入れず（場所と線は空けておく）、画像の上に毎回描く。
+ * こちらは画像の中身が変わるので、除く名前の並びを鍵に足す（割合は足さないので、作り直すのは、名前が
+ * 届いたときと、書き終えたときだけ）。位置は charSheetPlace.js と charSheetParts.js が決め、ここでは数え直さない。
  *
  * 中身を足す手順
- *   1. BODY_PAINTERS に、中身の名前と、描く関数を1行足す（範囲は parts.body をもらう）。
+ *   1. BODY_PAINTERS に、中身の名前と、描く関数を1行足す（範囲は parts.body をもらう）。中身に、画像の上へ
+ *      毎回描くものがあれば、BODY_PENNERS にも1行足す（なければ、足さない）。
  *   2. その中身が読む値を、CharSheetScene に足し、pictureKey にも足す（足し忘れると、値が変わっても
  *      画像が古いままになる）。
  *   3. scene を作る main.js で、body にその名前を入れ、値を渡す。
@@ -45,6 +48,12 @@ const UNDERLINE = 39;
 const HEADING_SIZE = 15;
 
 /**
+ * 持ち物の名前を書いている途中の鉛筆の大きさと傾き（数字を書くときと同じ形）。
+ * `pencilView.js` の WRITING_PENCIL と同じ値にする。片方を変えるときは、もう片方も合わせる。
+ */
+const WRITING_PENCIL = Object.freeze({ scale: 0.95, angle: -0.7 });
+
+/**
  * 描くシート。
  * @typedef {object} CharSheetScene
  * @property {number} amount 出た度合い（CharSheetSlide の amount）
@@ -53,7 +62,9 @@ const HEADING_SIZE = 15;
  * @property {number} statCount 数字の欄の数
  * @property {ReadonlyArray<Readonly<import('../book/charSheet.js').CharSheetRow>>} stats 数字の欄
  * @property {string} owner 持ち主の名前（なければ空の文字列）
- * @property {ReadonlyArray<string>} belongings 持ち物の名前
+ * @property {ReadonlyArray<string>} belongings 持ち物の名前（書き足している途中の名前も含む）
+ * @property {ReadonlyArray<Readonly<{ name: string, progress: number }>>} penned
+ *   書き足している途中の持ち物の名前と、書いた割合（0〜1。なければ空）
  * @property {ReadonlyArray<Readonly<import('../book/charSheet.js').CharSheetRow>>} held
  *   書き直しを見せるのを待っている欄の、書き直す前の行（なければ空）
  * @property {ReadonlyArray<Readonly<{ name: string, progress: number }>>} writing
@@ -81,7 +92,62 @@ function rule(ctx, from, to, y, color) {
 }
 
 /**
- * 持ち物の中身（見出しと、持ち物の並び）を描く。
+ * 持ち物の名前を1つ描く。画像の中の名前も、書いている途中の名前も、ここで描く（見え方を揃えるため）。
+ * 書いている途中は、左から見せて、鉛筆を添える。ctx の状態は元に戻す。
+ * @param {CanvasRenderingContext2D} ctx 描く先（紙の左上が 0,0、倍率1の長さ）
+ * @param {import('./charSheetParts.js').BelongingPlace} place 名前の場所
+ * @param {number} fontSize 字の大きさ
+ * @param {number} [progress] 書いた割合（0〜1。省くか 1 なら、書き終えた形）
+ * @returns {void}
+ */
+function drawBelonging(ctx, { name, x, y, width }, fontSize, progress = 1) {
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = PENCIL;
+  ctx.font = nameFontOf(fontSize);
+  if (progress >= 1) {
+    ctx.fillText(name, x, y, width);
+  } else {
+    const textWidth = Math.min(width, ctx.measureText(name).width);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x - 2, y - fontSize * 0.85, (textWidth + 6) * progress, fontSize * 1.7);
+    ctx.clip();
+    ctx.fillText(name, x, y, width);
+    ctx.restore();
+    drawPencil(
+      ctx,
+      x + textWidth * progress,
+      y + fontSize * 0.15 + Math.sin(progress * 18) * 4,
+      WRITING_PENCIL.scale,
+      WRITING_PENCIL.angle,
+    );
+  }
+  ctx.restore();
+}
+
+/**
+ * 持ち物の並びの中で、書き足している途中の名前の場所を求める。同じ名前があれば、後ろのものから当てる。
+ * 持ち物にない名前（書き終える前に使われたもの）には、場所がない。画像から除く名前と、画像の上に描く名前は、
+ * どちらもこの結果で決める。
+ * @param {CharSheetScene} sheet 描くシート
+ * @returns {Map<number, number>} belongings の中の番号と、書いた割合
+ */
+function pennedPlaces({ belongings, penned }) {
+  const found = new Map();
+  for (const { name, progress } of penned) {
+    for (let index = belongings.length - 1; index >= 0; index -= 1) {
+      if (belongings[index] !== name || found.has(index)) continue;
+      found.set(index, progress);
+      break;
+    }
+  }
+  return found;
+}
+
+/**
+ * 持ち物の中身（見出しと、持ち物の並び）を描く。書き足している途中の名前は、場所と線だけを残して描かない。
  * @param {CanvasRenderingContext2D} ctx 描く先（紙の左上が 0,0、倍率1の長さ）
  * @param {import('./charSheetParts.js').CharSheetParts['body']} body 中身の範囲
  * @param {CharSheetScene} sheet 描くシート
@@ -97,16 +163,34 @@ function paintBelongings(ctx, { heading, area }, sheet) {
 
   const { fontSize, places } = belongingPlaces(area, sheet.belongings);
   if (fontSize <= 0) return;
-  ctx.font = nameFontOf(fontSize);
-  for (const { name, x, y, width } of places) {
+  const skipped = pennedPlaces(sheet);
+  places.forEach((place, index) => {
+    const { x, y, width } = place;
     rule(ctx, x, x + width, y + fontSize * 0.66, 'rgba(90,58,28,.28)');
-    ctx.fillStyle = PENCIL;
-    ctx.fillText(name, x, y, width);
-  }
+    if (!skipped.has(index)) drawBelonging(ctx, place, fontSize);
+  });
 }
 
-/** 中身ごとの描き方。中身を足すときは、ここに1行足す */
+/**
+ * 書き足している途中の持ち物の名前を、画像の上に描く。
+ * @param {CanvasRenderingContext2D} ctx 描く先（紙の左上が 0,0、倍率1の長さ）
+ * @param {import('./charSheetParts.js').CharSheetParts['body']} body 中身の範囲
+ * @param {CharSheetScene} sheet 描くシート
+ * @returns {void}
+ */
+function penBelongings(ctx, { area }, sheet) {
+  const found = pennedPlaces(sheet);
+  if (found.size === 0) return;
+  const { fontSize, places } = belongingPlaces(area, sheet.belongings);
+  if (fontSize <= 0) return;
+  for (const [index, progress] of found) drawBelonging(ctx, places[index], fontSize, progress);
+}
+
+/** 中身ごとの、画像に入る部分の描き方。中身を足すときは、ここに1行足す */
 const BODY_PAINTERS = Object.freeze({ belongings: paintBelongings });
+
+/** 中身ごとの、画像の上に毎回描く部分の描き方。毎回描くものがない中身は、行を持たない */
+const BODY_PENNERS = Object.freeze({ belongings: penBelongings });
 
 /**
  * 表の面の動かない部分を描く。紙は呼び出し側が描く。
@@ -170,7 +254,8 @@ function pictureKey(place, sheet, { dpr, fontLoaded, nameFontLoaded }) {
   const { paper, unit, form } = place;
   return JSON.stringify([
     paper.width, paper.height, unit, form, dpr, sheet.face, sheet.body, sheet.owner,
-    sheet.stats.map((row) => row.name), sheet.belongings, fontLoaded, nameFontLoaded,
+    sheet.stats.map((row) => row.name), sheet.belongings, sheet.penned.map(({ name }) => name),
+    fontLoaded, nameFontLoaded,
   ]);
 }
 
@@ -235,14 +320,15 @@ export function createCharSheetView() {
         builtFor = key;
       }
 
-      // 画像は画素の整数の位置へ等倍で置き、数字も同じ位置を基準にする
+      // 画像は画素の整数の位置へ等倍で置き、数字と、書いている途中の名前も同じ位置を基準にする
       const x = Math.round(paper.x * dpr);
       const y = Math.round(paper.y * dpr);
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(picture, x - pad, y - pad);
       ctx.setTransform(dpr * unit, 0, 0, dpr * unit, x, y);
-      charSheetParts(sheet.face, place).stats.forEach(({ number }, index) => {
+      const { stats, body } = charSheetParts(sheet.face, place);
+      stats.forEach(({ number }, index) => {
         const { name } = sheet.stats[index];
         const row = sheet.held.find((other) => other.name === name) ?? sheet.stats[index];
         drawPencilNumbers(ctx, {
@@ -255,6 +341,7 @@ export function createCharSheetView() {
           progress: sheet.writing.find((other) => other.name === name)?.progress,
         });
       });
+      BODY_PENNERS[sheet.body]?.(ctx, body, sheet);
       ctx.restore();
     },
   };

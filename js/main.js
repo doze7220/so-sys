@@ -158,6 +158,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
       owner: current.owner,
       // 取ったアイテムは、シートに届くまで書かない
       belongings: thingFlight.shownBelongings(belongings),
+      penned: thingFlight.writing,
       ...charSheetWriting.active,
       face: 'front',
       body: 'belongings',
