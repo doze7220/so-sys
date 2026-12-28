@@ -1,5 +1,5 @@
 /**
- * @file 画面の位置に、本のどこ（挟んだ指とページの角を含む）か、折り目の一覧か、説明のメモが描かれているか、指を挟み始められる所か、扉の名前の欄か、選択肢か、キャラクターシートかを答える。
+ * @file 画面の位置に、本のどこ（挟んだ指とページの角を含む）か、折り目の一覧か、説明のメモが描かれているか、指を挟み始められる所か、浮かぶアイテムか、扉の名前の欄か、選択肢か、キャラクターシートかを答える。
  */
 
 import { paperOf, turnedSheets } from '../book/sheetOrder.js';
@@ -14,6 +14,7 @@ import { foldNotePlace } from './foldNotePlace.js';
 import { FOOT_ROOM, isOnPage } from './layout.js';
 import { sheetsAt } from './stackView.js';
 import { choiceRects, textFrame } from './textPlace.js';
+import { floatingThings } from './thingPlace.js';
 import { titlePagePlace } from './titlePagePlace.js';
 
 /**
@@ -37,6 +38,8 @@ import { titlePagePlace } from './titlePagePlace.js';
  * @property {NameField | null} [nameField] 扉の名前の欄の押せる範囲なら、そのページと入力欄の置き方。
  *   ほかは null（kind が 'page' のときだけ）
  * @property {ChoiceHit | null} [choice] 選択肢の反応する範囲なら、その選択肢。ほかは null（kind が 'page' のときだけ）
+ * @property {ThingHit | null} [thing] 浮かぶアイテムの触れられる範囲なら、そのアイテム。ほかは null
+ *   （kind が 'page' のときだけ）
  * @property {number} spineX いまの綴じ目の横の位置（CSS ピクセル）
  */
 
@@ -46,6 +49,17 @@ import { titlePagePlace } from './titlePagePlace.js';
  * @property {number} page 選択肢のあるページ番号
  * @property {number} index ページの中で何番目の選択肢か（Page.choices の番号）
  * @property {string} to 行き先の項目の ID、または ENDING（ページ番号ではない）
+ */
+
+/**
+ * 当たったアイテム。
+ * @typedef {object} ThingHit
+ * @property {number} page アイテムのある面のページ番号
+ * @property {number} index ページの中で何番目のアイテムか（Page.things の番号）
+ * @property {string} id アイテムのある項目の ID
+ * @property {string} name 持ち物の名前
+ * @property {import('../data/pictureFormat.js').Picture} picture 絵
+ * @property {import('./thingPlace.js').ThingSpot} spot 置き場所
  */
 
 /**
@@ -133,8 +147,23 @@ function cornerAt({ shift, book }, { layout, places, readSide }, x, y) {
 }
 
 /**
+ * 画面の位置が浮かぶアイテムの触れられる範囲なら、そのアイテムを返す。範囲は thingPlace.js の floatingThings に
+ * 尋ねる。本をずらしている間はない。
+ * @param {import('./screenView.js').Scene} scene 描いているもの
+ * @param {import('./bookPose.js').BookPose} pose 本の各部のいまの位置
+ * @param {number} x 横の位置（CSS ピクセル）
+ * @param {number} y 縦の位置（CSS ピクセル）
+ * @returns {ThingHit | null} アイテムの範囲でなければ null
+ */
+function thingAt(scene, pose, x, y) {
+  if (scene.shift) return null;
+  const found = floatingThings(scene, pose).find(({ spot }) => isInRect(spot.touch, x, y));
+  return found ? { ...found, id: scene.things.id } : null;
+}
+
+/**
  * 画面の位置が扉の名前の欄の押せる範囲なら、入力欄の置き方を返す。本をずらしている間と、
- * 読み終えた側の面にはない。角の範囲が先なので、呼ぶ側は角でないときだけ尋ねる。
+ * 読み終えた側の面にはない。アイテムと角の範囲が先なので、呼ぶ側はどちらでもないときだけ尋ねる。
  * @param {import('./screenView.js').Scene} scene 描いているもの
  * @param {import('./bookPose.js').BookPose} pose 本の各部のいまの位置
  * @param {number} x 横の位置（CSS ピクセル）
@@ -156,7 +185,7 @@ function nameFieldAt({ shift, book }, { layout, places, readSide }, x, y) {
 /**
  * 画面の位置が選択肢の反応する範囲なら、その選択肢を返す。本をずらしている間と、読み終えた側の面と、
  * 文が出ていない間（scene.textShown が false）にはない。
- * 角の範囲が先なので、呼ぶ側は角でないときだけ尋ねる。
+ * アイテムと角の範囲が先なので、呼ぶ側はどちらでもないときだけ尋ねる。
  * @param {import('./screenView.js').Scene} scene 描いているもの
  * @param {import('./bookPose.js').BookPose} pose 本の各部のいまの位置
  * @param {number} x 横の位置（CSS ピクセル）
@@ -215,6 +244,8 @@ function listAt({ layout, list, book }, x, y) {
  * ページの上は、端の近くでもページとする。ページの角は 'page' のうちで、corner にページ番号を持つ
  * （角のすぐ外の厚みは 'stack'）。選択肢も 'page' のうちで、choice を持つ。角と重なる所は角とし、
  * 片面の右のふちと重なる所は選択肢とする（atSpine は false）。
+ * 浮かぶアイテムも 'page' のうちで、thing を持つ。当たりは、挟んである指、アイテム、角、扉の名前の欄と選択肢の順に
+ * 決め、アイテムに当たれば corner・nameField・choice は null、atSpine は false。
  * 片面で本を左へずらしている間の厚みは、右（読み終えた側）だけで、左の厚みの所と、読み終えた側の無地の紙の上は
  * 机と答える。
  * 閉じている本は、表紙か裏表紙の上なら 'cover'、ほかは厚みの上も含めて机と答える。
@@ -258,12 +289,14 @@ export function hitBook(scene, x, y) {
   // 読み終えた側の紙は、ページとしては答えない
   const pageSlots = places.map(({ slot }) => slot).filter((slot) => slot !== readSide);
   if (isOnPage({ ...layout, slots: pageSlots }, x, y)) {
-    const corner = cornerAt(scene, pose, x, y);
-    const nameField = corner === null ? nameFieldAt(scene, pose, x, y) : null;
-    const choice = corner === null ? choiceAt(scene, pose, x, y) : null;
-    const atSpine = choice === null && mode === 'single'
+    const thing = thingAt(scene, pose, x, y);
+    const corner = thing === null ? cornerAt(scene, pose, x, y) : null;
+    const free = thing === null && corner === null;
+    const nameField = free ? nameFieldAt(scene, pose, x, y) : null;
+    const choice = free ? choiceAt(scene, pose, x, y) : null;
+    const atSpine = thing === null && choice === null && mode === 'single'
       && x >= slots[0].x + slots[0].width - feel.spineTap;
-    return { kind: 'page', atSpine, entry, corner, nameField, choice, ...base };
+    return { kind: 'page', atSpine, entry, thing, corner, nameField, choice, ...base };
   }
 
   const top = slots[0].y;

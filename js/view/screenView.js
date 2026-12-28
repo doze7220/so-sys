@@ -117,6 +117,9 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
  *   入れる。いま読んでいるページと layout の mode で作ったものだけを渡す
  * @property {Readonly<import('./charSheetView.js').CharSheetScene> | null} [charSheet] キャラシート。省くか null なら、
  *   描かない（シートがないか、すっかり隠れている）
+ * @property {Readonly<{ id: string, taken: ReadonlyArray<string>, amount: number, lift: number }> | null} [things]
+ *   浮かんでいるアイテム。id は開いている項目、taken はその項目で取ったアイテムの名前、amount は浮かび上がった
+ *   度合い（0〜1）、lift は紙からの高さ（mm）。省くか null なら、浮かんでいない
  */
 
 /**
