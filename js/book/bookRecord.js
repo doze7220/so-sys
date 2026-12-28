@@ -25,7 +25,7 @@ import { paperOf, totalSheets } from './sheetOrder.js';
  * owner は本の持ち主の名前で、名前がないときは項目そのものを持たない。
  * memory は冒険の記憶（bookMemory.js の SavedMemory の形）で、項目を持たない本の記録には書かない。
  * shown は今回の冒険で文を表示した項目の ID の並び（shownItems.js）で、1つもないときと、項目を持たない本の記録には書かない。
- * sheet はキャラシートの数字と持ち物（charSheet.js の SavedCharSheet の形）で、シートのない本の記録には書かない。
+ * sheet はキャラシートの数字、持ち物、取った印など（charSheet.js の SavedCharSheet の形）で、シートのない本の記録には書かない。
  * 読むときは使える欄だけを残し、足りない欄の初めの数字は charSheet.js が決める（乱数はここに持ち込まない）。
  * 版の決まり：後から項目を足すときは、版を変えず、ない項目は最初の値とする。
  * ただし、記録があるのに memory がないときは、場面（place）を分からない（null）とする。
@@ -53,9 +53,9 @@ const FIRST_VERSION = 1;
  *   owner は、そろえた持ち主の名前（cleanOwnerName の結果）。名前がなければ持たない。
  *   memory は、冒険の記憶。本の項目を渡さずに読んだ記録は持たない。
  *   shown は、今回の冒険で文を表示した、本にある項目の ID（重なりなし）。1つもなければ持たない。
- *   sheet は、キャラシートの数字と持ち物。本のシートの決め方を渡さずに読んだ記録は持たない。
+ *   sheet は、キャラシートの数字と持ち物と取った印。本のシートの決め方を渡さずに読んだ記録は持たない。
  *   stats は使える欄だけ（createCharSheet が足りない欄を決める）、belongings は使えるときだけ持つ。
- *   done と fresh は必ず持つ
+ *   taken と done と fresh は必ず持つ
  */
 
 /**
@@ -256,6 +256,9 @@ function parseMemory(found, raw, items) {
 /**
  * 読んだキャラシートの値を検査し、使える分だけを残す。足りない欄と持ち物は持たせない
  * （createCharSheet が決める。ここでは乱数を引かない）。
+ * 取った印（taken）は、本にある項目の ID と、空でない名前の行だけを残し、同じ組は先のものを残す。
+ * lawful は false のときだけ false にする。持ち物が使えないときは、印も空にする
+ * （持ち物だけが初めに戻って印が残ると、そのアイテムが二度と浮かばず、守って読んだ人が「持たずに選んだ」ことになるため）。
  * fresh が真偽でないとき（値がない、壊れているときを含む）は、いま居る場面が物語の始まりかで決める。
  * 前の記録を途中で開いた人は、始まりへ戻って選んだときに初めに戻り、始まりに居る人は、書き換えた数字が消えない。
  * @param {unknown} raw 記録の sheet の値
@@ -265,16 +268,20 @@ function parseMemory(found, raw, items) {
  * @returns {Readonly<Partial<SavedCharSheet>>} 凍結した値
  */
 function parseSheet(raw, rules, items = [], place) {
-  const { stats, belongings, done, fresh } = typeof raw === 'object' && raw !== null ? raw : {};
+  const { stats, belongings, taken, done, fresh } = typeof raw === 'object' && raw !== null ? raw : {};
   const rows = Array.isArray(stats) ? stats : [];
   const listed = Array.isArray(belongings)
     && belongings.every((name) => typeof name === 'string' && name !== '');
+  const known = new Set(items.map((item) => item.id));
 
   return Object.freeze({
     stats: Object.freeze(rules.stats
       .map((rule) => parseStatRow(rows.find((row) => row?.name === rule.name), rule))
       .filter((row) => row !== null)),
     ...(listed ? { belongings: Object.freeze([...belongings]) } : {}),
+    taken: parseRows(listed ? taken : [],
+      ({ id, name, lawful }) => (known.has(id) && isId(name) ? { id, name, lawful: lawful !== false } : null),
+      ({ id, name }) => [id, name]),
     done: parseShown(done, items),
     fresh: typeof fresh === 'boolean' ? fresh : place !== null && place === storyStart(items),
   });
@@ -314,11 +321,11 @@ function isStat(value) {
 }
 
 /**
- * 累計の並びを1行ずつ検査する。使えない行は捨て、同じものを指す行は先のものを残す。
+ * 累計と取った印の並びを1行ずつ検査する。使えない行は捨て、同じものを指す行は先のものを残す。
  * @template {object} Row
  * @param {unknown} raw 記録の並びの値
  * @param {(row: object) => Row|null} clean 行の中身を検査し、知っている項目だけの行にする（使えなければ null）
- * @param {(row: Row) => unknown[]} keyOf その行が何の累計かを表す値の並び
+ * @param {(row: Row) => unknown[]} keyOf その行が何を指すかを表す値の並び
  * @returns {ReadonlyArray<Readonly<Row>>} 凍結した並び
  */
 function parseRows(raw, clean, keyOf) {

@@ -445,9 +445,10 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
       const chosen = book.pageAt(page);
       let renewed = false;
       // 本の書き直しと数字の比べと記憶の判定の順は、charSheet.choose が持つ
-      const rewritten = charSheet.choose(chosen.id, chosen.choices[index].to, (raised) => {
-        renewed = memory.choose(chosen, index, raised);
-      });
+      const { to, uses } = chosen.choices[index];
+      const rewritten = charSheet.choose(chosen.id, to, (raised, unmet) => {
+        renewed = memory.choose(chosen, index, raised, unmet);
+      }, uses);
       // シートの数字はもう変わっている。見せるのは、行き先に着いて文が出きってから
       charSheetWriting.hold(rewritten);
       if (renewed) shownItems.restart(storyStart(current.data.items));

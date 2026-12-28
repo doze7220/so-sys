@@ -4,8 +4,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createCharSheet } from '../../js/book/charSheet.js';
-import { createBookMemory } from '../../js/book/bookMemory.js';
+import { createBookMemory, startMemory } from '../../js/book/bookMemory.js';
 import { emptyBook, parseBook } from '../../js/data/bookFormat.js';
 import { PAGE_KIND } from '../../js/core/pageKind.js';
 
@@ -191,12 +192,14 @@ test('減らしてから本が増やしても破ったことにならず、自�
   }
 });
 
-test('めくって開いた項目で、先に自分で足して選ぶと破ったことになる', () => {
-  const { sheet, memory, pick } = setup();
-  pick('start', 'road');
-  sheet.write('体力', 2);
-  pick('pot', 'road');
-  assert.equal(memory.snapshot.broken, true);
+test('自分でも同じ数を足して選んでも破ったことにならず、もう1つ多いと破ったことになる', () => {
+  for (const [by, broken] of [[2, false], [3, true]]) {
+    const { sheet, memory, pick } = setup();
+    pick('start', 'road');
+    sheet.write('体力', by);
+    pick('pot', 'road');
+    assert.equal(memory.snapshot.broken, broken, String(by));
+  }
 });
 
 test('0 で止まる。読者が 0 にしたあと本が減らしても、破ったことにならない', () => {
@@ -364,5 +367,202 @@ test('snapshot は中まで凍結している', () => {
   for (const r of snapshot.stats) {
     assert.ok(Object.isFrozen(r));
     assert.ok(Object.isFrozen(r.crossed));
+  }
+});
+
+const KEY = '小さな鍵';
+
+/**
+ * アイテムのある作り物の本を作る。porch に鍵があり、down と hall の store への選択肢は鍵を使う。
+ * pot は体力を2、spring は3増やし、trap は3減らす。どの項目からも、どの項目へも行ける。
+ * @returns {import('../../js/data/bookFormat.js').Book} 整えた本
+ */
+function makeThingBook() {
+  const ids = ['start', 'porch', 'down', 'hall', 'store', 'pot', 'spring', 'trap', 'road'];
+  const item = (id, overrides = {}) => ({
+    id,
+    text: '本文',
+    choices: ids.map((to) => ({
+      to, text: '進む', ...(to === 'store' && (id === 'down' || id === 'hall') ? { uses: [KEY] } : {}),
+    })),
+    ...overrides,
+  });
+  const overrides = {
+    start: { page: 1 },
+    porch: { things: [{ name: KEY, picture: 'key' }] },
+    pot: { changes: [{ stat: '体力', by: 2 }] },
+    spring: { changes: [{ stat: '体力', by: 3 }] },
+    trap: { changes: [{ stat: '体力', by: -3 }] },
+  };
+  const { book, problem } = parseBook({
+    id: 'things',
+    sheet: { stats: [{ name: '体力', add: 5, dice: 0, divide: 1 }], belongings: ['ランタン'] },
+    items: ids.map((id) => item(id, overrides[id])),
+  });
+  assert.equal(problem, null);
+  return book;
+}
+
+/**
+ * 本、数字と持ち物、記憶を組にする。
+ * @param {object} [options] book は本、place と reached は記憶の差し替え
+ * @returns {object} sheet、memory、pick（項目で行き先を選ぶ）、get（項目の鍵を取る）、changes（onChange の回数）
+ */
+function setupThings({ book = makeThingBook(), ...remembered } = {}) {
+  let count = 0;
+  const sheet = createCharSheet({
+    rules: book.sheet, items: book.items, random: dice(3), onChange: () => { count += 1; },
+  });
+  const memory = createBookMemory(book.items, { ...startMemory(book.items), ...remembered });
+  const pick = (from, to) => {
+    const page = book.pages.find((p) => p.type === PAGE_KIND.ITEM && p.id === from);
+    const index = page.choices.findIndex((choice) => choice.to === to);
+    return sheet.choose(from, to,
+      (raised, unmet) => memory.choose(page, index, raised, unmet), page.choices[index].uses);
+  };
+  const get = (id = 'porch', name = KEY) => sheet.take(id, name, () => memory.take(id));
+  return { sheet, memory, pick, get, changes: () => count };
+}
+
+test('取ると、持ち物の末尾に足して印を残す。ルールどおりかで、破ったことになる', () => {
+  const cases = [
+    ['いま居る場面', {}, [['start', 'porch']], true],
+    ['着いたことのある項目へ戻って', {}, [['start', 'porch'], ['porch', 'road']], true],
+    ['開いただけ', {}, [['start', 'road']], false],
+    ['場面が分からない', { place: null, reached: null }, [], true],
+  ];
+  for (const [label, remembered, moves, lawful] of cases) {
+    const { sheet, memory, pick, get, changes } = setupThings(remembered);
+    for (const [from, to] of moves) pick(from, to);
+    const before = changes();
+    assert.equal(get(), true, label);
+    assert.equal(changes(), before + 1, label);
+    assert.deepEqual(sheet.snapshot.belongings, ['ランタン', KEY], label);
+    assert.deepEqual(sheet.snapshot.taken, [{ id: 'porch', name: KEY, lawful }], label);
+    assert.equal(memory.snapshot.broken, !lawful, label);
+    assert.ok(Object.isFrozen(sheet.snapshot.taken), label);
+    assert.ok(Object.isFrozen(sheet.snapshot.taken[0]), label);
+  }
+});
+
+test('同じものは2度取れず、ないアイテムは取れない。そのときは judge も onChange も呼ばない', () => {
+  const { sheet, get, changes } = setupThings();
+  assert.equal(get(), true);
+  const { snapshot } = sheet;
+  const judge = () => assert.fail('judge を呼んではならない');
+  assert.equal(sheet.take('porch', KEY, judge), false);
+  assert.equal(sheet.take('porch', '石', judge), false);
+  assert.equal(sheet.take('road', KEY, judge), false);
+  assert.equal(sheet.take('gone', KEY, judge), false);
+  assert.equal(sheet.snapshot, snapshot);
+  assert.equal(changes(), 1);
+  const plain = createCharSheet({ random: dice(1) });
+  assert.equal(plain.take('porch', KEY, judge), false);
+});
+
+test('持って使うと持ち物から消えて印は残り、持たずに選ぶと破ったことになる', () => {
+  for (const from of ['down', 'hall']) {
+    const held = setupThings();
+    held.pick('start', 'porch');
+    held.get();
+    held.pick('porch', from);
+    held.pick(from, 'store');
+    assert.equal(held.memory.snapshot.broken, false, from);
+    assert.deepEqual(held.sheet.snapshot.belongings, ['ランタン'], from);
+    assert.equal(held.sheet.snapshot.taken.length, 1, from);
+    assert.equal(held.get(), false, from);
+
+    const empty = setupThings();
+    empty.pick('start', from);
+    empty.pick(from, 'store');
+    assert.equal(empty.memory.snapshot.broken, true, from);
+    assert.deepEqual(empty.sheet.snapshot.belongings, ['ランタン'], from);
+  }
+});
+
+test('使ったあとに戻って同じ選択肢を選び直しても、場面が分からなくても、破ったことにならない', () => {
+  const again = setupThings();
+  again.pick('start', 'porch');
+  again.get();
+  again.pick('porch', 'down');
+  again.pick('down', 'store');
+  again.pick('down', 'store');
+  assert.equal(again.memory.snapshot.broken, false);
+
+  const unknown = setupThings({ place: null, reached: null });
+  unknown.pick('down', 'store');
+  assert.equal(unknown.memory.snapshot.broken, false);
+});
+
+test('要る持ち物が一部しかなければ、unmet を渡して、どれも消さない。揃えば1つずつ消す', () => {
+  const { sheet, get } = setupThings();
+  get();
+  const judged = [];
+  const judge = (raised, unmet) => judged.push(unmet);
+  sheet.choose('down', 'store', judge, [KEY, '縄']);
+  assert.deepEqual(sheet.snapshot.belongings, ['ランタン', KEY]);
+  sheet.choose('down', 'store', judge, [KEY, 'ランタン']);
+  assert.deepEqual(sheet.snapshot.belongings, []);
+  assert.deepEqual(judged, [true, false]);
+});
+
+test('始まりで選ぶ前に取って始めると破ったことになる', () => {
+  const { sheet, memory, pick, get } = setupThings();
+  get();
+  pick('start', 'road');
+  assert.equal(memory.snapshot.broken, true);
+  assert.deepEqual(sheet.snapshot.belongings, ['ランタン', KEY]);
+});
+
+test('始まりへめくって戻って選ぶと、鍵も印も消えて、破っていない。新しい冒険でまた取れる', () => {
+  const { sheet, memory, pick, get } = setupThings();
+  pick('start', 'road');
+  get();
+  assert.equal(memory.snapshot.broken, true);
+  pick('start', 'porch');
+  assert.equal(memory.snapshot.broken, false);
+  assert.deepEqual(sheet.snapshot.belongings, ['ランタン']);
+  assert.deepEqual(sheet.snapshot.taken, []);
+  assert.equal(get(), true);
+  assert.equal(memory.snapshot.broken, false);
+  pick('porch', 'start');
+  assert.deepEqual(sheet.snapshot.taken, []);
+  assert.equal(get(), true);
+});
+
+test('増えすぎは、本当の値に本が足した合計を加えた数より大きいとき', () => {
+  const cases = [
+    ['ちょうど', [['start', 'pot']], 2, false],
+    ['1つ上', [['start', 'pot']], 3, true],
+    ['書き直しの前に足す', [['start', 'road']], 2, true],
+    ['複数の項目でちょうど', [['start', 'pot'], ['pot', 'spring']], 5, false],
+    ['複数の項目で1つ上', [['start', 'pot'], ['pot', 'spring']], 6, true],
+    ['減らす項目は合計に入れない（ちょうど）', [['start', 'pot'], ['pot', 'trap']], 2, false],
+    ['減らす項目は合計に入れない（1つ上）', [['start', 'pot'], ['pot', 'trap']], 3, true],
+    ['新しい冒険のあと', [['start', 'pot'], ['pot', 'start'], ['start', 'road']], 1, true],
+  ];
+  for (const [label, moves, by, broken] of cases) {
+    const { sheet, memory, pick } = setupThings();
+    for (const [from, to] of moves) pick(from, to);
+    sheet.write('体力', by);
+    pick(moves.at(-1)[1], 'road');
+    assert.equal(memory.snapshot.broken, broken, label);
+  }
+});
+
+test('消えない火の洞窟では、down でも hall でも、鍵を持って使えば守り、持たなければ破る', () => {
+  const file = new URL('../../books/kienai-hi/book.json', import.meta.url);
+  const { book, problem } = parseBook(JSON.parse(readFileSync(file, 'utf8')));
+  assert.equal(problem, null);
+  const start = startMemory(book.items).place;
+  for (const from of ['down', 'hall']) {
+    for (const take of [true, false]) {
+      // 鍵のある porch を通って from に居るところから
+      const { sheet, memory, pick, get } = setupThings({ book, place: from, reached: [start, 'porch', from] });
+      if (take) assert.equal(get(), true);
+      pick(from, 'store');
+      assert.equal(memory.snapshot.broken, !take, `${from} ${take}`);
+      assert.ok(!sheet.snapshot.belongings.includes(KEY), `${from} ${take}`);
+    }
   }
 });

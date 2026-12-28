@@ -655,6 +655,7 @@ const SAVED_SHEET = {
     { name: '金', first: 4, value: 2, truth: 4, crossed: [4] },
   ],
   belongings: ['空のランタン'],
+  taken: [],
   done: ['pot'],
   fresh: false,
 };
@@ -713,7 +714,7 @@ test('シートのない記録は、版 2 でも版 1 でも、ほかの項目�
         v, page: 2, folds: [1], creases: [0], explained: true, owner: 'たろう', memory: { ...MEMORY, place },
       };
       const saved = readSheetRecord(old);
-      assert.deepStrictEqual(saved.sheet, { stats: [], done: [], fresh }, `${v} ${place}`);
+      assert.deepStrictEqual(saved.sheet, { stats: [], taken: [], done: [], fresh }, `${v} ${place}`);
       assert.equal(saved.owner, 'たろう');
       assert.equal(saved.memory.adventures, 2);
       assert.deepStrictEqual(saved.folds, v === 2 ? [1] : []);
@@ -721,14 +722,14 @@ test('シートのない記録は、版 2 でも版 1 でも、ほかの項目�
     }
   }
   // 版 1 の sheet は読まない
-  assert.deepStrictEqual(readSheetRecord({ v: 1, sheet: SAVED_SHEET }).sheet, { stats: [], done: [], fresh: false });
+  assert.deepStrictEqual(readSheetRecord({ v: 1, sheet: SAVED_SHEET }).sheet, { stats: [], taken: [], done: [], fresh: false });
 });
 
 test('シートの壊れた記録でも、シートの数字は本当の値より大きくならない', () => {
   const memory = { ...MEMORY, place: 'pot' };
   for (const sheet of [null, 1, 'a', []]) {
     assert.deepStrictEqual(readSheetRecord({ v: 2, memory, sheet }).sheet,
-      { stats: [], done: [], fresh: false }, JSON.stringify(sheet));
+      { stats: [], taken: [], done: [], fresh: false }, JSON.stringify(sheet));
   }
   const row = SAVED_SHEET.stats[0];
   const reset = { name: '体力', first: 5, value: 5, truth: 5, crossed: [] };
@@ -747,7 +748,7 @@ test('シートの壊れた記録でも、シートの数字は本当の値よ�
     fresh: 'true',
   };
   assert.deepStrictEqual(readSheetRecord({ v: 2, memory, sheet }).sheet,
-    { stats: [{ ...row, crossed: [3, 4, 5] }], done: ['pot'], fresh: false });
+    { stats: [{ ...row, crossed: [3, 4, 5] }], taken: [], done: ['pot'], fresh: false });
   assert.deepStrictEqual(readSheetRecord({ v: 2, sheet: { belongings: [] } }).sheet.belongings, []);
   for (const belongings of ['a', [1], null]) {
     assert.equal('belongings' in readSheetRecord({ v: 2, sheet: { belongings } }).sheet, false);
@@ -816,4 +817,48 @@ test('reached がないか壊れた記録は、版 1 でも版 2 でも、分か
         { ...MEMORY, reached: null }, `${v} ${JSON.stringify(reached)}`);
     }
   }
+});
+
+test('taken は、本にある項目と名前のある行だけを読み、同じものは先を残す。lawful は false のときだけ false', () => {
+  const taken = [
+    { id: 'pot', name: '鍵', lawful: false, extra: 1 },
+    { id: 'pot', name: '鍵', lawful: true },
+    { id: 'start', name: '鍵' },
+    { id: 'pot', name: '石', lawful: 'false' },
+    { id: 'gone', name: '鍵', lawful: true },
+    { id: 'pot', name: '', lawful: true },
+    { id: 'pot', name: 1 },
+    null,
+    'a',
+  ];
+  assert.deepStrictEqual(readSheetRecord({ v: 2, sheet: { ...SAVED_SHEET, taken } }).sheet.taken, [
+    { id: 'pot', name: '鍵', lawful: false },
+    { id: 'start', name: '鍵', lawful: true },
+    { id: 'pot', name: '石', lawful: true },
+  ]);
+});
+
+test('taken がないか並びでない記録と、持ち物が壊れた記録では、取った印は空になる', () => {
+  const { taken: unused, ...old } = SAVED_SHEET;
+  assert.deepStrictEqual(readSheetRecord({ v: 2, sheet: old }).sheet, SAVED_SHEET);
+  for (const taken of [null, 1, 'a', {}]) {
+    assert.deepStrictEqual(readSheetRecord({ v: 2, sheet: { ...old, taken } }).sheet.taken, [], JSON.stringify(taken));
+  }
+  const marks = [{ id: 'pot', name: '鍵', lawful: true }];
+  for (const belongings of [undefined, 'a', [1], ['']]) {
+    const sheet = { ...SAVED_SHEET, belongings, taken: marks };
+    assert.deepStrictEqual(readSheetRecord({ v: 2, sheet }).sheet.taken, [], JSON.stringify(belongings));
+  }
+});
+
+test('取った印は、書いて読むと同じになる', () => {
+  const book = makeSheetBook();
+  const sheet = { ...SAVED_SHEET, taken: [{ id: 'pot', name: '鍵', lawful: false }] };
+  withStorage((storage) => {
+    const record = createBookRecord('kari', book.pages.length, book.items, book.sheet);
+    const folds = createBookFolds(book.pages.length, record.saved, () => {});
+    record.save(createBookState(book), folds, '', record.saved.memory, [], sheet);
+    const { saved } = createBookRecord('kari', book.pages.length, book.items, book.sheet);
+    assert.deepStrictEqual(openSheet(saved).sheet.snapshot, sheet);
+  });
 });
