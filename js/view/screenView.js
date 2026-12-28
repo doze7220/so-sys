@@ -1,6 +1,6 @@
 /**
  * @file 画面全体（机、本の下の影、本の厚み、各ページ、途中の文の出方と巻末の一言、ページの角、選択肢の薄い線、
- * 指しおりの指、浮いている紙、キャラシート、説明のメモ、折り目の一覧）を1枚のキャンバスに組み立てて描く。
+ * 指しおりの指、浮かんだアイテム、浮いている紙、キャラシート、説明のメモ、折り目の一覧）を1枚のキャンバスに組み立てて描く。
  */
 
 import { PAGE_KIND } from '../core/pageKind.js';
@@ -19,6 +19,7 @@ import { drawLeaf } from './leafView.js';
 import { drawStack } from './stackView.js';
 import { createTextFadeView } from './textFadeView.js';
 import { textFrame } from './textPlace.js';
+import { createThingView } from './thingView.js';
 
 /** 本の下の影の色 */
 const SHADOW_COLOR = 'rgba(20,8,2,.65)';
@@ -141,6 +142,7 @@ export function createScreenView(canvas) {
   const fingerView = createFingerView();
   const textFadeView = createTextFadeView();
   const charSheetView = createCharSheetView();
+  const thingView = createThingView();
 
   /**
    * 指を描く。指の位置は CSS ピクセルなので、その座標にして描き、ctx の状態は元に戻す。
@@ -243,8 +245,8 @@ export function createScreenView(canvas) {
      * 画面全体を描き直す。キャンバスの大きさも配置に合わせる。
      * ページは、画像を画素の整数の位置へ、ページの画素数の幅と高さで置く（細かい絵は等倍になり、小さい絵は広がる）。
      * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、途中の文の出方、
-     * 浮かび上がる途中の巻末の一言、それらの角、選択肢の薄い線、寝ている紙に挟んだ指、
-     * 浮いている紙（BookPose の leaves の順に、紙ごとの影、紙、その紙の表に乗っている指）、
+     * 浮かび上がる途中の巻末の一言、それらの角、選択肢の薄い線、寝ている紙に挟んだ指、浮かんでいるアイテム
+     * （紙が浮いている間は描かない）、浮いている紙（BookPose の leaves の順に、紙ごとの影、紙、その紙の表に乗っている指）、
      * キャラシート、説明のメモ、折り目の一覧。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
      * @returns {boolean} 作りきれない画像か、絵の加工を待つ画像を、小さい絵か代わりの姿か無地で代えたら true
@@ -294,6 +296,7 @@ export function createScreenView(canvas) {
       drawPlaceCorners(places, pose.layout);
       drawMark(scene, pose);
       drawFingers(pose.fingers, null, dpr);
+      if (leaves.length === 0) thingView.drawFloating(ctx, scene, pose);
       const spine = Math.round(spineX * dpr);
       leaves.forEach((leaf, i) => {
         const [front, back] = taken.leaves[i];

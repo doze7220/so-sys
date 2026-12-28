@@ -34,6 +34,8 @@ import { FACE } from './itemFace.js';
  * @property {string} face いまの姿（itemFace.js の FACE の値）
  * @property {boolean} textShown 文が出きっている（shown）ときだけ true
  * @property {boolean} opened 文が見え始めていれば（pending・drawing・waiting のほか）true
+ * @property {boolean} emerged 文が一度は出きっていれば（pending・drawing・waiting・rising のほか）true。
+ *   払って消している途中と、消したあとも true
  * @property {Readonly<TextMotion>|null} motion 動いている途中（drawing・rising・leaving・falling）の写し。ほかは null
  * @property {(page: number|null, at: { fades: boolean, seen: boolean, ready: boolean }) => void} arrive
  *   紙が止まっているコマで、advance より先に呼ぶ
@@ -123,6 +125,14 @@ export function createTextFade() {
      */
     get opened() {
       return stage !== 'pending' && stage !== 'drawing' && stage !== 'waiting';
+    },
+
+    /**
+     * 文が一度は出きったか。
+     * @returns {boolean} pending・drawing・waiting・rising のほかなら true
+     */
+    get emerged() {
+      return stage !== 'pending' && stage !== 'drawing' && stage !== 'waiting' && stage !== 'rising';
     },
 
     /**

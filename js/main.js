@@ -45,6 +45,7 @@ import { loadNameFont } from './view/nameFont.js';
 import { createScreenHold } from './view/screenHold.js';
 import { createScreenView } from './view/screenView.js';
 import { createTextFade } from './view/textFade.js';
+import { createThingFloat } from './view/thingFloat.js';
 
 /**
  * 起動したエンジンの操作の口。
@@ -127,6 +128,9 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
   const textFade = createTextFade();
   const charSheetSlide = createCharSheetSlide();
   const charSheetWriting = createCharSheetWriting();
+  const thingFloat = createThingFloat();
+  /** いまのコマで続いている動きが、アイテムの浮かぶ動きだけなら true */
+  let drifting = false;
 
   /**
    * キャラシートが見える場面かどうか。
@@ -154,6 +158,24 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
       face: 'front',
       body: 'belongings',
     };
+  }
+
+  /**
+   * その項目で取ったアイテムの名前。
+   * @param {string} id 項目の ID
+   * @returns {string[]} 取った印のある名前の並び
+   */
+  function takenThings(id) {
+    return charSheet.snapshot.taken.filter((mark) => mark.id === id).map((mark) => mark.name);
+  }
+
+  /**
+   * いま画面に描く、浮かんでいるアイテム。
+   * @returns {import('./view/screenView.js').Scene['things']} 浮かんでいなければ null
+   */
+  function thingScene() {
+    const active = thingFloat.active;
+    return active && { ...active, taken: takenThings(active.id) };
   }
 
   /**
@@ -185,6 +207,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     writing: nameInput.writing,
     plan: turn?.riffling ?? input.getPlan() ?? nameInput.plan ?? choiceInput.plan,
     charSheet: charSheetScene(),
+    things: thingScene(),
   });
 
   /**
@@ -307,25 +330,57 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
   }
 
   /**
+   * 開いている項目のページ。見開きでは、右（文）と左（絵）のどちらを読んでいることになっていても、同じ項目を開いている。
+   * @returns {Readonly<import('./book/bookState.js').Page> | null} 本が閉じているか、項目を開いていなければ null
+   */
+  function openItem() {
+    if (!book || book.closed !== null) return null;
+    const page = book.pageAt(book.current);
+    if (page.type === PAGE_KIND.ITEM || (layout.mode === 'spread' && page.type === PAGE_KIND.PICTURE)) return page;
+    return null;
+  }
+
+  /**
+   * アイテムに、浮かぶ項目を知らせる。浮かぶのは、浮いている紙がなく、指のページを覗いていなくて、項目を開いていて、
+   * まだ取っていないアイテムがあり、文が一度は出きっているとき。間を置き始めたら、描かずに feel.thingWait 秒
+   * 待ってから、浮かび上がらせる。
+   * step の中で、textFade.advance と peek.advance のあと、thingFloat.advance の前に呼ぶ（紙が動いているコマでも
+   * 呼び、null を渡す）。textFade.advance は文が出きったコマで、peek.advance は覗き終えたコマで false を返すので、
+   * 先に呼ぶと、そのコマではまだ条件がそろわず、次のコマも来ないで、アイテムが浮かばないため。
+   * @returns {void}
+   */
+  function arriveThings() {
+    const page = turn?.active || peek.active ? null : openItem();
+    let id = null;
+    if (page?.things && textFade.emerged) {
+      const taken = takenThings(page.id);
+      if (page.things.some((thing) => !taken.includes(thing.name))) id = page.id;
+    }
+    const ticket = thingFloat.arrive(id);
+    if (ticket === null) return;
+    loop.wait(feel.thingWait, () => {
+      if (thingFloat.rise(ticket)) loop.request();
+    });
+  }
+
+  /**
    * 開いている項目の文が見え始めていて、浮いている紙がなければ、その項目を、文を表示した項目に足す。
-   * 見開きの文はいつも見えていて、右（文）と左（絵）のどちらを読んでいることになっていても、同じ項目を開いている。
+   * 見開きの文はいつも見えている。
    * 紙が止まるたび（step と finishMotion）と、触れて文を出したときに呼ぶ。紙が止まったときは、arriveText の
    * あとに呼ぶ（前のページの段階を見ないため）。
    * @returns {void}
    */
   function addShown() {
-    if (!book || book.closed !== null || turn.active || !textFade.opened) return;
-    const page = book.pageAt(book.current);
-    if (page.type === PAGE_KIND.ITEM || (layout.mode === 'spread' && page.type === PAGE_KIND.PICTURE)) {
-      shownItems.add(page.id);
-    }
+    const page = openItem();
+    if (!page || turn.active || !textFade.opened) return;
+    shownItems.add(page.id);
   }
 
   /**
-   * 紙と本と指と角と折り目の一覧と説明のメモと巻末の一言と文の出方とキャラシートの動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
+   * 紙と本と指と角と折り目の一覧と説明のメモと巻末の一言と文の出方とアイテムとキャラシートの動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
    * （めくり終えた紙の位置は、ずらしていないときの位置と同じなので、絵は飛ばない）。
    * @param {number} dt 進める秒数
-   * @returns {boolean} 紙か本か指か角か一覧かメモか一言か文かシートのどれかが、まだ動くなら true
+   * @returns {boolean} 紙か本か指か角か一覧かメモか一言か文かアイテムかシートのどれかが、まだ動くなら true
    */
   function step(dt) {
     // 紙が増えるのは操作の受け取りの中だけなので、進める前を見れば、このコマのめくりが分かる
@@ -347,6 +402,8 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     const shifting = shift.advance(dt);
     const sliding = slide.advance(dt);
     const peeking = peek.advance(dt);
+    arriveThings();
+    const floating = thingFloat.advance(dt);
     const cornering = corner.advance(dt);
     const listing = list.advance(dt);
     const noting = note.advance(dt);
@@ -356,11 +413,12 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     charSheetInput.attend({ visible: isCharSheetVisible(), turnId: frameTurnId, settled });
     const penning = charSheetWriting.advance(dt);
     const sheeting = charSheetSlide.advance(dt);
-    const moving = turning || shifting || sliding || peeking || cornering || listing || noting || rising || fading
+    const busy = turning || shifting || sliding || peeking || cornering || listing || noting || rising || fading
       || penning || sheeting;
-    // 止まった紙面で、マウスの下の選択肢を調べ直す
-    if (!moving) choiceInput.refresh();
-    return moving;
+    // 止まった紙面で、マウスの下の選択肢を調べ直す（アイテムが浮かんでいる間も、紙面は止まっている）
+    if (!busy) choiceInput.refresh();
+    drifting = !busy && floating;
+    return busy || floating;
   }
 
   /**
@@ -395,6 +453,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     draw: () => screen.draw(scene()),
     prepare: () => screen.prepare(scene(), choiceInput.plans()),
     onDraw: reportDraw,
+    isDrifting: () => drifting,
   });
 
   const fingerInput = createFingerInput({
@@ -602,6 +661,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     charSheet = nextCharSheet;
     epilogue.reset(nextMemory.snapshot.epilogue);
     textFade.reset();
+    thingFloat.reset();
     fingers = createBookFingers(book);
     turn = createPageTurn(book, fingers, createFreshRng());
     reportMemory();

@@ -120,6 +120,13 @@ export const FEEL_ITEMS = Object.freeze([
   { key: 'charSheetWrite', label: '鉛筆で数字を書く秒数', unit: '秒', initial: 0.4, min: 0, max: 2, step: 0.05 },
   { key: 'charSheetNod', label: 'しまったシートが、顔を出す高さ', unit: 'px', initial: 72, min: 0, max: 200, step: 4 },
   { key: 'charSheetNodTime', label: '顔を出して戻る秒数', unit: '秒', initial: 1.5, min: 0.3, max: 4, step: 0.1 },
+  { key: 'thingWait', label: '紙が止まり、文が出てから、アイテムが浮かび始めるまでの時間', unit: '秒', initial: 0.4, min: 0, max: 3, step: 0.1 },
+  { key: 'thingRise', label: 'アイテムが浮かび上がる秒数（0ですぐ）', unit: '秒', initial: 0.3, min: 0, max: 2, step: 0.05 },
+  // thingSway の max は、次の2つを両方満たす値にする（値は core/thingSpec.js の THING_SPEC、長さは mm）。
+  // ・浮く高さ hover より小さい。
+  // ・触れられる範囲の余白（box ×（1 − pictureRate）÷ 2 ＝ 約1.17mm）を超えない（超えると、絵が範囲からはみ出す）。
+  { key: 'thingSway', label: '浮かんだアイテムが上下する大きさ（0で止まる）', unit: 'mm', initial: 0.6, min: 0, max: 1, step: 0.1 },
+  { key: 'thingSwayTime', label: '浮かんだアイテムが1回上下する秒数', unit: '秒', initial: 3, min: 1, max: 8, step: 0.5 },
 ].map((item) => Object.freeze(item)));
 
 /** いまの値の置き場。書き換えるのは setFeel と resetFeel だけ。 */

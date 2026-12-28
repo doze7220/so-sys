@@ -1,5 +1,5 @@
 /**
- * @file 頼まれたときと、動くものや描き残しがある間だけ描き、止まったあとや頼まれたときに準備の仕事を少しずつ回し、描いたコマの長さを測る。
+ * @file 頼まれたときと、動くものや描き残しがある間だけ描き、止まったあと・頼まれたとき・紙面の変わらない小さな動きだけの間に準備の仕事を少しずつ回し、描いたコマの長さを測る。
  * 頼まれた時間を、描かずに待つ。
  */
 
@@ -18,6 +18,8 @@ const MAX_DT = 0.05;
  *
  * 描く更新では step、draw、onDraw の順に呼ぶ。step か draw が true の間は、次の更新でも描く。
  * 両方が false になったら描くのをやめ、次の更新から、prepare が false を返すまで1回ずつ呼ぶ。
+ * 続いている動きが、紙面の変わらない小さな動きだけ（isDrifting が true）の間は、描き残しがなければ、
+ * 描いたあとに prepare を1回呼ぶ（動きが止まらなくても、次に使うものの準備が進むように）。
  * @param {object} jobs ループで行う仕事
  * @param {(dt: number) => boolean} jobs.step 動きを dt 秒進める（まだ動くなら true）。dt は前の更新からの秒数で、
  *   動き始めの1回目は 0、上限は 0.05。状態を変えるのはここで行い、draw では変えない
@@ -25,6 +27,7 @@ const MAX_DT = 0.05;
  * @param {() => boolean} jobs.prepare 次に使うものを1つ準備する（準備したら true、することがなければ false）。描画はしない
  * @param {(count: number, length: number) => void} [jobs.onDraw] 描き終えるたびに、描いた回数の累計と、
  *   そのコマの長さ（ミリ秒）を渡して呼ぶ
+ * @param {() => boolean} [jobs.isDrifting] いま続いている動きが、紙面の変わらない小さな動きだけなら true
  * @returns {{
  *   request: () => void,
  *   prepare: () => void,
@@ -32,7 +35,7 @@ const MAX_DT = 0.05;
  * }} request は描き直しの依頼。次の更新までに何度呼んでも、描くのは1回。prepare は準備だけの依頼。
  *   wait は描かずに時間を待つ口
  */
-export function createLoop({ step, draw, prepare, onDraw }) {
+export function createLoop({ step, draw, prepare, onDraw, isDrifting }) {
   /** 次の更新を予約済みなら true */
   let scheduled = false;
   /** 次の更新で描くなら true */
@@ -89,6 +92,7 @@ export function createLoop({ step, draw, prepare, onDraw }) {
     const length = Math.max(interval, performance.now() - started);
     count += 1;
     if (onDraw) onDraw(count, length);
+    if (moving && !unfinished && isDrifting?.()) prepare();
 
     // 描き残しを埋めるだけの更新は、動きの続きではないので、時刻を持ち越さない
     if (moving) lastTime = time;
