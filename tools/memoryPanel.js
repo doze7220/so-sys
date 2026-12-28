@@ -24,12 +24,23 @@ function formatItem(id, numberOf) {
 }
 
 /**
+ * 今回の冒険で着いた項目を、表示する語にする。
+ * @param {ReadonlyArray<string>|null} reached 着いた項目の ID。null は「分からない」
+ * @param {(id: string) => number | null} numberOf 項目の番号を返す（本にない ID は null）
+ * @returns {string} 「ID（番号）」の並びか、「なし」か「分からない」
+ */
+function formatReached(reached, numberOf) {
+  if (reached === null) return '分からない';
+  return reached.length > 0 ? reached.map((id) => formatItem(id, numberOf)).join('、') : 'なし';
+}
+
+/**
  * 記憶を、表示する行にする。回数が0だけの累計は出さない。
  * @param {import('../js/book/bookMemory.js').SavedMemory} memory 冒険の記憶
  * @param {(id: string) => number | null} numberOf 項目の番号を返す（本にない ID は null）
  * @returns {string[]} 表示する行
  */
-function formatMemory({ place, broken, adventures, visits, picks }, numberOf) {
+function formatMemory({ place, reached, broken, adventures, visits, picks }, numberOf) {
   const visitLines = visits
     .filter(({ arrived, read }) => arrived > 0 || read > 0)
     .map(({ id, arrived, read }) => `  ${formatItem(id, numberOf)}: 着いた ${arrived}・読んだ ${read}`);
@@ -43,6 +54,7 @@ function formatMemory({ place, broken, adventures, visits, picks }, numberOf) {
     });
   return [
     `いま居る場面: ${place === null ? '分からない' : formatItem(place, numberOf)}`,
+    `今回の冒険で着いた項目: ${formatReached(reached, numberOf)}`,
     `ルールを破った: ${broken ? 'はい' : 'いいえ'}`,
     `冒険した回数: ${adventures}`,
     '項目ごと:',

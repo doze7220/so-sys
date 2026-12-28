@@ -11,14 +11,24 @@
  */
 
 /**
+ * 取ったアイテムの印を、表示する語にする。
+ * @param {Readonly<import('../js/book/charSheet.js').TakenMark>} mark 取った印
+ * @returns {string} 「名前（項目の ID・取り方）」
+ */
+function formatTaken({ id, name, lawful }) {
+  return `${name}（${id}・${lawful ? 'ルールどおり' : 'ルールに反して'}）`;
+}
+
+/**
  * シートの値を、表示する行にする。
  * @param {import('../js/book/charSheet.js').SavedCharSheet} snapshot シートの値
  * @returns {string[]} 表示する行
  */
-function formatCharSheet({ stats, belongings, done }) {
+function formatCharSheet({ stats, belongings, taken, done }) {
   return [
     ...stats.map(({ name, value, truth, first }) => `${name}: シート ${value}・本当 ${truth}・初め ${first}`),
     `持ち物: ${belongings.length > 0 ? belongings.join('、') : 'なし'}`,
+    `取ったアイテム: ${taken.length > 0 ? taken.map(formatTaken).join('、') : 'なし'}`,
     `書き直しが済んだ項目: ${done.length > 0 ? done.join('、') : 'なし'}`,
   ];
 }
