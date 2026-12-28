@@ -29,6 +29,7 @@ import { paperOf, totalSheets } from './sheetOrder.js';
  * 読むときは使える欄だけを残し、足りない欄の初めの数字は charSheet.js が決める（乱数はここに持ち込まない）。
  * 版の決まり：後から項目を足すときは、版を変えず、ない項目は最初の値とする。
  * ただし、記録があるのに memory がないときは、場面（place）を分からない（null）とする。
+ * memory に reached がないときも、着いた項目（reached）は分からない（null）とする。
  * 今ある項目の意味を変えるときだけ、版を上げる。
  * 項目を足すときは、型 SavedRecord、parseRecord、save、renewedRecord に書き足す。
  *
@@ -192,8 +193,9 @@ function parseRecord(raw, pageCount, items, rules) {
 }
 
 /**
- * 読んだ、項目の ID の並び（文を表示した項目、シートの書き直しが済んだ項目）を検査する。本にない ID、文字列でない値、重なりは捨てる。
- * @param {unknown} raw 記録の shown か sheet.done の値
+ * 読んだ、項目の ID の並び（文を表示した項目、シートの書き直しが済んだ項目、着いた項目）を検査する。
+ * 本にない ID、文字列でない値、重なりは捨てる。
+ * @param {unknown} raw 記録の shown、sheet.done、memory.reached の値
  * @param {ReadonlyArray<Item>} [items] 本の項目。省くと、何も残さない
  * @returns {ReadonlyArray<string>} 凍結した並び（並びでない値は空）
  */
@@ -201,6 +203,20 @@ function parseShown(raw, items = []) {
   const known = new Set(items.map((item) => item.id));
   const ids = Array.isArray(raw) ? raw.filter((id) => known.has(id)) : [];
   return Object.freeze([...new Set(ids)]);
+}
+
+/**
+ * 読んだ、着いた項目を検査する。欠けや壊れがあると、着いた所を着いていないとみなしかねないので、
+ * 場面が使えないとき、並びでないとき、文字列でない値が混ざるとき、いまの場面が入っていないときは、分からないとする。
+ * @param {unknown} raw 記録の memory.reached の値
+ * @param {string|null} place 検査した、いま居る場面（分からなければ null）
+ * @param {ReadonlyArray<Item>} items 本の項目
+ * @returns {ReadonlyArray<string>|null} 本にない ID と重なりを除いた凍結した並び。分からなければ null
+ */
+function parseReached(raw, place, items) {
+  const usable = place !== null && Array.isArray(raw)
+    && raw.every((id) => typeof id === 'string') && raw.includes(place);
+  return usable ? parseShown(raw, items) : null;
 }
 
 /**
@@ -215,12 +231,13 @@ function parseShown(raw, items = []) {
 function parseMemory(found, raw, items) {
   const first = startMemory(items);
   if (!found) return first;
-  const { place, broken, adventures, epilogue, visits, picks } =
+  const { place, reached, broken, adventures, epilogue, visits, picks } =
     typeof raw === 'object' && raw !== null ? raw : {};
   const known = items.some((item) => item.id === place);
 
   return Object.freeze({
     place: known ? place : null,
+    reached: parseReached(reached, known ? place : null, items),
     broken: known && broken === true,
     adventures: isCount(adventures) ? adventures : first.adventures,
     epilogue: Object.values(EPILOGUE).includes(epilogue) ? epilogue : first.epilogue,

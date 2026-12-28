@@ -391,11 +391,12 @@ function rewrite(record) {
 }
 
 /** 場面が分からず、何も数えていない記憶 */
-const UNKNOWN = { place: null, broken: false, adventures: 0, epilogue: null, visits: [], picks: [] };
+const UNKNOWN = { place: null, reached: null, broken: false, adventures: 0, epilogue: null, visits: [], picks: [] };
 
 /** 途中まで読んで、破った記憶 */
 const MEMORY = {
   place: 'a',
+  reached: ['start', 'a'],
   broken: true,
   adventures: 2,
   epilogue: 'broken',
@@ -457,7 +458,7 @@ test('場面が分からない記録を読んで、途中・始まり・結末�
 test('place が使えないか本にない ID なら、分からず、破っていない。ほかは残る', () => {
   for (const place of [undefined, null, 1, '', 'gone']) {
     assert.deepStrictEqual(readItemRecord({ memory: { ...MEMORY, place } }).memory,
-      { ...MEMORY, place: null, broken: false }, `${place}`);
+      { ...MEMORY, place: null, reached: null, broken: false }, `${place}`);
   }
   for (const memory of [null, 1, 'a', []]) {
     assert.deepStrictEqual(readItemRecord({ memory }).memory, UNKNOWN, JSON.stringify(memory));
@@ -504,7 +505,7 @@ test('名前を書き直した記録は、場面が始まりに戻り、一言�
     const memory = createBookMemory(book.items, openItemRecord().saved.memory);
     const renewed = renewedRecord('はなこ', true, memory.renewed());
     assert.deepStrictEqual(renewed.memory,
-      { ...MEMORY, place: 'start', broken: false, epilogue: null });
+      { ...MEMORY, place: 'start', reached: ['start'], broken: false, epilogue: null });
   });
 });
 
@@ -522,7 +523,7 @@ test('版 1 の壊れた名前・記憶・説明は使わず、memory がなけ�
       [{}, { ...EMPTY, memory: UNKNOWN }],
       [{ owner: ' たろう', explained: 1, memory: 'a' }, { ...EMPTY, memory: UNKNOWN }],
       [{ memory: { ...MEMORY, place: 'gone', adventures: -1 } },
-        { ...EMPTY, memory: { ...MEMORY, place: null, broken: false, adventures: 0 } }],
+        { ...EMPTY, memory: { ...MEMORY, place: null, reached: null, broken: false, adventures: 0 } }],
     ];
     for (const [fields, expected] of cases) {
       storage.data.set('so-sys:book:kari', JSON.stringify({ v: 1, ...fields }));
@@ -800,4 +801,19 @@ test('シートのない本の記録には sheet がなく、読まない', () =
     record.save(createBookState(makeItemBook()), createBookFolds(6, record.saved, () => {}), '', record.saved.memory, []);
     assert.equal('sheet' in JSON.parse(storage.data.get('so-sys:book:kari')), false);
   });
+});
+
+test('reached は、本にない ID と重なりを除いて読む', () => {
+  const memory = { ...MEMORY, reached: ['start', 'gone', 'a', 'start'] };
+  assert.deepStrictEqual(readShownRecord({ v: 2, memory }).memory, MEMORY);
+});
+
+test('reached がないか壊れた記録は、版 1 でも版 2 でも、分からないものとし、ほかは残る', () => {
+  const broken = [undefined, null, 'a', {}, [], ['start'], ['a', 1], ['a', null]];
+  for (const v of [1, 2]) {
+    for (const reached of broken) {
+      assert.deepStrictEqual(readShownRecord({ v, memory: { ...MEMORY, reached } }).memory,
+        { ...MEMORY, reached: null }, `${v} ${JSON.stringify(reached)}`);
+    }
+  }
 });

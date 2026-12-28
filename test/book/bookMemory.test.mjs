@@ -72,7 +72,7 @@ function unknownPlace() {
 test('始めて開いた本は、物語の始まりに居て、何も数えていない', () => {
   const { memory, changes } = setup();
   assert.deepEqual(memory.snapshot, {
-    place: 'start', broken: false, adventures: 0, epilogue: null, visits: [], picks: [],
+    place: 'start', reached: ['start'], broken: false, adventures: 0, epilogue: null, visits: [], picks: [],
   });
   assert.equal(changes(), 0);
 });
@@ -252,6 +252,7 @@ test('renewed は場面と今回の冒険を最初に戻して累計を引き継
   const before = memory.snapshot;
   assert.deepEqual(memory.renewed(), {
     place: 'start',
+    reached: ['start'],
     broken: false,
     adventures: 1,
     epilogue: null,
@@ -284,6 +285,16 @@ test('始まりのない本では、冒険した回数は増えない', () => {
   assert.equal(memory.snapshot.place, 'a');
 });
 
+test('始まりのない本では、着いた項目はずっと分からない', () => {
+  const { book } = parseBook({ id: 'n', items: [makeItem('a', ['a'])] });
+  assert.equal(startMemory(book.items).reached, null);
+  const memory = createBookMemory(book.items);
+  const page = book.pages.find((p) => p.type === PAGE_KIND.ITEM);
+  memory.choose(page, 0);
+  assert.equal(memory.snapshot.reached, null);
+  assert.equal(memory.renewed().reached, null);
+});
+
 test('raised を渡すと、道順どおりでも破ったことになる', () => {
   const { memory, page } = setup();
   memory.choose(page('start'), 0);
@@ -306,4 +317,106 @@ test('結末から「巻末へ」を raised で選ぶと、一言は「破った
   memory.choose(page('a'), 1);
   memory.choose(page('end'), 0, true);
   assert.equal(memory.snapshot.epilogue, 'broken');
+});
+
+test('着いた項目は、始まりに、選んだ行き先を重ねずに足し、巻末は足さず、めくるだけでは変わらない', () => {
+  const { book, memory, pick } = setup();
+  pick('start', 0);
+  assert.deepEqual(memory.snapshot.reached, ['start', 'a']);
+  pick('a', 0);
+  pick('b', 0);
+  assert.deepEqual(memory.snapshot.reached, ['start', 'a', 'b']);
+  pick('a', 1);
+  pick('end', 0);
+  createBookState(book).goTo(pageOfTarget(book, 'c'));
+  assert.deepEqual(memory.snapshot.reached, ['start', 'a', 'b', 'end']);
+  assert.equal(Object.isFrozen(memory.snapshot.reached), true);
+});
+
+test('始まりの項目で選ぶか、始まりに着くと、着いた項目は数え直す', () => {
+  const { memory, pick } = setup();
+  pick('start', 0);
+  pick('a', 1);
+  pick('end', 1);
+  assert.deepEqual(memory.snapshot.reached, ['start']);
+  pick('start', 0);
+  pick('a', 0);
+  pick('start', 1);
+  assert.deepEqual(memory.snapshot.reached, ['start', 'b']);
+});
+
+test('着いた項目が分からない間は分からないままで、始まりで選ぶか、始まりに着くと分かるようになる', () => {
+  const unknown = { ...unknownPlace(), reached: null };
+  const first = setup(unknown);
+  first.pick('a', 0);
+  assert.equal(first.memory.snapshot.reached, null);
+  first.pick('start', 0);
+  assert.deepEqual(first.memory.snapshot.reached, ['start', 'a']);
+  const second = setup(unknown);
+  second.pick('end', 1);
+  assert.deepEqual(second.memory.snapshot.reached, ['start']);
+});
+
+test('いま居る場面の項目か、今回の冒険で着いた項目のアイテムは、ルールどおりに取れて、何も変えない', () => {
+  const { memory, pick, changes } = setup();
+  pick('start', 0);
+  pick('a', 0);
+  const before = memory.snapshot;
+  for (const id of ['b', 'a', 'start']) assert.equal(memory.take(id), true, id);
+  assert.equal(memory.snapshot, before);
+  assert.equal(changes(), 2);
+});
+
+test('場面か着いた項目が分からない間は、どのアイテムも、ルールどおりに取れる', () => {
+  for (const saved of [unknownPlace(), { ...startMemory(makeBook().items), reached: null }]) {
+    const { memory, changes } = setup(saved);
+    assert.equal(memory.take('c'), true);
+    assert.equal(memory.snapshot.broken, false);
+    assert.equal(changes(), 0);
+  }
+});
+
+test('着いていない項目のアイテムを取ると、破ったことだけが付き、onChange は変わったときに1回', () => {
+  const { memory, pick, changes } = setup();
+  pick('start', 0);
+  const before = memory.snapshot;
+  assert.equal(memory.take('c'), false);
+  assert.deepEqual(memory.snapshot, { ...before, broken: true });
+  assert.equal(memory.take('c'), false);
+  assert.equal(changes(), 2);
+});
+
+test('unmet で、いま居る場面で選ぶと破ったことになり、行き先がいま居る場面と同じなら破らない', () => {
+  const { memory, page } = setup();
+  memory.choose(page('start'), 0);
+  memory.choose(page('a'), 0);
+  memory.choose(page('a'), 0, false, true);
+  assert.equal(memory.snapshot.broken, false);
+  memory.choose(page('b'), 0, false, true);
+  assert.equal(memory.snapshot.broken, true);
+});
+
+test('unmet は、場面か着いた項目が分からない間は調べない', () => {
+  const first = startMemory(makeBook().items);
+  const cases = [
+    [unknownPlace(), 'start'],
+    [unknownPlace(), 'a'],
+    [{ ...first, reached: null }, 'start'],
+    [{ ...first, place: 'a', reached: null }, 'a'],
+  ];
+  for (const [saved, id] of cases) {
+    const { memory, page } = setup(saved);
+    memory.choose(page(id), 0, false, true);
+    assert.equal(memory.snapshot.broken, false, `${saved.place} ${id}`);
+  }
+});
+
+test('unmet は、始まりで選んだときも調べ、分からない記録でも、始まりで選んだあとは調べる', () => {
+  const known = setup();
+  known.memory.choose(known.page('start'), 0, false, true);
+  assert.equal(known.memory.snapshot.broken, true);
+  const unknown = setup({ ...unknownPlace(), reached: null });
+  unknown.memory.choose(unknown.page('start'), 0);
+  unknown.memory.choose(unknown.page('a'), 0, false, true);
+  assert.equal(unknown.memory.snapshot.broken, true);
 });
