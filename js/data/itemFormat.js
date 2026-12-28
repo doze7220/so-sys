@@ -10,6 +10,16 @@ import { isPlainObject } from './plainObject.js';
  * @typedef {object} Choice
  * @property {string} to 行き先の項目の ID か、ENDING
  * @property {string|null} text 選択肢の文（文を省いた選択肢は null。行き先が ENDING なら必ず文字列）
+ * @property {string[]} [uses] 選ぶのに要り、使うと無くなる持ち物の名前（空でない文字列。重ならない。1つもない選択肢は持たない。
+ *   その名前が手に入るかは調べない）
+ */
+
+/**
+ * 項目に浮かぶアイテム。
+ * @typedef {object} Thing
+ * @property {string} name 取ると持ち物に書き足される名前（空でない文字列。1つの項目の中で重ならない。
+ *   取った印を、項目の ID と名前で見分けるため）
+ * @property {string} picture 絵の名前（空でない文字列。その名前の絵があるかは調べない）
  */
 
 /**
@@ -23,6 +33,7 @@ import { isPlainObject } from './plainObject.js';
  * @property {string[]} marks 印の並び（MARK の値。ないときは空）
  * @property {number} [page] 固定した番号（1〜項目の数の整数で、本の中で重ならない。固定しない項目は持たない）
  * @property {import('./charSheetFormat.js').StatChange[]} [changes] 数字の書き直し（1つもない項目は持たない）
+ * @property {Thing[]} [things] 浮かぶアイテム（1つもない項目は持たない）
  */
 
 /** 選択肢の行き先に書く、巻末を指す言葉。 */
@@ -75,6 +86,7 @@ export function storyStart(items) {
  * 省いた choices と marks は空の並びに、省いた選択肢の text は null にする。省いた page は持たせない。
  * heading と picture は、空でない文字列のときだけ持たせる（ほかの値は、間違いにせず、持たせない）。
  * changes は data/charSheetFormat.js の parseChanges で検査し、1つもなければ持たせない。
+ * things と選択肢の uses は、形を検査し、1つもなければ持たせない。
  * @param {unknown} raw JSON として読んだ items の値
  * @param {ReadonlyArray<string>} [statNames] 本のシートの欄の名前（省くと、欄が1つもない）
  * @returns {{items: Item[]|null, problem: string|null}} 成功すれば items、形が違えば problem に理由の文
@@ -106,7 +118,7 @@ export function parseItems(raw, statNames = []) {
   const items = [];
   const pages = new Set();
   for (let i = 0; i < raw.length; i += 1) {
-    const { id, page, heading, picture, text, choices, marks, changes } = raw[i];
+    const { id, page, heading, picture, text, choices, marks, changes, things } = raw[i];
     const place = `items[${i}]（${id}）`;
     if (page !== undefined) {
       if (!Number.isInteger(page) || page < 1 || page > raw.length) {
@@ -139,11 +151,16 @@ export function parseItems(raw, statNames = []) {
     if (parsedChanges.problem !== null) {
       return fail(`${place}: ${parsedChanges.problem}`);
     }
+    const parsedThings = parseThings(things);
+    if (parsedThings.problem !== null) {
+      return fail(`${place}: ${parsedThings.problem}`);
+    }
     const item = { id, text, choices: parsedChoices, marks: parsedMarks };
     if (page !== undefined) item.page = page;
     if (typeof heading === 'string' && heading !== '') item.heading = heading;
     if (typeof picture === 'string' && picture !== '') item.picture = picture;
     if (parsedChanges.changes !== null) item.changes = parsedChanges.changes;
+    if (parsedThings.things !== null) item.things = parsedThings.things;
     items.push(item);
   }
 
@@ -160,7 +177,7 @@ function parseChoice(raw, ids) {
   if (!isPlainObject(raw)) {
     return { choice: null, problem: '選択肢がオブジェクトではない' };
   }
-  const { to, text } = raw;
+  const { to, text, uses } = raw;
   if (typeof to !== 'string' || to === '') {
     return { choice: null, problem: 'to が空でない文字列ではない' };
   }
@@ -173,7 +190,75 @@ function parseChoice(raw, ids) {
   if (to === ENDING && text === undefined) {
     return { choice: null, problem: `行き先が "${ENDING}" の選択肢は text を省けない` };
   }
-  return { choice: { to, text: text ?? null }, problem: null };
+  const parsedUses = parseUses(uses);
+  if (parsedUses.problem !== null) {
+    return { choice: null, problem: parsedUses.problem };
+  }
+  const choice = { to, text: text ?? null };
+  if (parsedUses.uses !== null) choice.uses = parsedUses.uses;
+  return { choice, problem: null };
+}
+
+/**
+ * 選択肢の要る持ち物の並びを検査して写す。
+ * @param {unknown} raw uses の値（省略されていれば undefined）
+ * @returns {{uses: string[]|null, problem: string|null}} 成功すれば uses
+ *   （省いたか、1つもないときは null）、形が違えば problem に理由の文
+ */
+function parseUses(raw) {
+  if (raw === undefined) {
+    return { uses: null, problem: null };
+  }
+  if (!Array.isArray(raw)) {
+    return { uses: null, problem: 'uses が配列ではない' };
+  }
+  const uses = new Set();
+  for (let i = 0; i < raw.length; i += 1) {
+    if (typeof raw[i] !== 'string' || raw[i] === '') {
+      return { uses: null, problem: `uses[${i}] が空でない文字列ではない` };
+    }
+    if (uses.has(raw[i])) {
+      return { uses: null, problem: `uses[${i}] の名前（${JSON.stringify(raw[i])}）が重なっている` };
+    }
+    uses.add(raw[i]);
+  }
+  return { uses: uses.size === 0 ? null : [...uses], problem: null };
+}
+
+/**
+ * 項目のアイテムの並びを検査して写す。知らない項目は写さない。
+ * @param {unknown} raw things の値（省略されていれば undefined）
+ * @returns {{things: Thing[]|null, problem: string|null}} 成功すれば things
+ *   （省いたか、1つもないときは null）、形が違えば problem に理由の文
+ */
+function parseThings(raw) {
+  if (raw === undefined) {
+    return { things: null, problem: null };
+  }
+  if (!Array.isArray(raw)) {
+    return { things: null, problem: 'things が配列ではない' };
+  }
+  const things = [];
+  const names = new Set();
+  for (let i = 0; i < raw.length; i += 1) {
+    const place = `things[${i}]`;
+    if (!isPlainObject(raw[i])) {
+      return { things: null, problem: `${place}: アイテムがオブジェクトではない` };
+    }
+    const { name, picture } = raw[i];
+    if (typeof name !== 'string' || name === '') {
+      return { things: null, problem: `${place}: name が空でない文字列ではない` };
+    }
+    if (typeof picture !== 'string' || picture === '') {
+      return { things: null, problem: `${place}: picture が空でない文字列ではない` };
+    }
+    if (names.has(name)) {
+      return { things: null, problem: `${place}: name（${JSON.stringify(name)}）が重なっている` };
+    }
+    names.add(name);
+    things.push({ name, picture });
+  }
+  return { things: things.length === 0 ? null : things, problem: null };
 }
 
 /**

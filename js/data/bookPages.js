@@ -49,8 +49,9 @@ function endPage(book) {
 
 /**
  * 持ち主の名前に合わせて、項目を持つ本のページを作り直す。項目の番号の順は data/itemOrder.js が決める。
- * ページに絵（picture）を付けるのは、ここだけ。項目の絵の名前で本の pictures を引き、文と絵の両方のページに付ける。
- * 名前のない項目と、引けない名前の項目のページには、picture を付けない。
+ * ページに絵（picture）とアイテム（things）を付けるのは、ここだけ。項目とアイテムの絵の名前で本の pictures を引き、
+ * 文と絵の両方のページに付ける。名前のない項目と、引けない名前の項目のページには、picture を付けない。
+ * 絵を引けないアイテムは並びに入れず（見えない物を取らせないため）、1つも残らないページには、things を付けない。
  * @param {import('./bookFormat.js').Book} book 整えた本（書き換えない）
  * @param {string} owner そろえた持ち主の名前（data/ownerName.js）。名前のない本は空の文字列
  * @returns {import('./bookFormat.js').Book} pages だけを差し替えた新しい本。項目を持たない本は、渡された本そのもの
@@ -58,9 +59,11 @@ function endPage(book) {
 export function bindBook(book, owner) {
   if (book.items === undefined) return book;
   const owned = book.ownerLabel !== undefined;
-  const names = new Map(book.items.map((item) => [item.id, item.picture]));
-  const pairs = toItemPages(orderItems(book.items, owner))
-    .map((page) => itemPair(page, pictureNamed(book, names.get(page.id))));
+  const itemsById = new Map(book.items.map((item) => [item.id, item]));
+  const pairs = toItemPages(orderItems(book.items, owner)).map((page) => {
+    const item = itemsById.get(page.id);
+    return itemPair(page, pictureNamed(book, item.picture), thingsOf(book, item));
+  });
   if (!owned && pairs.length === 0) return { ...book, pages: [] };
   const front = owned
     ? { type: PAGE_KIND.TITLE, title: book.title, ownerLabel: book.ownerLabel, owner }
@@ -81,15 +84,31 @@ function pictureNamed(book, name) {
 }
 
 /**
+ * 1つの項目のアイテムの、名前と引いた絵の並びを作る。
+ * @param {import('./bookFormat.js').Book} book 整えた本
+ * @param {import('./itemFormat.js').Item} item 整えた項目
+ * @returns {import('./bookFormat.js').Page['things']} 絵を引けたアイテムの並び。1つもなければ undefined
+ */
+function thingsOf(book, item) {
+  const things = (item.things ?? []).flatMap(({ name, picture }) => {
+    const found = pictureNamed(book, picture);
+    return found === undefined ? [] : [{ name, picture: found }];
+  });
+  return things.length === 0 ? undefined : things;
+}
+
+/**
  * 1つの項目の、文のページと絵のページの組を作る。
  * @param {import('./bookFormat.js').Page} page 項目の文のページ
  * @param {import('./pictureFormat.js').Picture|undefined} picture 項目の絵（ないときは、どちらにも付けない）
+ * @param {import('./bookFormat.js').Page['things']} things 項目のアイテム（ないときは、どちらにも付けない）
  * @returns {[import('./bookFormat.js').Page, import('./bookFormat.js').Page]} 文のページと絵のページ
  */
-function itemPair(page, picture) {
-  const back = { type: PAGE_KIND.PICTURE, id: page.id };
-  if (picture === undefined) return [page, back];
-  return [{ ...page, picture }, { ...back, picture }];
+function itemPair(page, picture, things) {
+  const extra = {};
+  if (picture !== undefined) extra.picture = picture;
+  if (things !== undefined) extra.things = things;
+  return [{ ...page, ...extra }, { type: PAGE_KIND.PICTURE, id: page.id, ...extra }];
 }
 
 /**

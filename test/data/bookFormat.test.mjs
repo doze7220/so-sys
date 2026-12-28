@@ -357,3 +357,22 @@ test('同じ名前の欄、本にない欄、0 の増減、pages の本の sheet
   assertRejected({ id: 'test', items: changing({ stat: '力', by: 0 }), sheet: { stats: [stat] } }, /by/);
   assertRejected(makeRaw({ sheet: { stats: [stat] } }), /sheet は items の本にだけ/);
 });
+
+test('sheet のある本は、things と uses が項目に残る', () => {
+  const items = [{ id: 'a', text: 'あ', things: [{ name: '鍵', picture: 'key' }], choices: [{ to: 'a', uses: ['鍵'] }] }];
+  for (const sheet of [{ belongings: ['袋'] }, { stats: [{ name: '力', add: 7, dice: 1, divide: 2 }] }]) {
+    const { book, problem } = parseBook({ id: 'test', items, sheet });
+    assert.equal(problem, null);
+    assert.deepStrictEqual(book.items[0].things, [{ name: '鍵', picture: 'key' }]);
+    assert.deepStrictEqual(book.items[0].choices[0].uses, ['鍵']);
+  }
+});
+
+test('sheet のない本に things か uses があると、失敗する', () => {
+  const things = [{ id: 'a', text: 'あ', things: [{ name: '鍵', picture: 'key' }] }];
+  const uses = [{ id: 'a', text: 'あ', choices: [{ to: 'a', uses: ['鍵'] }] }];
+  for (const sheet of [undefined, {}]) {
+    assertRejected({ id: 'test', items: things, sheet }, /^items\[0\]（a）: .*things/);
+    assertRejected({ id: 'test', items: uses, sheet }, /^items\[0\]（a）の choices\[0\]: .*uses/);
+  }
+});

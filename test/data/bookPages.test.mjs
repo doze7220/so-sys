@@ -321,3 +321,30 @@ test('絵は、文と絵の両方のページに付く。名前を引けない�
     }
   }
 });
+
+test('アイテムは、引いた絵を付けて文と絵の両方のページに付く。絵を引けないアイテムは入らない', () => {
+  const picture = { seed: 1, strokes: [{ kind: 'line', points: [0, 0, 1, 1] }] };
+  const items = [
+    { id: 'a', text: '本文', things: [{ name: '鍵', picture: 'key' }, { name: '石', picture: 'none' }, { name: '縄', picture: 'key' }] },
+    { id: 'b', text: '本文', things: [{ name: '石', picture: 'toString' }] },
+    { id: 'c', text: '本文' },
+  ];
+  const sheet = { belongings: ['袋'] };
+  const book = makeBook(0, { ...OWNED, items, sheet, pictures: { key: picture } });
+  const expected = [{ name: '鍵', picture }, { name: '縄', picture }];
+  for (const bound of [book, bindBook(book, 'たろう')]) {
+    const pages = bound.pages.filter((page) => page.id !== undefined);
+    assert.equal(pages.length, 6);
+    for (const page of pages) {
+      if (page.id === 'a') assert.deepStrictEqual(page.things, expected);
+      else assert.equal(Object.hasOwn(page, 'things'), false);
+      assert.equal(Object.hasOwn(page, 'picture'), false);
+    }
+  }
+});
+
+test('絵が1つもない本では、アイテムはページに付かない', () => {
+  const items = [{ id: 'a', text: '本文', things: [{ name: '鍵', picture: 'key' }] }];
+  const book = makeBook(0, { items, sheet: { belongings: ['袋'] } });
+  assert.equal(book.pages.some((page) => Object.hasOwn(page, 'things')), false);
+});

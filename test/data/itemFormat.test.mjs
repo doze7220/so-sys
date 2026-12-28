@@ -246,3 +246,75 @@ test('changes の間違いは、項目の場所を入れて失敗する。欄の
     /^items\[0\]（a）: changes\[0\]: 欄 "力" がない$/,
   );
 });
+
+test('things は、書いた順に名前と絵の名前を持ち、知らない項目は写さない', () => {
+  const things = [{ name: '鍵', picture: 'key', extra: 1 }, { name: '縄', picture: 'key' }];
+  const { items, problem } = parseItems(deepFreeze([makeItem('a', { things }), makeItem('b', { things: [{ name: '鍵', picture: 'key' }] })]));
+  assert.equal(problem, null);
+  assert.deepEqual(items[0].things, [{ name: '鍵', picture: 'key' }, { name: '縄', picture: 'key' }]);
+  assert.deepEqual(items[1].things, [{ name: '鍵', picture: 'key' }]);
+});
+
+test('things と uses のない項目と、空の並びの項目は、持たない', () => {
+  const { items, problem } = parseItems([
+    makeItem('a', { choices: [{ to: 'a', text: 'b' }] }),
+    makeItem('b', { things: [], choices: [{ to: 'a', text: 'b', uses: [] }] }),
+  ]);
+  assert.equal(problem, null);
+  for (const item of items) {
+    assert.equal(Object.hasOwn(item, 'things'), false);
+    assert.deepStrictEqual(item.choices, [{ to: 'a', text: 'b' }]);
+  }
+});
+
+test('things の間違いは、項目の場所を入れて失敗する', () => {
+  for (const things of [null, 0, '鍵', {}]) {
+    assertRejected([makeItem('a', { things })], /^items\[0\]（a）: things が配列ではない/);
+  }
+  const key = { name: '鍵', picture: 'key' };
+  const cases = [
+    [null, /オブジェクト/],
+    ['鍵', /オブジェクト/],
+    [{ picture: 'key' }, /name が/],
+    [{ name: '', picture: 'key' }, /name が/],
+    [{ name: 1, picture: 'key' }, /name が/],
+    [{ name: '縄' }, /picture が/],
+    [{ name: '縄', picture: '' }, /picture が/],
+    [{ name: '縄', picture: 1 }, /picture が/],
+    [{ name: '鍵', picture: 'other' }, /重なっている/],
+  ];
+  for (const [thing, reason] of cases) {
+    const { items, problem } = parseItems([makeItem('a', { things: [key, thing] })]);
+    assert.equal(items, null);
+    assert.match(problem, /^items\[0\]（a）: things\[1\]: /);
+    assert.match(problem, reason);
+  }
+});
+
+test('uses は、ある選択肢だけが、書いた順に持つ', () => {
+  const choices = [{ to: 'a', text: 'b', uses: ['鍵', '縄'] }, { to: 'a', uses: ['鍵'] }, { to: 'a' }];
+  const { items, problem } = parseItems(deepFreeze([makeItem('a', { choices })]));
+  assert.equal(problem, null);
+  assert.deepStrictEqual(items[0].choices, [
+    { to: 'a', text: 'b', uses: ['鍵', '縄'] },
+    { to: 'a', text: null, uses: ['鍵'] },
+    { to: 'a', text: null },
+  ]);
+});
+
+test('uses は、空でない、重ならない名前の配列でなければならない', () => {
+  const cases = [
+    [null, /uses が配列ではない/],
+    ['鍵', /uses が配列ではない/],
+    [{}, /uses が配列ではない/],
+    [[''], /uses\[0\] が空でない文字列ではない/],
+    [['鍵', 1], /uses\[1\] が空でない文字列ではない/],
+    [['鍵', '鍵'], /uses\[1\].*重なっている/],
+  ];
+  for (const [uses, reason] of cases) {
+    const { items, problem } = parseItems([makeItem('a', { choices: [{ to: 'a', uses }] })]);
+    assert.equal(items, null);
+    assert.match(problem, /^items\[0\]（a）の choices\[0\]: /);
+    assert.match(problem, reason);
+  }
+});
