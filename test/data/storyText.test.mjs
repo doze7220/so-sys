@@ -591,3 +591,50 @@ test('アイテムと使うの欄は、値が2つでないか、どちらかが�
     }
   }
 });
+
+test('戦闘の欄・判定・敵・得な道の欄を読み分ける。判定の減る数は省くと 0', () => {
+  const { story, problems } = readStory(makeText(
+    '戦闘の欄：技術点、体力',
+    '■ a',
+    '判定：技術点',
+    '得な道：hall',
+    '■ b',
+    '判定 : 運勢点 ， １',
+    '■ c',
+    '敵：暗がりの獣、６、4',
+  ));
+  assert.deepEqual(problems, []);
+  assert.deepStrictEqual(story.fightStats, { skill: '技術点', life: '体力', line: 3 });
+  assert.deepStrictEqual(story.items[0].check, { stat: '技術点', cost: 0, line: 5 });
+  assert.deepStrictEqual(story.items[0].good, { to: 'hall', line: 6 });
+  assert.deepStrictEqual(story.items[1].check, { stat: '運勢点', cost: 1, line: 8 });
+  assert.deepStrictEqual(story.items[2].fight, { name: '暗がりの獣', skill: 6, life: 4, line: 10 });
+  assert.equal(Object.hasOwn(story.items[2], 'check'), false);
+  assert.equal(Object.hasOwn(story.items[0], 'fight'), false);
+});
+
+test('戦闘の欄・判定・敵・得な道の欄の、値の個数と数の範囲の間違いは、値を入れない', () => {
+  for (const value of ['技術点', '技術点、', '、体力', 'a、b、c']) {
+    const story = assertOneError(makeText(`戦闘の欄：${value}`, '■ a'), 3, null, /欄「戦闘の欄」/);
+    assert.equal(Object.hasOwn(story, 'fightStats'), false, value);
+  }
+  const place = { id: 'a', heading: '' };
+  const cases = [
+    ['判定', 'check', ['a、1、2', '、1', 'a、', 'a、-1', 'a、100', 'a、x', 'a、1.5']],
+    ['敵', 'fight', ['獣、6', '獣、6、4、1', '、6、4', '獣、-1、4', '獣、100、4', '獣、6、0', '獣、6、100', '獣、x、4']],
+    ['得な道', 'good', ['a、b', '、']],
+  ];
+  for (const [name, key, values] of cases) {
+    for (const value of values) {
+      const story = assertOneError(makeText('■ a', `${name}：${value}`), 4, place, new RegExp(`欄「${name}」`));
+      assert.equal(Object.hasOwn(story.items[0], key), false, value);
+    }
+  }
+});
+
+test('戦闘の欄・判定・敵・得な道の欄は、同じ所に1つだけ', () => {
+  assertOneError(makeText('戦闘の欄：a、b', '戦闘の欄：a、b', '■ x'), 4, null, /2つある/);
+  for (const line of ['判定：a', '敵：獣、1、1', '得な道：b']) {
+    assertOneError(makeText('■ x', line, line), 5, { id: 'x', heading: '' }, /2つある/);
+  }
+});

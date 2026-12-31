@@ -12,7 +12,7 @@
  * 名前に括弧などの文字でない字が入る欄は、FIELD_LINE にも要る（今は EPILOGUE_FIELDS の名前を FIELD_LINE に並べている）。
  */
 
-import { STAT_MAX, statRuleProblem } from './charSheetFormat.js';
+import { STAT_MAX, STAT_MIN, statRuleProblem } from './charSheetFormat.js';
 import { ENDING, EPILOGUE, MARK } from './itemFormat.js';
 
 /**
@@ -55,6 +55,9 @@ import { ENDING, EPILOGUE, MARK } from './itemFormat.js';
  * @property {WrittenChange[]} [changes] 数字の書き直し（書いた順。1つもない項目は持たない）
  * @property {WrittenThing[]} [things] 浮かぶアイテム（書いた順。1つもない項目は持たない）
  * @property {WrittenUse[]} [uses] 選択肢の要る持ち物（書いた順。1つもない項目は持たない）
+ * @property {WrittenCheck} [check] 判定（欄を書かない項目は持たない）
+ * @property {WrittenFight} [fight] 戦闘の相手（欄を書かない項目は持たない）
+ * @property {WrittenGood} [good] 得な道の行き先（欄を書かない項目は持たない）
  */
 
 /**
@@ -89,6 +92,38 @@ import { ENDING, EPILOGUE, MARK } from './itemFormat.js';
  */
 
 /**
+ * 読み分けた、判定。
+ * @typedef {object} WrittenCheck
+ * @property {string} stat 欄の名前（本にある欄かは storyCheck.js が調べる）
+ * @property {number} cost 判定で減る数（STAT_MIN〜STAT_MAX の整数。省いて書いたときは 0）
+ * @property {number} line 1から数えた行
+ */
+
+/**
+ * 読み分けた、戦闘の相手。
+ * @typedef {object} WrittenFight
+ * @property {string} name 相手の名前（長さと書体の字は storyCheck.js が調べる）
+ * @property {number} skill 相手の比べる数（STAT_MIN〜STAT_MAX の整数）
+ * @property {number} life 相手の減る数（1〜STAT_MAX の整数）
+ * @property {number} line 1から数えた行
+ */
+
+/**
+ * 読み分けた、得な道。
+ * @typedef {object} WrittenGood
+ * @property {string} to 得な道の選択肢の行き先（その項目の選択肢にあるかは storyCheck.js が調べる）
+ * @property {number} line 1から数えた行
+ */
+
+/**
+ * 読み分けた、戦闘に使う欄。
+ * @typedef {object} WrittenFightStats
+ * @property {string} skill 比べる欄にする、欄の名前（本にある欄かは storyCheck.js が調べる）
+ * @property {string} life 減る欄にする、欄の名前（本にある欄か、比べる欄と違うかは storyCheck.js が調べる）
+ * @property {number} line 1から数えた行
+ */
+
+/**
  * 読み分けた文章。
  * @typedef {object} Story
  * @property {Written|null} title 題名
@@ -97,6 +132,7 @@ import { ENDING, EPILOGUE, MARK } from './itemFormat.js';
  * @property {{kept?: Written, broken?: Written}} [epilogue] 巻末の一言（鍵は EPILOGUE の値。どちらの欄も書かない本は持たない）
  * @property {WrittenStat[]} [stats] 数字の欄（書いた順。1つもない本は持たない）
  * @property {Written[]} [belongings] 初めの持ち物の名前（書いた順。1つもない本は持たない）
+ * @property {WrittenFightStats} [fightStats] 戦闘に使う欄（欄を書かない本は持たない）
  * @property {StoryItem[]} items 書いた順の項目の並び
  */
 
@@ -132,6 +168,7 @@ const BOOK_FIELDS = new Map([
   ),
   ['数字', addStat],
   ['持ち物', addBelonging],
+  ['戦闘の欄', setFightStats],
 ]);
 
 /** 項目に書ける欄。欄を足すときは、このファイルの先頭のコメントの順に直す。 */
@@ -142,6 +179,9 @@ const ITEM_FIELDS = new Map([
   ['書き直し', addChange],
   ['アイテム', addThing],
   ['使う', addUse],
+  ['判定', setCheck],
+  ['敵', setFight],
+  ['得な道', setGood],
 ]);
 
 /** 同じ所に何行でも書ける欄の名前。ほかの欄は、同じ所に1つだけ。 */
@@ -542,6 +582,98 @@ function addUse(item, value) {
   const [to, name] = parts;
   item.uses = [...(item.uses ?? []), { to, name, line: value.line }];
   return [];
+}
+
+/**
+ * 戦闘の欄の欄の値（比べる欄の名前、減る欄の名前）を分けて、本に入れる。
+ * 本にある欄か、2つが違うかは調べない（storyCheck.js が調べる）。
+ * @type {FieldSetter}
+ * @param {Story} story 欄の名前を入れる文章
+ * @param {Written} value 欄の値と行
+ * @returns {string[]} 間違いの文の並び。間違いがあれば、入れない
+ */
+function setFightStats(story, value) {
+  const parts = splitValues(value.text);
+  if (parts.length !== 2 || parts.includes('')) {
+    return [`欄「戦闘の欄」の値「${value.text}」が、「比べる欄の名前、減る欄の名前」の2つではない`];
+  }
+  const [skill, life] = parts;
+  story.fightStats = { skill, life, line: value.line };
+  return [];
+}
+
+/**
+ * 判定の欄の値（欄の名前と、省ける減る数）を分けて、項目に入れる。
+ * @type {FieldSetter}
+ * @param {StoryItem} item 判定を入れる項目
+ * @param {Written} value 欄の値と行
+ * @returns {string[]} 間違いの文の並び。間違いがあれば、入れない
+ */
+function setCheck(item, value) {
+  const parts = splitValues(value.text);
+  if (parts.length > 2 || parts.includes('')) {
+    return [`欄「判定」の値「${value.text}」が、「欄の名前」か「欄の名前、減る数」ではない`];
+  }
+  const [stat, amount] = parts;
+  const cost = amount === undefined ? 0 : integerOf(amount);
+  if (!isWithin(cost, STAT_MIN)) {
+    return [`欄「判定」の減る数「${amount}」が、${STAT_MIN} 以上 ${STAT_MAX} 以下の整数ではない`];
+  }
+  item.check = { stat, cost, line: value.line };
+  return [];
+}
+
+/**
+ * 敵の欄の値（名前、比べる数、減る数）を分けて、項目に入れる。名前の長さは調べない（storyCheck.js が調べる）。
+ * @type {FieldSetter}
+ * @param {StoryItem} item 相手を入れる項目
+ * @param {Written} value 欄の値と行
+ * @returns {string[]} 間違いの文の並び。間違いがあれば、入れない
+ */
+function setFight(item, value) {
+  const parts = splitValues(value.text);
+  if (parts.length !== 3 || parts.includes('')) {
+    return [`欄「敵」の値「${value.text}」が、「名前、比べる数、減る数」の3つではない`];
+  }
+  const [name, skillText, lifeText] = parts;
+  const skill = integerOf(skillText);
+  const life = integerOf(lifeText);
+  const messages = [];
+  if (!isWithin(skill, STAT_MIN)) {
+    messages.push(`欄「敵」の1つ目の数「${skillText}」が、${STAT_MIN} 以上 ${STAT_MAX} 以下の整数ではない`);
+  }
+  if (!isWithin(life, 1)) {
+    messages.push(`欄「敵」の2つ目の数「${lifeText}」が、1 以上 ${STAT_MAX} 以下の整数ではない`);
+  }
+  if (messages.length === 0) item.fight = { name, skill, life, line: value.line };
+  return messages;
+}
+
+/**
+ * 得な道の欄の値（行き先）を項目に入れる。
+ * 選択肢より前に書く欄なので、ここでは選択肢に付けない（付けるのは storyBook.js の itemOf）。
+ * @type {FieldSetter}
+ * @param {StoryItem} item 得な道を入れる項目
+ * @param {Written} value 欄の値と行
+ * @returns {string[]} 間違いの文の並び。間違いがあれば、入れない
+ */
+function setGood(item, value) {
+  const parts = splitValues(value.text);
+  if (parts.length !== 1 || parts[0] === '') {
+    return [`欄「得な道」の値「${value.text}」が、行き先1つではない`];
+  }
+  item.good = { to: parts[0], line: value.line };
+  return [];
+}
+
+/**
+ * 数が、下の端から STAT_MAX までの整数かを返す。
+ * @param {number} number 調べる数（整数の書き方でなかったものは NaN）
+ * @param {number} min 下の端
+ * @returns {boolean} 範囲の中の整数なら true
+ */
+function isWithin(number, min) {
+  return Number.isInteger(number) && number >= min && number <= STAT_MAX;
 }
 
 /**

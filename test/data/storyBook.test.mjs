@@ -183,3 +183,38 @@ test('行き先の合う選択肢が1つでない使うは、どの選択肢に�
   assert.deepStrictEqual(item.choices, [{ to: 'a', text: '一' }, { to: 'a', text: '二' }]);
   assert.equal(Object.hasOwn(item, 'things'), false);
 });
+
+test('戦闘の欄は sheet.fight に、判定と敵は項目に、得な道は行き先の合う選択肢に入る', () => {
+  const base = { heading: '', line: 1, paragraphs: [], marks: [] };
+  const data = bookDataOf({
+    title: { text: '試し', line: 1 },
+    id: { text: 'trial', line: 2 },
+    stats: [{ rule: { name: '力', add: 5, dice: 0, divide: 1 }, line: 3 }],
+    fightStats: { skill: '力', life: '命', line: 4 },
+    items: [
+      {
+        ...base,
+        id: 'a',
+        choices: [{ to: 'b', text: '進む', line: 6 }, { to: 'a', text: '戻る', line: 7 }],
+        check: { stat: '力', cost: 0, line: 5 },
+        good: { to: 'b', line: 5 },
+      },
+      { ...base, id: 'b', choices: [], fight: { name: '獣', skill: 6, life: 4, line: 9 } },
+    ],
+  });
+  assert.deepStrictEqual(data.sheet.fight, { skill: '力', life: '命' });
+  assert.deepStrictEqual(data.items[0].check, { stat: '力', cost: 0 });
+  assert.deepStrictEqual(data.items[0].choices, [{ to: 'b', text: '進む', good: true }, { to: 'a', text: '戻る' }]);
+  assert.deepStrictEqual(data.items[1].fight, { name: '獣', skill: 6, life: 4 });
+  assert.equal(Object.hasOwn(data.items[0], 'fight'), false);
+  assert.equal(Object.hasOwn(data.items[1], 'check'), false);
+});
+
+test('行き先の合う選択肢が1つでない得な道は、どの選択肢にも付かない', () => {
+  const item = itemOf({
+    ...STORY_ITEM,
+    choices: [{ to: 'a', text: '一', line: 3 }, { to: 'a', text: '二', line: 4 }],
+    good: { to: 'a', line: 2 },
+  });
+  assert.deepStrictEqual(item.choices, [{ to: 'a', text: '一' }, { to: 'a', text: '二' }]);
+});

@@ -295,3 +295,31 @@ test('アイテムと使うの欄は、book.json の things と uses になり�
   ]);
   assert.equal(parseBook(data).problem, null);
 });
+
+test('戦闘の欄・判定・敵・得な道の欄から作った本のデータは、parseBook で読める', () => {
+  const text = [
+    '題名：試しの本',
+    'ID：trial',
+    '数字：力、5、0、1',
+    '数字：命、5、0、1',
+    '戦闘の欄：力、命',
+    '■ gate',
+    'ページ：1',
+    '判定：力',
+    '得な道：den',
+    '門がある。',
+    '→ den　進む',
+    '■ den',
+    '敵：獣、6、4',
+    '得な道：gate',
+    '→ gate　戻る',
+  ].join('\n');
+  const { json, problems } = compileStory(text, hasAll);
+  assert.deepEqual(problems, []);
+  const { book, problem } = parseBook(JSON.parse(json));
+  assert.equal(problem, null);
+  assert.deepEqual(book.sheet.fight, { skill: '力', life: '命' });
+  assert.deepEqual(book.items[0].check, { stat: '力', cost: 0 });
+  assert.deepEqual(book.items[0].choices, [{ to: 'den', text: '進む', good: true }]);
+  assert.deepEqual(book.items[1].fight, { name: '獣', skill: 6, life: 4 });
+});

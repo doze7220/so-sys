@@ -630,3 +630,131 @@ test('1つの項目のアイテムは、4つは注意なし、5つは ■ の行
     [atA(3, 'アイテムが多すぎる（4つまで。いまは 5つ）', 'warning')],
   );
 });
+
+/**
+ * 判定と戦闘の欄を持つ、項目が2つの作り物の文章を検査する。
+ * 項目 a の ■ は3行目で、項目 b への選択肢（30行目）を持つ。戦闘の欄は20行目、数字の欄は10行目から。
+ * @param {object} [parts] 差し替える部分
+ * @param {object} [parts.item] 項目 a の欄
+ * @param {string[]} [parts.names] 数字の欄の名前
+ * @param {[string, string]|null} [parts.fight] 戦闘の欄の2つ（null なら書かない）
+ * @param {(ch: string) => boolean} [parts.hasGlyph] 書体に字があるかを返す関数
+ * @returns {object[]} 知らせの並び
+ */
+function checkTrials({ item = {}, names = ['力', '命'], fight = ['力', '命'], hasGlyph = hasAll } = {}) {
+  const items = [
+    makeItem('a', 3, { page: { number: 1, line: 3 }, choices: [{ to: 'b', text: '進む', line: 30 }], ...item }),
+    makeItem('b', 40),
+  ];
+  const story = {
+    title: null,
+    id: null,
+    stats: names.map((name, i) => ({ rule: { name, add: 1, dice: 0, divide: 1 }, line: 10 + i })),
+    ...(fight !== null && { fightStats: { skill: fight[0], life: fight[1], line: 20 } }),
+    items,
+  };
+  return checkStory(story, hasGlyph);
+}
+
+/** 作り物の判定の欄 */
+const CHECK = { stat: '力', cost: 0, line: 5 };
+/** 作り物の敵の欄 */
+const FOE = { name: '獣', skill: 6, life: 4, line: 6 };
+/** 作り物の得な道の欄 */
+const GOOD = { to: 'b', line: 7 };
+
+/**
+ * 本の全体の知らせを作る。
+ * @param {number} line 行
+ * @param {string} message 知らせの文
+ * @param {string} [level] 重さ
+ * @returns {object} 知らせ
+ */
+function atBook(line, message, level = 'error') {
+  return { level, line, item: null, message };
+}
+
+test('正しい判定と戦闘の欄は、知らせがない', () => {
+  assert.deepEqual(checkTrials({ item: { check: CHECK, good: GOOD } }), []);
+  assert.deepEqual(checkTrials({ item: { fight: FOE, good: GOOD } }), []);
+});
+
+test('判定と戦闘の欄が、本の数字の欄にないか、戦闘の欄の2つが同じなのは間違い', () => {
+  assert.deepEqual(
+    checkTrials({ item: { check: { ...CHECK, stat: '運' }, good: GOOD } }),
+    [atA(5, '判定の欄「運」が、本の数字の欄にない')],
+  );
+  assert.deepEqual(checkTrials({ fight: ['技', '命'] }), [atBook(20, '戦闘の欄「技」が、本の数字の欄にない')]);
+  assert.deepEqual(checkTrials({ fight: ['力', '力'] }), [atBook(20, '戦闘の欄の2つが、同じ欄「力」になっている')]);
+});
+
+test('戦闘の欄のない本の敵は、敵の欄の行の間違い', () => {
+  assert.deepEqual(
+    checkTrials({ item: { fight: FOE, good: GOOD }, fight: null }),
+    [atA(6, '本に欄「戦闘の欄」がないので、欄「敵」を書けない')],
+  );
+});
+
+test('1つの項目の判定と敵の両方は間違い', () => {
+  assert.deepEqual(
+    checkTrials({ item: { check: CHECK, fight: FOE, good: GOOD } }),
+    [atA(6, '欄「判定」と「敵」は、1つの項目に両方書けない')],
+  );
+});
+
+test('得な道のない判定か敵と、判定も敵もない得な道は間違い', () => {
+  assert.deepEqual(checkTrials({ item: { check: CHECK } }), [atA(5, '判定か敵のある項目に、欄「得な道」がない')]);
+  assert.deepEqual(checkTrials({ item: { fight: FOE } }), [atA(6, '判定か敵のある項目に、欄「得な道」がない')]);
+  assert.deepEqual(checkTrials({ item: { good: GOOD } }), [atA(7, '欄「得な道」があるのに、判定も敵もない')]);
+});
+
+test('得な道の行き先の選択肢がないか、2つ以上あるのは間違い', () => {
+  assert.deepEqual(
+    checkTrials({ item: { check: CHECK, good: { to: 'c', line: 7 } } }),
+    [atA(7, '得な道の行き先が「c」の選択肢が、この項目にない')],
+  );
+  const choices = [{ to: 'b', text: '一', line: 30 }, { to: 'b', text: '二', line: 31 }];
+  assert.deepEqual(
+    checkTrials({ item: { check: CHECK, good: GOOD, choices } }),
+    [atA(7, '得な道の行き先が「b」の選択肢が2つあって、どれか決められない')],
+  );
+});
+
+test('相手の名前は、8字は知らせず、9字と書体にない字は敵の欄の行の間違い', () => {
+  const check = (name, hasGlyph) => checkTrials({ item: { fight: { ...FOE, name }, good: GOOD }, hasGlyph });
+  assert.deepEqual(check('あ'.repeat(8)), []);
+  assert.deepEqual(check('あ'.repeat(9)), [atA(6, `相手の名前「${'あ'.repeat(9)}」が長すぎる（8字まで）`)]);
+  assert.deepEqual(check('é', lacking('é')), [atA(6, '書体にない文字「é」（U+00E9）')]);
+});
+
+test('判定か戦闘のある項目は、9行は注意なし、10行は ■ の行の注意', () => {
+  for (const rest of [{ check: CHECK }, { fight: FOE }]) {
+    const item = (count) => ({ ...rest, good: GOOD, paragraphs: paragraphs(count) });
+    // 番号の行と、選択肢の前の空きと、選択肢の行があるので、段落6つで9行になる。
+    assert.deepEqual(checkTrials({ item: item(6) }), []);
+    assert.deepEqual(
+      checkTrials({ item: item(7) }),
+      [atA(3, '判定か戦闘のある項目が9行を超えている（10行）', 'warning')],
+    );
+  }
+});
+
+test('戦闘のある項目の選択肢の文は、6字は注意なし、7字は選択肢の行の注意。判定では知らせない', () => {
+  const choices = (length) => [{ to: 'b', text: 'あ'.repeat(length), line: 30 }];
+  assert.deepEqual(checkTrials({ item: { fight: FOE, good: GOOD, choices: choices(6) } }), []);
+  assert.deepEqual(
+    checkTrials({ item: { fight: FOE, good: GOOD, choices: choices(7) } }),
+    [atA(30, '戦闘のある項目の選択肢の文が6字を超えている（7字）', 'warning')],
+  );
+  assert.deepEqual(checkTrials({ item: { check: CHECK, good: GOOD, choices: choices(7) } }), []);
+});
+
+test('戦闘のある本の数字の欄は、3欄は注意なし、4欄は戦闘の欄の行の注意。戦闘がなければ知らせない', () => {
+  const item = { fight: FOE, good: GOOD };
+  assert.deepEqual(checkTrials({ item, names: ['力', '命', '運'] }), []);
+  assert.deepEqual(
+    checkTrials({ item, names: ['力', '命', '運', '知'] }),
+    [atBook(20, '戦闘のある本の数字の欄が3欄を超えている（4欄）', 'warning')],
+  );
+  assert.deepEqual(checkTrials({ names: ['力', '命', '運', '知'] }), []);
+});

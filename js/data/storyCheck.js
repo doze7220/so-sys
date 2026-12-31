@@ -5,6 +5,7 @@
 import { BELONGING_NAME_MAX, STAT_COUNT_MAX, STAT_NAME_MAX } from '../core/charSheetSpec.js';
 import { PAGE_GRID } from '../core/pageSpec.js';
 import { THING_COUNT_MAX, THING_LINES_MAX } from '../core/thingSpec.js';
+import { FIGHT_CHOICE_MAX, FIGHT_STAT_MAX, FOE_NAME_MAX, TRIAL_LINES_MAX } from '../core/trialSpec.js';
 import { ENDING, EPILOGUE, MARK } from './itemFormat.js';
 import { headingRoom, layoutEpilogue, layoutItem, longestNumberLength } from './itemLayout.js';
 import { itemOf, usedPictureNames } from './storyBook.js';
@@ -48,6 +49,13 @@ export function checkStory(story, hasGlyph, pictureNames = []) {
     ...findBadUses(story.items, story.belongings ?? []),
     ...findThingsWithoutSheet(story),
     ...findCrowdedThings(story.items),
+    ...findBadTrialStats(story),
+    ...findBadTrials(story),
+    ...findBadGoods(story.items),
+    ...findLongFoeNames(story.items),
+    ...findCrowdedTrials(story.items),
+    ...findLongFightChoices(story.items),
+    ...findCrowdedFightStats(story),
   ];
 }
 
@@ -191,7 +199,7 @@ function findBadPages(items) {
 }
 
 /**
- * 題名、持ち主の欄、巻末の一言、数字の欄の名前、持ち物の名前、アイテムの名前、見出し、段落、選択肢の文から、
+ * 題名、持ち主の欄、巻末の一言、数字の欄の名前、持ち物の名前、アイテムの名前、相手の名前、見出し、段落、選択肢の文から、
  * 書体に字がない文字を見つける。シートの名前も、本の書体で調べる（鉛筆の書体にない字は、本の書体で出るため）。
  * @param {import('./storyText.js').Story} story 読み分けた文章
  * @param {(ch: string) => boolean} hasGlyph 本の書体に字があるかを返す関数
@@ -242,6 +250,9 @@ function findMissingGlyphs(story, hasGlyph) {
     }
     for (const { name, line } of item.things ?? []) {
       check(name, line, item);
+    }
+    if (item.fight !== undefined) {
+      check(item.fight.name, item.fight.line, item);
     }
   }
   return problems;
@@ -601,6 +612,179 @@ function findCrowdedThings(items) {
     }
   }
   return problems;
+}
+
+/**
+ * 判定と戦闘の欄が指す、数字の欄の間違いを見つける。本の数字の欄にない欄と、戦闘の欄の2つが同じことの2つ。
+ * @param {import('./storyText.js').Story} story 読み分けた文章
+ * @returns {import('./storyText.js').Problem[]} 判定の欄か戦闘の欄の行の間違いの並び
+ */
+function findBadTrialStats(story) {
+  const names = new Set((story.stats ?? []).map(({ rule }) => rule.name));
+  const problems = [];
+  if (story.fightStats !== undefined) {
+    const { skill, life, line } = story.fightStats;
+    for (const stat of new Set([skill, life])) {
+      if (!names.has(stat)) {
+        problems.push(makeProblem('error', line, null, `戦闘の欄「${stat}」が、本の数字の欄にない`));
+      }
+    }
+    if (skill === life) {
+      problems.push(makeProblem('error', line, null, `戦闘の欄の2つが、同じ欄「${skill}」になっている`));
+    }
+  }
+  for (const item of story.items) {
+    if (item.check !== undefined && !names.has(item.check.stat)) {
+      problems.push(makeProblem(
+        'error',
+        item.check.line,
+        item,
+        `判定の欄「${item.check.stat}」が、本の数字の欄にない`,
+      ));
+    }
+  }
+  return problems;
+}
+
+/**
+ * 判定と敵の欄の組み合わせの間違いを見つける。戦闘の欄のない本の敵、1つの項目の判定と敵の両方、
+ * 得な道のない判定と敵、判定も敵もない項目の得な道の4つ。
+ * @param {import('./storyText.js').Story} story 読み分けた文章
+ * @returns {import('./storyText.js').Problem[]} その欄の行の間違いの並び
+ *   （両方あるときは後に書いた欄の行、得な道がないときは先に書いた欄の行）
+ */
+function findBadTrials(story) {
+  const problems = [];
+  for (const item of story.items) {
+    const { check, fight, good } = item;
+    const lines = [check, fight].filter((written) => written !== undefined).map((written) => written.line);
+    if (fight !== undefined && story.fightStats === undefined) {
+      problems.push(makeProblem('error', fight.line, item, '本に欄「戦闘の欄」がないので、欄「敵」を書けない'));
+    }
+    if (lines.length === 2) {
+      problems.push(makeProblem('error', Math.max(...lines), item, '欄「判定」と「敵」は、1つの項目に両方書けない'));
+    }
+    if (lines.length > 0 && good === undefined) {
+      problems.push(makeProblem('error', Math.min(...lines), item, '判定か敵のある項目に、欄「得な道」がない'));
+    }
+    if (lines.length === 0 && good !== undefined) {
+      problems.push(makeProblem('error', good.line, item, '欄「得な道」があるのに、判定も敵もない'));
+    }
+  }
+  return problems;
+}
+
+/**
+ * 得な道の行き先の選択肢が、その項目にないか、2つ以上あるものを見つける。
+ * @param {import('./storyText.js').StoryItem[]} items 項目の並び
+ * @returns {import('./storyText.js').Problem[]} 得な道の欄の行の間違いの並び
+ */
+function findBadGoods(items) {
+  const problems = [];
+  for (const item of items) {
+    if (item.good === undefined) {
+      continue;
+    }
+    const { to, line } = item.good;
+    const count = item.choices.filter((choice) => choice.to === to).length;
+    if (count === 0) {
+      problems.push(makeProblem('error', line, item, `得な道の行き先が「${to}」の選択肢が、この項目にない`));
+    } else if (count > 1) {
+      problems.push(makeProblem(
+        'error',
+        line,
+        item,
+        `得な道の行き先が「${to}」の選択肢が${count}つあって、どれか決められない`,
+      ));
+    }
+  }
+  return problems;
+}
+
+/**
+ * 長すぎる相手の名前を見つける。書体にない字は findMissingGlyphs が見つける。
+ * @param {import('./storyText.js').StoryItem[]} items 項目の並び
+ * @returns {import('./storyText.js').Problem[]} 敵の欄の行の間違いの並び
+ */
+function findLongFoeNames(items) {
+  return items
+    .filter(({ fight }) => fight !== undefined && Array.from(fight.name).length > FOE_NAME_MAX)
+    .map((item) => makeProblem(
+      'error',
+      item.fight.line,
+      item,
+      `相手の名前「${item.fight.name}」が長すぎる（${FOE_NAME_MAX}字まで）`,
+    ));
+}
+
+/**
+ * 行の多すぎる、判定か戦闘のある項目を見つける。行の数は itemLayout.js の layoutItem で数える。
+ * @param {import('./storyText.js').StoryItem[]} items 項目の並び
+ * @returns {import('./storyText.js').Problem[]} ■ の行の注意の並び
+ */
+function findCrowdedTrials(items) {
+  // 行の数は番号で変わらないので、番号はどれも 1 にする。
+  const numbering = { numberOf: numberOne, numberLength: longestNumberLength(items.length) };
+  const problems = [];
+  for (const item of items) {
+    if (item.check === undefined && item.fight === undefined) {
+      continue;
+    }
+    const lines = layoutItem(itemOf(item), numbering).lines.length;
+    if (lines > TRIAL_LINES_MAX) {
+      problems.push(makeProblem(
+        'warning',
+        item.line,
+        item,
+        `判定か戦闘のある項目が${TRIAL_LINES_MAX}行を超えている（${lines}行）`,
+      ));
+    }
+  }
+  return problems;
+}
+
+/**
+ * 戦闘のある項目の、長すぎる選択肢の文を見つける。
+ * @param {import('./storyText.js').StoryItem[]} items 項目の並び
+ * @returns {import('./storyText.js').Problem[]} 選択肢の行の注意の並び
+ */
+function findLongFightChoices(items) {
+  const problems = [];
+  for (const item of items) {
+    if (item.fight === undefined) {
+      continue;
+    }
+    for (const { text, line } of item.choices) {
+      if (text !== null && Array.from(text).length > FIGHT_CHOICE_MAX) {
+        problems.push(makeProblem(
+          'warning',
+          line,
+          item,
+          `戦闘のある項目の選択肢の文が${FIGHT_CHOICE_MAX}字を超えている（${Array.from(text).length}字）`,
+        ));
+      }
+    }
+  }
+  return problems;
+}
+
+/**
+ * 戦闘のある本の、多すぎる数字の欄を見つける。戦闘の欄のない本は調べない（敵の欄を findBadTrials が知らせる）。
+ * @param {import('./storyText.js').Story} story 読み分けた文章
+ * @returns {import('./storyText.js').Problem[]} 戦闘の欄の行の注意の並び（0件か1件）
+ */
+function findCrowdedFightStats(story) {
+  const count = story.stats?.length ?? 0;
+  const fights = story.items.some((item) => item.fight !== undefined);
+  if (story.fightStats === undefined || !fights || count <= FIGHT_STAT_MAX) {
+    return [];
+  }
+  return [makeProblem(
+    'warning',
+    story.fightStats.line,
+    null,
+    `戦闘のある本の数字の欄が${FIGHT_STAT_MAX}欄を超えている（${count}欄）`,
+  )];
 }
 
 /**

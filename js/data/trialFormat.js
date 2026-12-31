@@ -16,8 +16,8 @@ import { isPlainObject } from './plainObject.js';
  * 項目の戦闘の相手。
  * @typedef {object} FightRule
  * @property {string} name 相手の名前（空でない文字列。長さは調べない）
- * @property {number} skill 相手の技術点（STAT_MIN〜STAT_MAX の整数）
- * @property {number} life 相手の体力（1〜STAT_MAX の整数）
+ * @property {number} skill 相手の比べる数（STAT_MIN〜STAT_MAX の整数）
+ * @property {number} life 相手の減る数（1〜STAT_MAX の整数）
  */
 
 /**

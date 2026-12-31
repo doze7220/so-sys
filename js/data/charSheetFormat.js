@@ -31,8 +31,8 @@ export const DIE_FACES = 6;
 /**
  * 戦闘に使う欄の名前。2つは違う欄。
  * @typedef {object} FightStats
- * @property {string} skill 技術点にする欄の名前
- * @property {string} life 体力にする欄の名前
+ * @property {string} skill 比べる欄にする、欄の名前
+ * @property {string} life 減る欄にする、欄の名前
  */
 
 /**
