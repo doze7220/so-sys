@@ -25,6 +25,7 @@ import { spreadOf } from './data/pageOrder.js';
 import { createCharSheetInput } from './input/charSheetInput.js';
 import { createChoiceInput } from './input/choiceInput.js';
 import { createCornerInput } from './input/cornerInput.js';
+import { createDiceInput } from './input/diceInput.js';
 import { createFingerInput } from './input/fingerInput.js';
 import { createFoldListInput } from './input/foldListInput.js';
 import { createFoldNoteInput } from './input/foldNoteInput.js';
@@ -39,6 +40,7 @@ import { createCharSheetSlide } from './view/charSheetSlide.js';
 import { createCharSheetWriting } from './view/charSheetWriting.js';
 import { createChoiceMark } from './view/choiceMark.js';
 import { createCornerMotion } from './view/cornerMotion.js';
+import { createDiceMotion } from './view/diceMotion.js';
 import { createEpilogueFade } from './view/epilogueFade.js';
 import { createFingerPeek } from './view/fingerPeek.js';
 import { createFingerSlide } from './view/fingerSlide.js';
@@ -148,6 +150,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
   const charSheetWriting = createCharSheetWriting();
   const thingFloat = createThingFloat();
   const thingFlight = createThingFlight();
+  const diceMotion = createDiceMotion();
   /** いまのコマで続いている動きが、アイテムの浮かぶ動きだけなら true */
   let drifting = false;
 
@@ -201,6 +204,16 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
   }
 
   /**
+   * 開いている判定か戦闘の項目と、そのダイス。
+   * @returns {import('./view/screenView.js').Scene['trial']} restingItem() が判定か戦闘の項目でなければ null
+   */
+  function trialScene() {
+    const id = restingItem()?.id;
+    const view = id === undefined ? null : trials.of(id);
+    return view && { id, view, dice: diceMotion.active, statCount: charSheet.snapshot.stats.length };
+  }
+
+  /**
    * いま画面に描くもの。
    * @returns {Parameters<typeof screen.draw>[0]} 画面の組み立てに渡す値
    */
@@ -231,6 +244,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
     charSheet: charSheetScene(),
     things: thingScene(),
     flights: thingFlight.flights,
+    trial: trialScene(),
   });
 
   /**
@@ -375,7 +389,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
   }
 
   /**
-   * openedItem() のうち、指のページを覗いていないもの。項目の上に現れる物（アイテム）の条件は、ここだけに書く。
+   * openedItem() のうち、指のページを覗いていないもの。項目の上に現れる物（アイテムとダイス）の条件は、ここだけに書く。
    * @returns {Readonly<import('./book/bookState.js').Page> | null} 条件がそろわなければ null
    */
   function restingItem() {
@@ -428,10 +442,10 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
   }
 
   /**
-   * 紙と本と指と角と折り目の一覧と説明のメモと巻末の一言と文の出方と浮かぶアイテムと取ったアイテムとキャラシート（出入りと置き方）の動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
+   * 紙と本と指と角と折り目の一覧と説明のメモと巻末の一言と文の出方と浮かぶアイテムとダイスと取ったアイテムとキャラシート（出入りと置き方）の動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
    * （めくり終えた紙の位置は、ずらしていないときの位置と同じなので、絵は飛ばない）。
    * @param {number} dt 進める秒数
-   * @returns {boolean} 紙か本か指か角か一覧かメモか一言か文かアイテムかシートのどれかが、まだ動くなら true
+   * @returns {boolean} 紙か本か指か角か一覧かメモか一言か文かアイテムかダイスかシートのどれかが、まだ動くなら true
    */
   function step(dt) {
     // 紙が増えるのは操作の受け取りの中だけなので、進める前を見れば、このコマのめくりが分かる
@@ -455,6 +469,9 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
     const peeking = peek.advance(dt);
     arriveThings();
     const floating = thingFloat.advance(dt);
+    // 進めてから知らせる（置き直したコマは、diceInput が続きのコマを頼む）
+    const dicing = diceMotion.advance(dt);
+    diceInput.attend(restingItem()?.id ?? null);
     const cornering = corner.advance(dt);
     const listing = list.advance(dt);
     const noting = note.advance(dt);
@@ -471,7 +488,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
     thingInput.attend();
     const sheeting = charSheetSlide.advance(dt);
     const busy = turning || shifting || sliding || peeking || cornering || listing || noting || rising || fading
-      || penning || taking || sheeting || laying;
+      || penning || taking || sheeting || laying || dicing;
     // 止まった紙面で、マウスの下の選択肢を調べ直す（アイテムが浮かんでいる間も、紙面は止まっている）
     if (!busy) choiceInput.refresh();
     drifting = !busy && floating;
@@ -555,6 +572,12 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
     float: thingFloat,
     flight: thingFlight,
     slide: charSheetSlide,
+    requestDraw: loop.request,
+  });
+
+  const diceInput = createDiceInput({
+    motion: diceMotion,
+    getTrials: () => trials,
     requestDraw: loop.request,
   });
 
@@ -770,6 +793,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
     textFade.reset();
     thingFloat.reset();
     thingFlight.reset();
+    diceMotion.reset();
     fingers = createBookFingers(book);
     turn = createPageTurn(book, fingers, createFreshRng());
     reportMemory();

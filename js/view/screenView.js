@@ -1,6 +1,6 @@
 /**
  * @file 画面全体（机、本の下の影、本の厚み、各ページ、途中の文の出方と巻末の一言、ページの角、選択肢の薄い線、
- * 指しおりの指、浮かんだアイテム、浮いている紙、キャラシート、取られて動くアイテム、説明のメモ、折り目の一覧）を1枚のキャンバスに組み立てて描く。
+ * 指しおりの指、浮かんだアイテム、ダイスと計算の字、浮いている紙、キャラシート、取られて動くアイテム、説明のメモ、折り目の一覧）を1枚のキャンバスに組み立てて描く。
  */
 
 import { PAGE_KIND } from '../core/pageKind.js';
@@ -11,6 +11,7 @@ import { drawChoiceMark } from './choiceMarkView.js';
 import { cornerAnchor, cornerSize } from './cornerPlace.js';
 import { drawCorner } from './cornerView.js';
 import { createDeskView } from './deskView.js';
+import { drawDice } from './diceView.js';
 import { drawRisingEpilogue } from './epilogueView.js';
 import { createFingerView } from './fingerView.js';
 import { drawFoldList } from './foldListView.js';
@@ -21,6 +22,8 @@ import { drawStack } from './stackView.js';
 import { createTextFadeView } from './textFadeView.js';
 import { textFrame } from './textPlace.js';
 import { createThingView } from './thingView.js';
+import { placedTrial } from './trialPlace.js';
+import { drawTrial } from './trialView.js';
 
 /** 本の下の影の色 */
 const SHADOW_COLOR = 'rgba(20,8,2,.65)';
@@ -124,6 +127,10 @@ function drawBookShadow(ctx, { slots, dpr, pageHeight }, shadow) {
  *   度合い（0〜1）、lift は紙からの高さ（mm）。省くか null なら、浮かんでいない
  * @property {ReadonlyArray<Readonly<import('./thingFlight.js').ActiveFlight>>} [flights] 取られてシートへ動く途中の
  *   アイテム（ThingFlight の flights）。省くか空なら、描かない
+ * @property {Readonly<{ id: string, view: import('../book/trials.js').TrialView,
+ *   dice: Readonly<import('./diceMotion.js').ActiveDice> | null, statCount: number }> | null} [trial] 開いている
+ *   判定か戦闘の項目。id は項目、view は trials.of の値、dice はダイスの様子、statCount はシートの数字の欄の数。
+ *   省くか null なら、ダイスも計算の字もない
  */
 
 /**
@@ -198,6 +205,26 @@ export function createScreenView(canvas) {
   }
 
   /**
+   * 置かれているダイスと、そのそばの字と丸を描く。ダイスの項目が、知らされた項目と違う間（次のコマで
+   * 置き直すまで）は描かない。指の位置と同じ CSS ピクセルの座標にして描き、ctx の状態は元に戻す。
+   * @param {Scene} scene 描くもの。book は null でないこと
+   * @param {import('./bookPose.js').BookPose} pose 本の各部のいまの位置
+   * @returns {void}
+   */
+  function drawTrialThings(scene, pose) {
+    const { trial, textShown = true } = scene;
+    if (!trial?.dice || trial.dice.id !== trial.id) return;
+    const place = placedTrial(scene, pose);
+    if (!place) return;
+    const { dpr } = pose.layout;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawTrial(ctx, { place, motion: trial.dice, page: place.page, textShown });
+    drawDice(ctx, { place, motion: trial.dice, kind: trial.view.kind });
+    ctx.restore();
+  }
+
+  /**
    * 選択肢の薄い線を描く。紙が浮いている間と、線のページが下に寝ている面にないとき
    * （読み終えた側の面を含む）は描かない。
    * @param {Scene} scene 描くもの。book は null でないこと
@@ -263,8 +290,8 @@ export function createScreenView(canvas) {
      * 画面全体を描き直す。キャンバスの大きさも配置に合わせる。
      * ページは、画像を画素の整数の位置へ、ページの画素数の幅と高さで置く（細かい絵は等倍になり、小さい絵は広がる）。
      * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、途中の文の出方、
-     * 浮かび上がる途中の巻末の一言、それらの角、選択肢の薄い線、寝ている紙に挟んだ指、浮かんでいるアイテム
-     * （紙が浮いている間は描かない）、浮いている紙（BookPose の leaves の順に、紙ごとの影、紙、その紙の表に乗っている指）、
+     * 浮かび上がる途中の巻末の一言、それらの角、選択肢の薄い線、寝ている紙に挟んだ指、浮かんでいるアイテム、
+     * 置かれているダイスと計算の字（どちらも紙が浮いている間は描かない）、浮いている紙（BookPose の leaves の順に、紙ごとの影、紙、その紙の表に乗っている指）、
      * キャラシート、取られて動く途中のアイテム、説明のメモ、折り目の一覧。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
      * @returns {boolean} 作りきれない画像か、絵の加工を待つ画像を、小さい絵か代わりの姿か無地で代えたら true
@@ -314,7 +341,10 @@ export function createScreenView(canvas) {
       drawPlaceCorners(places, pose.layout);
       drawMark(scene, pose);
       drawFingers(pose.fingers, null, dpr);
-      if (leaves.length === 0) thingView.drawFloating(ctx, scene, pose);
+      if (leaves.length === 0) {
+        thingView.drawFloating(ctx, scene, pose);
+        drawTrialThings(scene, pose);
+      }
       const spine = Math.round(spineX * dpr);
       leaves.forEach((leaf, i) => {
         const [front, back] = taken.leaves[i];
