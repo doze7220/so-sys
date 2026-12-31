@@ -29,7 +29,11 @@
     ],
     "belongings": [
       "空のランタン"
-    ]
+    ],
+    "fight": {
+      "skill": "技術点",
+      "life": "体力"
+    }
   },
   "items": [
     {
@@ -115,14 +119,19 @@
       "choices": [
         {
           "to": "hall",
-          "text": "技術点以下なら、渡りきって"
+          "text": "技術点以下なら、渡りきって",
+          "good": true
         },
         {
           "to": "fall",
           "text": "技術点より大きいなら"
         }
       ],
-      "marks": []
+      "marks": [],
+      "check": {
+        "stat": "技術点",
+        "cost": 0
+      }
     },
     {
       "id": "fall",
@@ -185,14 +194,19 @@
       "choices": [
         {
           "to": "hall",
-          "text": "運勢点以下なら、抜けきって"
+          "text": "運勢点以下なら、抜けきって",
+          "good": true
         },
         {
           "to": "catfight",
           "text": "大きいなら、やわらかいものを踏んで"
         }
       ],
-      "marks": []
+      "marks": [],
+      "check": {
+        "stat": "運勢点",
+        "cost": 1
+      }
     },
     {
       "id": "catfight",
@@ -202,14 +216,20 @@
       "choices": [
         {
           "to": "cat",
-          "text": "勝ったなら"
+          "text": "勝ったなら",
+          "good": true
         },
         {
           "to": "death",
           "text": "負けたなら"
         }
       ],
-      "marks": []
+      "marks": [],
+      "fight": {
+        "name": "暗がりの獣",
+        "skill": 6,
+        "life": 4
+      }
     },
     {
       "id": "cat",
@@ -324,14 +344,20 @@
       "choices": [
         {
           "to": "truth",
-          "text": "勝ったなら"
+          "text": "勝ったなら",
+          "good": true
         },
         {
           "to": "death",
           "text": "負けたなら"
         }
       ],
-      "marks": []
+      "marks": [],
+      "fight": {
+        "name": "火の番人",
+        "skill": 7,
+        "life": 6
+      }
     },
     {
       "id": "truth",

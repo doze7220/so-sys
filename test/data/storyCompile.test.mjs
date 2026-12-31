@@ -323,3 +323,25 @@ test('戦闘の欄・判定・敵・得な道の欄から作った本のデー�
   assert.deepEqual(book.items[0].choices, [{ to: 'den', text: '進む', good: true }]);
   assert.deepEqual(book.items[1].fight, { name: '獣', skill: 6, life: 4 });
 });
+
+test('kienai-hi の本は、戦闘の欄と、判定2つと戦闘2つと、それぞれの得な道を持つ', () => {
+  const book = readBookFile('kienai-hi');
+  assert.deepEqual(book.sheet.fight, { skill: '技術点', life: '体力' });
+  assert.deepEqual(
+    book.items.filter((item) => item.check !== undefined).map((item) => [item.id, item.check]),
+    [['careful', { stat: '技術点', cost: 0 }], ['sneak', { stat: '運勢点', cost: 1 }]],
+  );
+  assert.deepEqual(
+    book.items.filter((item) => item.fight !== undefined).map((item) => [item.id, item.fight]),
+    [
+      ['catfight', { name: '暗がりの獣', skill: 6, life: 4 }],
+      ['battle', { name: '火の番人', skill: 7, life: 6 }],
+    ],
+  );
+  assert.deepEqual(
+    book.items.flatMap((item) => item.choices
+      .filter((choice) => choice.good === true)
+      .map((choice) => [item.id, choice.to])),
+    [['careful', 'hall'], ['sneak', 'hall'], ['catfight', 'cat'], ['battle', 'truth']],
+  );
+});
