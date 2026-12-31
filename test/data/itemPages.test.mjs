@@ -97,3 +97,12 @@ test('要る持ち物は、ある選択肢の行の範囲にだけ付き、行�
   assert.deepStrictEqual(page.choices, [{ ...before.choices[0], uses: ['鍵', '縄'] }, before.choices[1]]);
   assert.deepEqual(Object.keys(before.choices[1]).sort(), ['end', 'first', 'to']);
 });
+
+test('得な道の印は、ある選択肢の行の範囲にだけ付き、行は変わらない', () => {
+  const choices = [{ to: 'a', text: 'いく', uses: ['鍵'], good: true }, { to: 'a', text: 'もどる' }];
+  const plain = choices.map(({ to, text }) => ({ to, text }));
+  const [page] = toItemPages([{ ...FIRST, choices }]);
+  const [before] = toItemPages([{ ...FIRST, choices: plain }]);
+  assert.deepEqual(page.lines, before.lines);
+  assert.deepStrictEqual(page.choices, [{ ...before.choices[0], uses: ['鍵'], good: true }, before.choices[1]]);
+});

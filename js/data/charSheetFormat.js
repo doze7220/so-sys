@@ -1,5 +1,5 @@
 /**
- * @file キャラクターシートのデータ（数字の欄の決め方、初めの持ち物、項目の書き直し）の形と数字の範囲を決め、検査して整える。
+ * @file キャラクターシートのデータ（数字の欄の決め方、初めの持ち物、戦闘に使う欄、項目の書き直し）の形と数字の範囲を決め、検査して整える。
  */
 
 import { isPlainObject } from './plainObject.js';
@@ -25,6 +25,14 @@ export const DIE_FACES = 6;
  * @typedef {object} CharSheetRules
  * @property {StatRule[]} stats 数字の欄の並び（書いた順がシートの並び。ないときは空）
  * @property {string[]} belongings 初めの持ち物の名前の並び（ないときは空）
+ * @property {FightStats} [fight] 戦闘に使う欄（戦闘のない本は、この鍵そのものを持たない）
+ */
+
+/**
+ * 戦闘に使う欄の名前。2つは違う欄。
+ * @typedef {object} FightStats
+ * @property {string} skill 技術点にする欄の名前
+ * @property {string} life 体力にする欄の名前
  */
 
 /**
@@ -60,6 +68,7 @@ export function statRuleProblem({ add, dice, divide }) {
 /**
  * 本のデータの sheet の値を検査して写す。raw は書き換えない。知らない項目は写さない。
  * stats と belongings は省ける（空の並びにする）。名前の長さと欄の数は調べない。
+ * fight は省ける（鍵を持たせない）。書くなら、skill と life は stats にある、違う欄の名前。
  * @param {unknown} raw sheet の値（省略されていれば undefined）
  * @returns {{charSheet: CharSheetRules|null, problem: string|null}} 成功すれば charSheet
  *   （省いたか、欄も持ち物もないときは null）、形が違えば problem に理由の文
@@ -73,7 +82,7 @@ export function parseCharSheet(raw) {
   const fail = (problem) => ({ charSheet: null, problem });
   if (raw === undefined) return { charSheet: null, problem: null };
   if (!isPlainObject(raw)) return fail('sheet がオブジェクトではない');
-  const { stats = [], belongings = [] } = raw;
+  const { stats = [], belongings = [], fight } = raw;
   if (!Array.isArray(stats)) return fail('sheet.stats が配列ではない');
   if (!Array.isArray(belongings)) return fail('sheet.belongings が配列ではない');
 
@@ -97,8 +106,19 @@ export function parseCharSheet(raw) {
     }
   }
 
+  // 欄も持ち物もない sheet を null にする前に調べる（ない欄を指す fight を見逃さない）。
+  if (fight !== undefined) {
+    if (!isPlainObject(fight)) return fail('sheet.fight がオブジェクトではない');
+    for (const key of ['skill', 'life']) {
+      if (!names.has(fight[key])) return fail(`sheet.fight.${key}: 欄 ${JSON.stringify(fight[key])} がない`);
+    }
+    if (fight.skill === fight.life) return fail('sheet.fight: skill と life が同じ欄');
+  }
+
   if (parsedStats.length === 0 && belongings.length === 0) return { charSheet: null, problem: null };
-  return { charSheet: { stats: parsedStats, belongings: [...belongings] }, problem: null };
+  const charSheet = { stats: parsedStats, belongings: [...belongings] };
+  if (fight !== undefined) charSheet.fight = { skill: fight.skill, life: fight.life };
+  return { charSheet, problem: null };
 }
 
 /**

@@ -105,3 +105,30 @@ test('changes の間違いは、理由の文になる', () => {
     assert.match(problem, reason);
   }
 });
+
+test('sheet.fight は、欄の名前の組として写る。省いた sheet は、鍵を持たない', () => {
+  const stats = [makeStat({ name: '技' }), makeStat({ name: '命' })];
+  const { charSheet, problem } = parseCharSheet({ stats, fight: { skill: '技', life: '命', extra: 1 } });
+  assert.equal(problem, null);
+  assert.deepStrictEqual(charSheet, { stats, belongings: [], fight: { skill: '技', life: '命' } });
+  assert.equal(Object.hasOwn(parseCharSheet({ stats }).charSheet, 'fight'), false);
+});
+
+test('sheet.fight の間違いは、理由の文になる。欄も持ち物もない sheet でも調べる', () => {
+  const stats = [makeStat({ name: '技' }), makeStat({ name: '命' })];
+  const cases = [
+    [{ stats, fight: null }, /sheet\.fight がオブジェクトではない/],
+    [{ stats, fight: [] }, /sheet\.fight がオブジェクトではない/],
+    [{ stats, fight: { life: '命' } }, /fight\.skill/],
+    [{ stats, fight: { skill: '技' } }, /fight\.life/],
+    [{ stats, fight: { skill: '力', life: '命' } }, /欄 "力" がない/],
+    [{ stats, fight: { skill: '命', life: '命' } }, /同じ欄/],
+    [{ fight: { skill: '技', life: '命' } }, /欄 "技" がない/],
+    [{ belongings: ['袋'], fight: { skill: '技', life: '命' } }, /欄 "技" がない/],
+  ];
+  for (const [raw, reason] of cases) {
+    const { charSheet, problem } = parseCharSheet(raw);
+    assert.equal(charSheet, null);
+    assert.match(problem, reason);
+  }
+});

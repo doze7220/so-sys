@@ -20,8 +20,8 @@ import { isPlainObject } from './plainObject.js';
  * @property {string} [id] 項目の ID（ITEM と PICTURE のページだけ。PICTURE では、どの項目の絵か）
  * @property {import('./pictureFormat.js').Picture} [picture] 項目の絵（ITEM と PICTURE のページだけ。
  *   絵のない項目のページは持たない。data/bookPages.js が付ける）
- * @property {(import('./itemLayout.js').ChoiceRows & {uses?: string[]})[]} [choices] 選択肢の順の、行き先と lines の中の行の範囲
- *   （ITEM のページだけ）。uses は要る持ち物の名前で、ある選択肢だけが持つ（data/itemPages.js が付ける）
+ * @property {(import('./itemLayout.js').ChoiceRows & {uses?: string[], good?: true})[]} [choices] 選択肢の順の、行き先と lines の中の行の範囲
+ *   （ITEM のページだけ）。uses は要る持ち物の名前、good は得な道の印で、ある選択肢だけが持つ（data/itemPages.js が付ける）
  * @property {{name: string, picture: import('./pictureFormat.js').Picture}[]} [things] 浮かぶアイテムの名前と絵
  *   （ITEM と PICTURE のページだけ。絵を引けたアイテムが1つもないページは持たない。data/bookPages.js が付ける）
  * @property {string|null} [title] 表紙と扉に書く題名（COVER と TITLE のページだけ。裏表紙と、題名がない本では null）
@@ -67,6 +67,7 @@ export function emptyBook() {
  * pages の本のページは、pages の要素から data/bookPages.js が作る。
  * items の本は、項目と ownerLabel と epilogue と sheet（後の3つは items の本にだけ書ける）を本に残し、名前のない本のページを data/bookPages.js で作る。raw は書き換えない。知らない項目は写さない。
  * sheet のない本（欄も持ち物もない本を含む）の項目に things か選択肢の uses があれば、失敗にする（書き足す先がないため）。
+ * sheet.fight（戦闘に使う欄）のない本の項目に fight があれば、失敗にする。
  * pictures は items の本だけで読み、壊れた所は data/pictureFormat.js の readPictures が飛ばす（本の読み込みは失敗しない）。
  * @param {unknown} raw JSON として読んだ値
  * @returns {{book: Book|null, problem: string|null}} 成功すれば book、形が違えば problem に理由の文
@@ -131,6 +132,12 @@ export function parseBook(raw) {
         return fail(problem);
       }
     }
+    if (parsedSheet.charSheet?.fight === undefined) {
+      const problem = fightWithoutStatsProblem(parsed.items);
+      if (problem !== null) {
+        return fail(problem);
+      }
+    }
     book.items = parsed.items;
     if (ownerLabel !== undefined) book.ownerLabel = ownerLabel;
     if (parsedEpilogue.epilogue !== null) book.epilogue = parsedEpilogue.epilogue;
@@ -167,6 +174,16 @@ function belongingUseProblem(items) {
     }
   }
   return null;
+}
+
+/**
+ * 戦闘に使う欄（sheet.fight）のない本の項目に、戦闘がないかを調べる。
+ * @param {import('./itemFormat.js').Item[]} items 整えた項目の並び
+ * @returns {string|null} fight のある項目がなければ null、あれば理由の文
+ */
+function fightWithoutStatsProblem(items) {
+  const i = items.findIndex((item) => item.fight !== undefined);
+  return i === -1 ? null : `items[${i}]（${items[i].id}）: sheet.fight のない本には fight を書けない`;
 }
 
 /**

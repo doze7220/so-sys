@@ -376,3 +376,35 @@ test('sheet のない本に things か uses があると、失敗する', () => 
     assertRejected({ id: 'test', items: uses, sheet }, /^items\[0\]（a）の choices\[0\]: .*uses/);
   }
 });
+
+test('sheet.fight のある本は、戦闘と判定が項目に残り、得な道の印が項目とページに付く', () => {
+  const sheet = {
+    stats: [{ name: '技', add: 6, dice: 1, divide: 1 }, { name: '命', add: 12, dice: 2, divide: 1 }],
+    fight: { skill: '技', life: '命' },
+  };
+  const items = [
+    { id: 'a', text: 'あ', fight: { name: '影', skill: 6, life: 4 }, choices: [{ to: 'b', good: true }, { to: 'a' }] },
+    { id: 'b', text: 'あ', check: { stat: '技', cost: 0 } },
+  ];
+  const { book, problem } = parseBook(deepFreeze({ id: 'test', items, sheet }));
+  assert.equal(problem, null);
+  assert.deepStrictEqual(book.sheet.fight, sheet.fight);
+  assert.deepStrictEqual(book.items[0].fight, items[0].fight);
+  assert.deepStrictEqual(book.items[1].check, items[1].check);
+  const page = book.pages.find((other) => other.type === 'item' && other.id === 'a');
+  assert.deepStrictEqual(page.choices.map((choice) => choice.good), [true, undefined]);
+  assert.equal(Object.hasOwn(page.choices[1], 'good'), false);
+});
+
+test('sheet.fight のない本に fight があると、失敗する', () => {
+  const items = [{ id: 'a', text: 'あ', fight: { name: '影', skill: 6, life: 4 } }];
+  const stats = [{ name: '技', add: 6, dice: 1, divide: 1 }];
+  for (const sheet of [undefined, {}, { stats }, { belongings: ['袋'] }]) {
+    assertRejected({ id: 'test', items, sheet }, /^items\[0\]（a）: .*fight/);
+  }
+});
+
+test('シートのない本の check は、欄がないので失敗する', () => {
+  const items = [{ id: 'a', text: 'あ', check: { stat: '技', cost: 0 } }];
+  assertRejected({ id: 'test', items }, /欄 "技" がない/);
+});

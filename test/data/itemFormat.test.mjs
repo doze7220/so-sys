@@ -318,3 +318,20 @@ test('uses は、空でない、重ならない名前の配列でなければな
     assert.match(problem, reason);
   }
 });
+
+test('good は、true の選択肢だけが持つ', () => {
+  const choices = [{ to: 'a', good: true }, { to: 'a', good: false }, { to: 'a' }];
+  const { items, problem } = parseItems(deepFreeze([makeItem('a', { choices })]));
+  assert.equal(problem, null);
+  assert.deepStrictEqual(items[0].choices, [
+    { to: 'a', text: null, good: true },
+    { to: 'a', text: null },
+    { to: 'a', text: null },
+  ]);
+});
+
+test('good は、書くなら真偽値でなければならない', () => {
+  for (const good of [null, 0, 1, 'true', {}]) {
+    assertRejected([makeItem('a', { choices: [{ to: 'a', good }] })], /^items\[0\]（a）の choices\[0\]: good/);
+  }
+});
