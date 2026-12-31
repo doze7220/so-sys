@@ -26,7 +26,7 @@ import { charSheetPlace } from './charSheetPlace.js';
 import { INK, PENCIL } from './inkColor.js';
 import { nameFontOf } from './nameFont.js';
 import { drawPaperPiece } from './paperPiece.js';
-import { drawEraser, drawPencil, drawPencilNumbers } from './pencilView.js';
+import { drawEraser, drawPencil, drawPencilNumbers, penIn } from './pencilView.js';
 import { createSharpSheet } from './texture.js';
 
 /** 紙の色 */
@@ -46,12 +46,6 @@ const UNDERLINE = 39;
 
 /** 中身の見出しの字の大きさ */
 const HEADING_SIZE = 15;
-
-/**
- * 持ち物の名前を書いている途中の鉛筆の大きさと傾き（数字を書くときと同じ形）。
- * `pencilView.js` の WRITING_PENCIL と同じ値にする。片方を変えるときは、もう片方も合わせる。
- */
-const WRITING_PENCIL = Object.freeze({ scale: 0.95, angle: -0.7 });
 
 /**
  * 描くシート。
@@ -93,7 +87,7 @@ function rule(ctx, from, to, y, color) {
 
 /**
  * 持ち物の名前を1つ描く。画像の中の名前も、書いている途中の名前も、ここで描く（見え方を揃えるため）。
- * 書いている途中は、左から見せて、鉛筆を添える。ctx の状態は元に戻す。
+ * 書いている途中は、pencilView.js の penIn で見せる。ctx の状態は元に戻す。
  * @param {CanvasRenderingContext2D} ctx 描く先（紙の左上が 0,0、倍率1の長さ）
  * @param {import('./charSheetParts.js').BelongingPlace} place 名前の場所
  * @param {number} fontSize 字の大きさ
@@ -106,24 +100,15 @@ function drawBelonging(ctx, { name, x, y, width }, fontSize, progress = 1) {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = PENCIL;
   ctx.font = nameFontOf(fontSize);
-  if (progress >= 1) {
-    ctx.fillText(name, x, y, width);
-  } else {
-    const textWidth = Math.min(width, ctx.measureText(name).width);
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(x - 2, y - fontSize * 0.85, (textWidth + 6) * progress, fontSize * 1.7);
-    ctx.clip();
-    ctx.fillText(name, x, y, width);
-    ctx.restore();
-    drawPencil(
-      ctx,
-      x + textWidth * progress,
-      y + fontSize * 0.15 + Math.sin(progress * 18) * 4,
-      WRITING_PENCIL.scale,
-      WRITING_PENCIL.angle,
-    );
-  }
+  const textWidth = Math.min(width, ctx.measureText(name).width);
+  penIn(ctx, {
+    left: x - 2,
+    top: y - fontSize * 0.85,
+    width: textWidth + 6,
+    height: fontSize * 1.7,
+    tipY: y + fontSize * 0.15,
+    progress,
+  }, () => ctx.fillText(name, x, y, width));
   ctx.restore();
 }
 
