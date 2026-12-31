@@ -94,6 +94,18 @@ export function drawEraser(ctx, x, y, scale, angle) {
 }
 
 /**
+ * 書いている途中の鉛筆を描く。大きさと傾きは、ここだけで決める（字も丸も、これを通して鉛筆を添える）。
+ * ctx の状態は元に戻す。
+ * @param {CanvasRenderingContext2D} ctx 描く先
+ * @param {number} x 芯の先の横の位置
+ * @param {number} y 芯の先の縦の位置
+ * @returns {void}
+ */
+export function drawWritingPencil(ctx, x, y) {
+  drawPencil(ctx, x, y, WRITING_PENCIL.scale, WRITING_PENCIL.angle);
+}
+
+/**
  * 字を左から見せて、鉛筆を添える。書いている途中の見え方は、ここだけで決める（数字も名前も、これを通して描く）。
  * progress が 1 以上なら、切り抜かずに paint を呼ぶだけで、鉛筆は描かない。ctx の状態は元に戻す。
  * @param {CanvasRenderingContext2D} ctx 描く先
@@ -118,13 +130,7 @@ export function penIn(ctx, { left, top, width, height, tipY, progress }, paint) 
   ctx.clip();
   paint();
   ctx.restore();
-  drawPencil(
-    ctx,
-    left + 2 + (width - 6) * progress,
-    tipY + Math.sin(progress * 18) * 4,
-    WRITING_PENCIL.scale,
-    WRITING_PENCIL.angle,
-  );
+  drawWritingPencil(ctx, left + 2 + (width - 6) * progress, tipY + Math.sin(progress * 18) * 4);
 }
 
 /**

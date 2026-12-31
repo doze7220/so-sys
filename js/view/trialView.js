@@ -1,9 +1,11 @@
 /**
- * @file ダイスの結果の計算の字と、まだ振っていないときのひとことと、当てはまる選択肢の鉛筆の丸を描く。
+ * @file ダイスの結果の計算の字と、まだ振っていないときのひとことと、当てはまる選択肢の鉛筆の丸を描く
+ * （字と丸は、書いている途中の形も描く）。
  */
 
 import { PENCIL } from './inkColor.js';
 import { nameFontOf } from './nameFont.js';
+import { drawWritingPencil, penIn } from './pencilView.js';
 
 /** まだ振っていないときのひとこと */
 const HINT = 'つまんで投げる';
@@ -20,18 +22,47 @@ const MARK_WIDTH = 1.7;
 const MARK_STEPS = 40;
 
 /**
+ * 書く順。書く時間（feel.trialWrite）を1とした、始まりと終わり。lines は計算の2行、mark は丸。
+ * 戦闘の残りの時間（0.5〜1）は、覚えの行の分。
+ */
+const ORDER = Object.freeze({
+  check: Object.freeze({ lines: [[0, 0.35], [0.3, 0.7]], mark: [0.72, 1] }),
+  fight: Object.freeze({ lines: [[0, 0.3], [0.25, 0.5]] }),
+});
+
+/**
+ * 全体の書いた割合から、ある区間の書いた割合を求める。
+ * @param {number} writing 全体の書いた割合（0〜1）
+ * @param {ReadonlyArray<number>} span 区間の始まりと終わり
+ * @returns {number} 区間の書いた割合（0〜1）
+ */
+function part(writing, [from, to]) {
+  return Math.min(1, Math.max(0, (writing - from) / (to - from)));
+}
+
+/**
  * 字を、行の幅に入る大きさまで縮めて、中央をそろえて書く。
  * @param {CanvasRenderingContext2D} ctx 描く先（色、揃え方は決めておく）
  * @param {string} text 字
  * @param {Readonly<import('./trialPlace.js').TextSpot>} spot 位置
  * @param {number} size 字の大きさ（幅に入らなければ縮める）
+ * @param {number} [progress] 書いた割合（0〜1）。0 なら何も描かず、途中は左から見せて鉛筆を添える
  * @returns {void}
  */
-function write(ctx, text, { x, y, width }, size) {
+function write(ctx, text, { x, y, width }, size, progress = 1) {
+  if (progress <= 0) return;
   ctx.font = nameFontOf(size);
   const measured = ctx.measureText(text).width;
   if (measured > width && measured > 0) ctx.font = nameFontOf((size * width) / measured);
-  ctx.fillText(text, x, y);
+  const shown = Math.min(measured, width);
+  penIn(ctx, {
+    left: x - shown / 2 - 2,
+    top: y - size,
+    width: shown + 6,
+    height: size * 2,
+    tipY: y + size * 0.3,
+    progress,
+  }, () => ctx.fillText(text, x, y));
 }
 
 /**
@@ -56,18 +87,23 @@ function sums(outcome) {
  * 手で書いたような丸を描く。
  * @param {CanvasRenderingContext2D} ctx 描く先
  * @param {{ x: number, y: number, radius: number }} mark 丸の位置
+ * @param {number} progress 書いた割合（0〜1）。0 なら何も描かず、途中は線の先に鉛筆を添える
  * @returns {void}
  */
-function circle(ctx, { x, y, radius }) {
+function circle(ctx, { x, y, radius }, progress) {
+  if (progress <= 0) return;
   ctx.strokeStyle = PENCIL;
   ctx.lineWidth = MARK_WIDTH;
   ctx.beginPath();
-  for (let i = 0; i <= MARK_STEPS; i += 1) {
+  let tip = null;
+  for (let i = 0; i <= Math.ceil(MARK_STEPS * progress); i += 1) {
     const angle = -1.2 + (i / MARK_STEPS) * 6.9;
     const reach = radius * (1 + i * 0.004);
-    ctx.lineTo(x + Math.cos(angle) * reach, y + Math.sin(angle) * reach * 0.9);
+    tip = [x + Math.cos(angle) * reach, y + Math.sin(angle) * reach * 0.9];
+    ctx.lineTo(...tip);
   }
   ctx.stroke();
+  if (progress < 1) drawWritingPencil(ctx, ...tip);
 }
 
 /**
@@ -80,7 +116,7 @@ function circle(ctx, { x, y, radius }) {
  * @param {boolean} options.textShown 文が出きっていれば true（文を消している間は、丸を描かない）
  * @returns {void}
  */
-export function drawTrial(ctx, { place, motion: { outcome, rise }, page, textShown }) {
+export function drawTrial(ctx, { place, motion: { outcome, rise, writing }, page, textShown }) {
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -90,10 +126,13 @@ export function drawTrial(ctx, { place, motion: { outcome, rise }, page, textSho
     write(ctx, HINT, place.hint, place.textSize);
   } else {
     ctx.globalAlpha = TEXT_ALPHA * rise;
-    sums(outcome).forEach((text, i) => write(ctx, text, place.lines[i], place.textSize));
+    const order = ORDER[outcome.kind];
+    sums(outcome).forEach((text, i) => {
+      write(ctx, text, place.lines[i], place.textSize, part(writing, order.lines[i]));
+    });
     if (outcome.kind === 'check' && textShown) {
       const index = page.choices.findIndex((choice) => Boolean(choice.good) === outcome.won);
-      if (place.marks[index]) circle(ctx, place.marks[index]);
+      if (place.marks[index]) circle(ctx, place.marks[index], part(writing, order.mark));
     }
   }
   ctx.restore();

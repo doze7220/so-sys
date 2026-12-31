@@ -1,5 +1,6 @@
 /**
- * @file ダイスの動きの段階（なし、置かれている、つままれている、転がる、止まった）と、現れる度合い、ダイスごとの目・位置・高さ・向きを持つ。
+ * @file ダイスの動きの段階（なし、置かれている、つままれている、転がる、止まった、書いている、書き終えた）と、
+ * 現れる度合い、字を書いた割合、ダイスごとの目・位置・高さ・向きを持つ。
  */
 
 import { feel } from '../core/feel.js';
@@ -36,8 +37,8 @@ const FACE_AXIS = Object.freeze([0, 0, 1]);
 
 /**
  * ダイスの段階。placed は置かれている、held はつままれている、rolling は転がっている、
- * stopped は転がり終えて、rest を待っている。
- * @typedef {'placed' | 'held' | 'rolling' | 'stopped'} DicePhase
+ * stopped は転がり終えて write か rest を、writing は結果の字を書いていて、written は書き終えて rest を待っている。
+ * @typedef {'placed' | 'held' | 'rolling' | 'stopped' | 'writing' | 'written'} DicePhase
  */
 
 /**
@@ -56,6 +57,7 @@ const FACE_AXIS = Object.freeze([0, 0, 1]);
  * @property {number} rise 現れた度合い（0〜1）
  * @property {DicePhase} phase 段階
  * @property {boolean} thrown 置いてから振り終えたことがあるか、残っている結果があれば true
+ * @property {number} writing 結果の字を書いた割合（0〜1）。書いている間のほかは 1
  * @property {ReadonlyArray<Readonly<DieState>>} dice ダイス（戦闘は前の半分が読者）
  * @property {Readonly<import('../book/trials.js').CheckOutcome
  *   | import('../book/trials.js').FightOutcome> | null} outcome 出ている結果（まだ振っていなければ null）
@@ -77,7 +79,9 @@ const FACE_AXIS = Object.freeze([0, 0, 1]);
  *   zone: Readonly<import('./trialPlace.js').Rect>, spots: ReadonlyArray<{ x: number, y: number }>,
  *   die: number }) => void} throwTo 放して、eyes の目へ向けて転がす（つまんでいなければ何もしない）
  * @property {() => void} halt 転がる途中なら、その場で止まった形にする（段階は stopped）
- * @property {(outcome: ActiveDice['outcome']) => void} rest 止まったダイスを、結果と一緒に置かれた形にする
+ * @property {(outcome: NonNullable<ActiveDice['outcome']>) => void} write 止まったダイスの結果の字を書き始める
+ *   （止まっていなければ何もしない）。書き終えると段階は written
+ * @property {(outcome: ActiveDice['outcome']) => void} rest ダイスを、結果と一緒に置かれた形にする
  * @property {() => void} recenter 画面の大きさが変わったとき。置かれているダイスを、置く所へ戻す
  * @property {(dt: number) => boolean} advance 動きを dt 秒進める（次のコマも要るなら true）
  * @property {() => void} reset 本を作り直したとき。ダイスがない状態にする
@@ -124,7 +128,7 @@ export function createDiceMotion({ random }) {
   let plan = null;
   /** 道のりの置き場所 @type {Readonly<import('./trialPlace.js').Rect> | null} */
   let ground = null;
-  /** つまんでから、または放してからの秒数 */
+  /** つまんでから、放してから、または書き始めてからの秒数 */
   let seconds = 0;
 
   /**
@@ -228,7 +232,9 @@ export function createDiceMotion({ random }) {
      * @returns {Readonly<ActiveDice> | null} ダイスがなければ null
      */
     get active() {
-      return current === null ? null : Object.freeze({ id: current, rise, phase, thrown, dice, outcome: shown });
+      if (current === null) return null;
+      const writing = phase === 'writing' ? Math.min(1, seconds / feel.trialWrite) : 1;
+      return Object.freeze({ id: current, rise, phase, thrown, writing, dice, outcome: shown });
     },
 
     /**
@@ -327,7 +333,21 @@ export function createDiceMotion({ random }) {
     },
 
     /**
-     * 止まったダイスを置かれた形にして、結果を出す。
+     * 止まったダイスの結果の字を書き始める。feel.trialWrite が 0 なら、すぐ書き終えた形にする。
+     * 置かれていた形（drop で戻すもの）は、rest まで変えない。
+     * @param {NonNullable<ActiveDice['outcome']>} outcome 結果
+     * @returns {void}
+     */
+    write(outcome) {
+      if (current === null || phase !== 'stopped') return;
+      shown = outcome;
+      thrown = true;
+      seconds = 0;
+      phase = feel.trialWrite > 0 ? 'writing' : 'written';
+    },
+
+    /**
+     * ダイスを置かれた形にして、結果を出す。
      * @param {ActiveDice['outcome']} outcome 結果（出さなければ null）
      * @returns {void}
      */
@@ -351,10 +371,10 @@ export function createDiceMotion({ random }) {
     },
 
     /**
-     * 現れる動き（feel.diceRise 秒）と、つままれている・転がる動きを進める。
+     * 現れる動き（feel.diceRise 秒）と、つままれている・転がる・字を書く動きを進める。
      * @param {number} dt 進める秒数
-     * @returns {boolean} 現れる途中、つままれている間、転がる間と、止まったコマなら true
-     *   （置かれているだけなら false）
+     * @returns {boolean} 現れる途中、つままれている間、転がる間、書いている間と、止まったコマ・書き終えたコマなら
+     *   true（置かれているだけなら false）
      */
     advance(dt) {
       if (current === null) return false;
@@ -369,6 +389,11 @@ export function createDiceMotion({ random }) {
       }
       if (phase === 'rolling') {
         roll(dt);
+        return true;
+      }
+      if (phase === 'writing') {
+        seconds += dt;
+        if (seconds >= feel.trialWrite) phase = 'written';
         return true;
       }
       return rising;

@@ -580,6 +580,10 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
     motion: diceMotion,
     dice,
     getTrials: () => trials,
+    getSheet: () => charSheet,
+    rewrite: charSheetInput.rewrite,
+    getScene: scene,
+    lay: charSheetLay,
     requestDraw: loop.request,
   });
 
@@ -605,10 +609,12 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
     pageOf: (to) => (current ? pageOfTarget(current.bound, to) : null),
     // 記憶が変わると、その onChange がその場で記録に書く
     onChoose: (page, index) => {
+      // 途中の回を先に残す。得な道の条件（trials.choose）は、残した結果で調べる
+      diceInput.finish();
       const chosen = book.pageAt(page);
       let renewed = false;
       const { to, uses, good = false } = chosen.choices[index];
-      // 順は、trials.choose、charSheet.choose（中の judge で memory.choose）、charSheetWriting.hold。
+      // 順は、diceInput.finish、trials.choose、charSheet.choose（中の judge で memory.choose）、charSheetWriting.hold。
       // trials.choose は、得な道の条件を変える前の値で調べ、シートの数字を戻すことがあるので、charSheet.choose より先に呼ぶ。
       // 本の書き直しと数字の比べと記憶の判定の順は、charSheet.choose が持つ
       const judged = trials.choose({ from: chosen.id, to, good, place: memory.snapshot.place });
@@ -636,8 +642,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
       endTurn();
       layout = computeLayout(readScreen());
       charSheetLay.recenter();
-      // 置き方が変わるので、転がる途中の回は止めて、置く所へ戻す
-      diceInput.finish();
+      // 置き方が変わるので、置く所へ戻す（途中の回は endTurn が終わらせている）
       diceMotion.recenter();
       loop.request();
     },
@@ -700,7 +705,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
   }
 
   /**
-   * 指の操作のほかでページや配置が変わる前に、いまの指を無視させ、めくりを終わらせて、
+   * 指の操作のほかでページや配置が変わる前に、いまの指を無視させ、ダイスの途中の回を残し、めくりを終わらせて、
    * 本のずらし、指の出し入れ、覗き、角の動き、選択肢の薄い線、折り目の一覧をなくす。
    * 間を置いている途中と浮かび上がる途中の巻末の一言は、出きらせる。文の出方の途中の段階は、片付ける。
    * 引いている途中の紙は、めくる前に戻る。名前を書いたあとのめくりを待っていれば、始めて終わらせる。
@@ -710,6 +715,8 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
   function endTurn() {
     nameInput.hurry();
     input.cancel();
+    // 指を無視させたあとで呼ぶ（つまんだままのダイスは、振らなかったことになる）
+    diceInput.finish();
     const settled = textFade.settle();
     const finished = turn?.finish() ?? false;
     const shifted = shift.reset();

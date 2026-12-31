@@ -1,13 +1,17 @@
 /**
- * @file ダイスをつまむ・放す操作を、目とダイスの動きに訳し、開いている項目の判定か戦闘を、ダイスの動きの状態に知らせる。
+ * @file ダイスをつまむ・放す操作を、目とダイスの動きに訳し、開いている項目の判定か戦闘を、ダイスの動きの状態に知らせ、
+ * 止まった目の結果を、書く動きを経て、判定と戦闘の途中に残す。
  */
 
+import { coveredChoices } from '../view/bookHit.js';
 import { bookPose } from '../view/bookPose.js';
 import { placedTrial } from '../view/trialPlace.js';
 import { releaseSpeed } from './pullMath.js';
 
+/** @typedef {import('../book/charSheet.js').CharSheet} CharSheet */
 /** @typedef {import('../book/dice.js').Dice} Dice */
 /** @typedef {import('../book/trials.js').Trials} Trials */
+/** @typedef {import('../view/charSheetLay.js').CharSheetLay} CharSheetLay */
 /** @typedef {import('../view/diceMotion.js').DiceMotion} DiceMotion */
 /** @typedef {import('../view/screenView.js').Scene} Scene */
 /** @typedef {import('./fingerInput.js').FingerGrip} FingerGrip */
@@ -19,8 +23,10 @@ import { releaseSpeed } from './pullMath.js';
  *   触れた。指についてきて、放すと転がる。打ち切ると、振らなかったことになる。time はイベントの timeStamp。
  *   置き方が決まらなければ null
  * @property {(id: string | null) => void} attend 毎コマ、DiceMotion.advance のあとに呼び、ダイスを置ける項目の ID
- *   （紙が止まり、文が出ていて、覗いていない項目。条件は main.js の restingItem。なければ null）を知らせる
- * @property {() => void} finish 転がる途中なら、その場で止まった形にする
+ *   （紙が止まり、文が出ていて、覗いていない項目。条件は main.js の restingItem。なければ null）を知らせる。
+ *   止まったダイスは結果を書き始め、書き終えたら残す。結果は、書き終えるか finish を呼ぶまで残らない
+ * @property {() => void} finish 転がる途中か書いている途中なら、その場で結果を残して、置いた形にする。
+ *   ページ、本、配置が変わる前と、選択肢を選ぶ処理の最初に呼ぶ
  */
 
 /**
@@ -29,25 +35,66 @@ import { releaseSpeed } from './pullMath.js';
  * @param {DiceMotion} options.motion ダイスの動きの状態（ここから置き、つまみ、放し、なくす。advance は呼び出し側が呼ぶ）
  * @param {Dice} options.dice ダイスの目（放すときに1回だけ引く）
  * @param {() => Trials | null} options.getTrials いまの本の判定と戦闘の途中を返す（本がない間は null）
+ * @param {() => CharSheet | null} options.getSheet いまの本のシートの数字を返す（本がない間は null。
+ *   結果を残して変わった欄を見つけるために読むだけ）
+ * @param {(name: string) => void} options.rewrite 結果を残して数字が変わった欄を、書く動きで見せる
+ *   （charSheetInput.js の rewrite）
+ * @param {() => Scene} options.getScene いま描いているもの（シートに覆われた選択肢を調べる）
+ * @param {CharSheetLay} options.lay 戦闘のときのシートの置き方（決着がついたときに揺らす）
  * @param {() => void} options.requestDraw 描き直しを頼む
  * @returns {DiceInput} 操作の口
  */
-export function createDiceInput({ motion, dice, getTrials, requestDraw }) {
+export function createDiceInput({ motion, dice, getTrials, getSheet, rewrite, getScene, lay, requestDraw }) {
   /**
-   * 転がり終えたダイスを、置かれた形にする。
+   * 転がり終えたダイスの、結果の字を書き始める。結果がなければ（決着のあと）、目だけを置いた形にする。
    * @returns {void}
    */
-  function settle() {
-    if (motion.active?.phase === 'stopped') motion.rest(null);
+  function startWriting() {
+    const { active } = motion;
+    if (active?.phase !== 'stopped') return;
+    const outcome = getTrials().outcome(active.id, active.dice.map((die) => die.eye));
+    if (outcome) motion.write(outcome);
+    else motion.rest(null);
   }
 
   /**
-   * 転がる途中なら、その場で止まった形にする。
+   * 書いている途中か書き終えた結果を残し、変わった数字を書く動きで見せて、置いた形にする。
+   * 結果を残すのはここだけで、置いた形にするので、1回の振りにつき1回だけになる。
+   * @returns {boolean} 残したら true
+   */
+  function commit() {
+    const { active } = motion;
+    if (active?.phase !== 'writing' && active?.phase !== 'written') return false;
+    const before = getSheet().snapshot.stats;
+    getTrials().commit(active.id, active.outcome);
+    getSheet().snapshot.stats
+      .filter((row, i) => row.value !== before[i].value)
+      .forEach((row) => rewrite(row.name));
+    motion.rest(active.outcome);
+    return true;
+  }
+
+  /**
+   * 動きの段階を次へ進める。止まっていれば書き始め、書き終えていれば残す。残した回で戦闘の決着がつき、
+   * シートに覆われた選択肢があれば、シートを揺らす。
+   * @returns {void}
+   */
+  function proceed() {
+    startWriting();
+    const { active } = motion;
+    if (active?.phase !== 'written' || !commit()) return;
+    const view = getTrials().of(active.id);
+    if (view.kind === 'fight' && view.over && coveredChoices(getScene()).some(Boolean)) lay.shake();
+  }
+
+  /**
+   * 転がる途中か書いている途中なら、その場で結果を残して、置いた形にする。
    * @returns {void}
    */
   function finish() {
     motion.halt();
-    settle();
+    startWriting();
+    commit();
   }
 
   return {
@@ -121,15 +168,17 @@ export function createDiceInput({ motion, dice, getTrials, requestDraw }) {
     },
 
     /**
-     * 転がり終えていれば置かれた形にする。項目が変わったら、途中の回を終わらせてから、判定か戦闘のある項目には
+     * 項目が同じなら、動きの段階を次へ進める。項目が変わったら、途中の回を終わらせてから、判定か戦闘のある項目には
      * ダイスを置き、ほかはなくす。残っている結果があれば、その目で置く。
      * @param {string | null} id 項目の ID
      * @returns {void}
      */
     attend(id) {
-      settle();
       const placed = motion.active?.id ?? null;
-      if (id === placed) return;
+      if (id === placed) {
+        proceed();
+        return;
+      }
       finish();
       const view = id === null ? null : getTrials()?.of(id);
       if (!view) {

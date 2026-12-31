@@ -1,6 +1,6 @@
 /**
  * @file キャラクターシートの操作（出し入れ、引く、鉛筆と消しゴム、選択肢の上でずらす・揺らす）を、出入りと書き直しを
- * 見せる状態と、シートの数字の変更に訳し、戦闘のページと指の操作をシートの置き方の状態に知らせる。
+ * 見せる状態と、シートの数字の変更に訳し、本の増減を見せ、戦闘のページと指の操作をシートの置き方の状態に知らせる。
  */
 
 import { feel } from '../core/feel.js';
@@ -16,8 +16,8 @@ import { charSheetPlace, clampLay, coverPlace } from '../view/charSheetPlace.js'
 /** @typedef {import('./fingerInput.js').FingerGrip} FingerGrip */
 
 /**
- * シートの操作の口。ポインタのイベントは受けず、hold と holdCovered は turnInput.js から、attend と reset は main.js から
- * 呼ばれる。
+ * シートの操作の口。ポインタのイベントは受けず、hold と holdCovered は turnInput.js から、attend と reset は main.js から、
+ * rewrite は diceInput.js から呼ばれる。
  * @typedef {object} CharSheetInput
  * @property {(state: { visible: boolean, turnId: number | null, settled: boolean,
  *   fight: Readonly<import('../book/bookState.js').Page> | null }) => void} attend 毎コマ、
@@ -27,6 +27,8 @@ import { charSheetPlace, clampLay, coverPlace } from '../view/charSheetPlace.js'
  *   しまってあるシートに顔を出させる（選択肢に乗っている間は、顔を出させない）
  * @property {(scene: Scene, hit: BookHit) => FingerGrip} hold シートに触れた（hit は kind が 'charSheet' のもの）。
  *   呼ぶ側は、紙や本の動きを終わらせずに呼んでよい（シートの位置は本の動きと関わらない）
+ * @property {(name: string) => void} rewrite 本が数字を増減した欄を、書く動きで見せ始め、シートが選択肢に
+ *   乗っていなければ顔を出させる（数字は、呼ぶ前に変えておく）
  * @property {() => ChoiceGrip} holdCovered シートに覆われた選択肢（BookHit.covered）の、見えている所に触れた。
  *   動かさずに離すと、シートを揺らす
  * @property {() => void} reset 書き換えの続きを待つのをやめ、書き直しを見せる状態をなくし、シートを動かさずに
@@ -283,6 +285,19 @@ export function createCharSheetInput({ slide, lay, writing, getSheet, requestDra
       if (laid?.goal === 1) return layGrip(hit, { layout, grid, statCount });
       const { travel } = charSheetPlace(layout, { grid, statCount, amount: 0 });
       return paperGrip(hit, travel);
+    },
+
+    /**
+     * 本が数字を増減した欄を見せる。本の増減で読者の書き換えは続かないので、続きを待つのもやめる。
+     * @param {string} name 欄の名前
+     * @returns {void}
+     */
+    rewrite(name) {
+      waits.get(name)?.();
+      waits.delete(name);
+      writing.start(name);
+      if (lay.active?.goal !== 1) slide.nod();
+      requestDraw();
     },
 
     /**
