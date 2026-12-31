@@ -1,6 +1,6 @@
 /**
- * @file キャラクターシートの画面の位置と大きさ（戦闘のときに選択肢に乗る位置を含む）と、取ったアイテムが届く所と、
- * 触れた所がシートのどこかを決める（描画はしない）。
+ * @file キャラクターシートの画面の位置と大きさ（戦闘のときに選択肢に乗る位置と、ずらせる範囲を含む）と、
+ * 取ったアイテムが届く所と、触れた所がシートのどこかを決める（描画はしない）。
  */
 
 import { CHAR_SHEET_BODY, CHAR_SHEET_STAT_ROW } from '../core/charSheetSpec.js';
@@ -31,7 +31,7 @@ const MARGIN = 8;
 /** 本の右の机に置くのに要る、紙の見える幅 */
 const DESK_ROOM = 64;
 
-/** しまった所で、紙の端が見えている長さの下限（指で触れられる大きさ） */
+/** しまった所で紙の端が見えている長さと、ずらした紙が画面の中に残る長さの下限（指で触れられる大きさ） */
 const EDGE_MIN = 44;
 
 /** 画面の外に置くときに、影まで見えなくするための余り */
@@ -94,6 +94,15 @@ const SLACK = 1e-6;
  */
 function mix(from, to, rate) {
   return from * (1 - rate) + to * rate;
+}
+
+/**
+ * 帯の余地の上の端の縦の位置を求める。
+ * @param {import('./layout.js').Layout} layout 配置
+ * @returns {number} 縦の位置（帯の余地がなければ画面の下の端）
+ */
+function floorOf({ height, safeBottom }) {
+  return height - (safeBottom > 0 ? safeBottom + MARGIN : 0);
 }
 
 /**
@@ -222,6 +231,22 @@ export function coverPlace(layout, { grid, statCount, page }) {
 }
 
 /**
+ * 選択肢に乗るシートをずらす量を、紙が画面に残る範囲に収める。画面（右の帯の余地と、帯の上の端より下を除く）の
+ * 中に、縦横とも EDGE_MIN 以上が残る。指でずらす量は、ここを通してから charSheetLay.place に渡す。
+ * @param {import('./layout.js').Layout} layout 本をずらす前の配置
+ * @param {CharSheetCover} cover coverPlace の結果
+ * @param {number} dx 決まった位置から右へずらす量（CSS ピクセル）
+ * @param {number} dy 決まった位置から下へずらす量（CSS ピクセル）
+ * @returns {{ dx: number, dy: number }} 範囲に収めた量
+ */
+export function clampLay(layout, { paper }, dx, dy) {
+  const right = layout.width - layout.safeRight - EDGE_MIN;
+  const x = Math.min(right, Math.max(EDGE_MIN - paper.width, paper.x + dx));
+  const y = Math.min(floorOf(layout) - EDGE_MIN, Math.max(EDGE_MIN - paper.height, paper.y + dy));
+  return { dx: x - paper.x, dy: y - paper.y };
+}
+
+/**
  * シートの画面の位置と大きさを求める。
  * @param {import('./layout.js').Layout} layout 本をずらす前の配置
  * @param {object} options 指定
@@ -247,7 +272,7 @@ export function charSheetPlace(layout, { grid, statCount, amount, rise = 0, lay 
     x: width - safeRight - MARGIN - paperWidth,
     y: height - safeBottom - MARGIN - paperHeight,
   };
-  const floor = height - (safeBottom > 0 ? safeBottom + MARGIN : 0);
+  const floor = floorOf(layout);
   const rest = restCorner(layout, grid, floor, out.x);
 
   const travel = Math.max(1, rest.y - out.y);

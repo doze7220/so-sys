@@ -1,5 +1,5 @@
 /**
- * @file 指とマウスの操作を受け取り、紙をめくる操作と本をずらす操作に訳し、ほかの操作（指しおり、角、選択肢、アイテムを取る、折り目の一覧、説明のメモ、キャラクターシート、名前を書く、文を消す・出す）は、それぞれの担当のファイルに任せる。
+ * @file 指とマウスの操作を受け取り、紙をめくる操作と本をずらす操作に訳し、ほかの操作（指しおり、角、選択肢、覆われた選択肢でシートを揺らす、アイテムを取る、折り目の一覧、説明のメモ、キャラクターシート、名前を書く、文を消す・出す）は、それぞれの担当のファイルに任せる。
  */
 
 import { feel } from '../core/feel.js';
@@ -56,8 +56,8 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * @property {FingerGrip | null} grip 指しおり、折り目の一覧、説明のメモ、キャラクターシート、文を消す・出す操作を
  *   任せているときの口（ほかは null）
  * @property {CornerGrip | null} corner 角の操作を任せているときの口（ほかは null）
- * @property {ChoiceGrip | ThingGrip | null} aim 離したときに決まる操作（選択肢か、アイテムを取る）を
- *   任せているときの口（ほかは null）
+ * @property {ChoiceGrip | ThingGrip | null} aim 離したときに決まる操作（選択肢、覆われた選択肢のシート揺らし、
+ *   アイテムを取る）を任せているときの口（ほかは null）
  */
 
 /**
@@ -76,6 +76,8 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * feel.dragStart を超えて動いたら選ぶのをやめて、ほかの所と同じドラッグにする。ただし、紙か本が動いている間に
  * 触れた指では、選択肢を選ばず、線も出さない。指を置いていないマウスの動きと、キャンバスの外へ出たことも、
  * choiceInput.js に渡す。
+ * キャラクターシートに覆われた選択肢の、見えている所（BookHit.covered）に触れたときは、選択肢と同じ条件で、
+ * charSheetInput.js の holdCovered に任せる（短いタップでシートが揺れる。動かせば、ほかの所と同じドラッグになる）。
  * 浮かぶアイテム（BookHit.thing）に触れたときは、取る操作を thingInput.js に任せ、選択肢と同じく扱う
  * （タップにはしないので、文を消していれば消えたまま。feel.dragStart を超えて動いたら取るのをやめて、
  * ほかの所と同じドラッグにする。紙か本が動いている間に触れた指と、触れたことで文が出た指では、取らない）。
@@ -99,8 +101,8 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * キャラクターシートに触れたとき（BookHit.kind が 'charSheet'）は、charSheetInput.js に任せ、説明のメモと同じく
  * finishMotion を呼ばず、離すまでその指では紙も本のずらしも動かさない。動きを終わらせてから尋ね直した答えが
  * シートのときも、同じ操作に任せる。片面の右のふちや右の厚みに重なる所でも、ほかの操作には届かない。
- * 挟んである指、ページの角、選択肢、浮かぶアイテム、折り目の一覧、説明のメモ、キャラクターシートに触れている間は、
- * 端末のメニュー（contextmenu）を出さない。
+ * 挟んである指、ページの角、選択肢（覆われたものを含む）、浮かぶアイテム、折り目の一覧、説明のメモ、
+ * キャラクターシートに触れている間は、端末のメニュー（contextmenu）を出さない。
  * 名前を書くのは nameInput.js に任せる。扉の名前の欄（BookHit.nameField）のタップで書き始める。ただし、
  * 紙か本が動いている間に触れた指では書き始めない。書いている間に触れた指は、書き終えるだけにして、
  * 離すまで無視する（紙や本の動きも終わらせない）。
@@ -422,6 +424,7 @@ export function attachTurnInput({
     let aim = null;
     if (!moving && choice !== null) aim = choiceInput.hold(scene, choice);
     else if (!moving && thing !== null) aim = thingInput.hold(thing, layout.scale);
+    else if (!moving && !revealed && hit?.covered) aim = charSheetInput.holdCovered();
     let grip = null;
     if (hit?.kind === 'list') {
       grip = foldListInput.hold(scene, hit);
@@ -548,7 +551,7 @@ export function attachTurnInput({
   }
 
   /**
-   * 挟んである指、ページの角、選択肢、浮かぶアイテム、折り目の一覧、説明のメモ、シートに触れている間は、長押しで端末のメニューを
+   * 挟んである指、ページの角、選択肢（覆われたものを含む）、浮かぶアイテム、折り目の一覧、説明のメモ、シートに触れている間は、長押しで端末のメニューを
    * 出さない。
    * @param {Event} event contextmenu のイベント
    * @returns {void}
@@ -557,7 +560,7 @@ export function attachTurnInput({
     const hit = finger?.hit;
     const held = hit?.kind === 'finger' || hit?.kind === 'list' || hit?.kind === 'note' || hit?.kind === 'charSheet'
       || (hit?.corner ?? null) !== null || (hit?.choice ?? null) !== null
-      || (hit?.thing ?? null) !== null;
+      || (hit?.thing ?? null) !== null || hit?.covered === true;
     if (held) event.preventDefault();
   }
 
