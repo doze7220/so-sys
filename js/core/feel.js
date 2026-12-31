@@ -124,6 +124,11 @@ export const FEEL_ITEMS = Object.freeze([
   { key: 'charSheetShake', label: 'シートが揺れる幅（0で揺れない）', unit: 'px', initial: 16, min: 0, max: 40, step: 1 },
   { key: 'charSheetShakeTime', label: 'シートが揺れる時間', unit: '秒', initial: 0.62, min: 0.2, max: 1.5, step: 0.02 },
   { key: 'diceRise', label: 'ダイスと相手のメモが現れる秒数（0ですぐ）', unit: '秒', initial: 0.2, min: 0, max: 1, step: 0.05 },
+  { key: 'diceTime', label: 'ダイスが転がる時間', unit: '秒', initial: 1.15, min: 0.3, max: 3, step: 0.05 },
+  { key: 'diceSpread', label: 'ダイスごとの、止まる時間の差', unit: '秒', initial: 0.28, min: 0, max: 1, step: 0.02 },
+  { key: 'diceFar', label: 'ダイスが転がる距離', unit: 'px', initial: 620, min: 100, max: 1500, step: 20 },
+  { key: 'diceEase', label: '転がる速さの減り方（大きいほど、止まりぎわがゆるやか）', unit: '', initial: 2.5, min: 1, max: 5, step: 0.1 },
+  { key: 'diceHop', label: 'ダイスが跳ねる高さ', unit: 'px', initial: 46, min: 0, max: 120, step: 2 },
   { key: 'thingWait', label: '紙が止まり、文が出てから、アイテムが浮かび始めるまでの時間', unit: '秒', initial: 0.4, min: 0, max: 3, step: 0.1 },
   { key: 'thingRise', label: 'アイテムが浮かび上がる秒数（0ですぐ）', unit: '秒', initial: 0.3, min: 0, max: 2, step: 0.05 },
   // thingSway の max は、次の2つを両方満たす値にする（値は core/thingSpec.js の THING_SPEC、長さは mm）。

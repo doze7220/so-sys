@@ -1,6 +1,6 @@
 /**
  * @file 画面全体（机、本の下の影、本の厚み、各ページ、途中の文の出方と巻末の一言、ページの角、選択肢の薄い線、
- * 指しおりの指、浮かんだアイテム、ダイスと計算の字、浮いている紙、キャラシート、取られて動くアイテム、説明のメモ、折り目の一覧）を1枚のキャンバスに組み立てて描く。
+ * 指しおりの指、浮かんだアイテム、ダイスと計算の字、浮いている紙、キャラシート、取られて動くアイテム、つままれた・転がるダイス、説明のメモ、折り目の一覧）を1枚のキャンバスに組み立てて描く。
  */
 
 import { PAGE_KIND } from '../core/pageKind.js';
@@ -205,21 +205,28 @@ export function createScreenView(canvas) {
   }
 
   /**
-   * 置かれているダイスと、そのそばの字と丸を描く。ダイスの項目が、知らされた項目と違う間（次のコマで
-   * 置き直すまで）は描かない。指の位置と同じ CSS ピクセルの座標にして描き、ctx の状態は元に戻す。
+   * ダイスと、置かれているときのそばの字と丸を描く。つままれている・転がるダイスは、シートより手前に描くので、
+   * 呼ぶ側が over を分けて2回呼ぶ。ダイスの項目が、知らされた項目と違う間（次のコマで置き直すまで）は描かない。
+   * 指の位置と同じ CSS ピクセルの座標にして描き、ctx の状態は元に戻す。
    * @param {Scene} scene 描くもの。book は null でないこと
    * @param {import('./bookPose.js').BookPose} pose 本の各部のいまの位置
+   * @param {boolean} over シートより手前に描く回なら true（つままれている・転がるダイスだけを描く）
    * @returns {void}
    */
-  function drawTrialThings(scene, pose) {
+  function drawTrialThings(scene, pose, over) {
     const { trial, textShown = true } = scene;
     if (!trial?.dice || trial.dice.id !== trial.id) return;
+    const { phase, thrown, outcome } = trial.dice;
+    if ((phase === 'held' || phase === 'rolling') !== over) return;
     const place = placedTrial(scene, pose);
     if (!place) return;
     const { dpr } = pose.layout;
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawTrial(ctx, { place, motion: trial.dice, page: place.page, textShown });
+    // ひとことは、まだ振っていないときだけ。振ったあとで結果がなければ、目だけを見せる
+    if (!over && (outcome || !thrown)) {
+      drawTrial(ctx, { place, motion: trial.dice, page: place.page, textShown });
+    }
     drawDice(ctx, { place, motion: trial.dice, kind: trial.view.kind });
     ctx.restore();
   }
@@ -292,7 +299,7 @@ export function createScreenView(canvas) {
      * 描く順は、机、本の下の影、厚み、下に見えているページと読み終えた側の紙、途中の文の出方、
      * 浮かび上がる途中の巻末の一言、それらの角、選択肢の薄い線、寝ている紙に挟んだ指、浮かんでいるアイテム、
      * 置かれているダイスと計算の字（どちらも紙が浮いている間は描かない）、浮いている紙（BookPose の leaves の順に、紙ごとの影、紙、その紙の表に乗っている指）、
-     * キャラシート、取られて動く途中のアイテム、説明のメモ、折り目の一覧。
+     * キャラシート、取られて動く途中のアイテム、つままれている・転がるダイス、説明のメモ、折り目の一覧。
      * @param {Scene} scene 描くもの。book が null のときは机だけを描く
      * @returns {boolean} 作りきれない画像か、絵の加工を待つ画像を、小さい絵か代わりの姿か無地で代えたら true
      *   （次のコマで描き直す。姿が HEADING のページの絵を待つ間も true）
@@ -343,7 +350,7 @@ export function createScreenView(canvas) {
       drawFingers(pose.fingers, null, dpr);
       if (leaves.length === 0) {
         thingView.drawFloating(ctx, scene, pose);
-        drawTrialThings(scene, pose);
+        drawTrialThings(scene, pose, false);
       }
       const spine = Math.round(spineX * dpr);
       leaves.forEach((leaf, i) => {
@@ -385,6 +392,8 @@ export function createScreenView(canvas) {
       }
       // シートに届く所を見せるため、シートより手前に描く
       drawThingFlights(scene);
+      // 指についてきて、シートの上も通る
+      if (leaves.length === 0) drawTrialThings(scene, pose, true);
       if (scene.note) drawFoldNote(ctx, { layout, note: scene.note });
       if (scene.list) drawFoldList(ctx, { layout, list: scene.list, pageCount: book.pageCount });
       return taken.lacking;

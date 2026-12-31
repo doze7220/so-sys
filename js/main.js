@@ -150,7 +150,8 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
   const charSheetWriting = createCharSheetWriting();
   const thingFloat = createThingFloat();
   const thingFlight = createThingFlight();
-  const diceMotion = createDiceMotion();
+  // 転がり方で引く回数が出る目に影響しないように、目の乱数（dice）とは分ける
+  const diceMotion = createDiceMotion({ random: createFreshRng() });
   /** いまのコマで続いている動きが、アイテムの浮かぶ動きだけなら true */
   let drifting = false;
 
@@ -577,6 +578,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
 
   const diceInput = createDiceInput({
     motion: diceMotion,
+    dice,
     getTrials: () => trials,
     requestDraw: loop.request,
   });
@@ -634,6 +636,9 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
       endTurn();
       layout = computeLayout(readScreen());
       charSheetLay.recenter();
+      // 置き方が変わるので、転がる途中の回は止めて、置く所へ戻す
+      diceInput.finish();
+      diceMotion.recenter();
       loop.request();
     },
     wait: loop.wait,
@@ -661,6 +666,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
     finishMotion,
     fingerInput,
     cornerInput,
+    diceInput,
     choiceInput,
     thingInput,
     foldListInput,
