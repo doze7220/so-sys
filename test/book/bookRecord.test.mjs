@@ -9,6 +9,7 @@ import { createBookMemory, startMemory } from '../../js/book/bookMemory.js';
 import { createBookRecord, renewedRecord } from '../../js/book/bookRecord.js';
 import { createBookState } from '../../js/book/bookState.js';
 import { createCharSheet } from '../../js/book/charSheet.js';
+import { createTrials } from '../../js/book/trials.js';
 import { PAGE_KIND } from '../../js/core/pageKind.js';
 import { parseBook } from '../../js/data/bookFormat.js';
 
@@ -861,4 +862,198 @@ test('取った印は、書いて読むと同じになる', () => {
     const { saved } = createBookRecord('kari', book.pages.length, book.items, book.sheet);
     assert.deepStrictEqual(openSheet(saved).sheet.snapshot, sheet);
   });
+});
+
+/** 判定と戦闘のある本の、シートの決め方。比べる数は初め 7、減る数は初め 9 */
+const TRIAL_SHEET = {
+  stats: [
+    { name: '技', add: 7, dice: 0, divide: 1 },
+    { name: '命', add: 9, dice: 0, divide: 1 },
+  ],
+  fight: { skill: '技', life: '命' },
+};
+
+/**
+ * 判定（test）と戦闘（duel）のある、作り物の小さな本を作る。
+ * @returns {import('../../js/data/bookFormat.js').Book} 整えた本
+ */
+function makeTrialBook() {
+  const item = (id, to, overrides = {}) => ({
+    id, text: '本文', choices: [{ to, text: '進む' }], ...overrides,
+  });
+  const { book, problem } = parseBook({
+    id: 'kari',
+    ownerLabel: '持ち主',
+    sheet: TRIAL_SHEET,
+    items: [
+      item('start', 'test', { page: 1 }),
+      item('test', 'duel', { check: { stat: '技', cost: 1 } }),
+      item('duel', '巻末', { fight: { name: '相手', skill: 6, life: 3 } }),
+    ],
+  });
+  assert.equal(problem, null);
+  return book;
+}
+
+/** 使える、戦闘で読者の数字が動いた値 */
+const SHIFT = { name: '命', value: -2, truth: -2, before: { value: 9, crossed: [] } };
+
+/** 使える、戦闘の1回 */
+const ROUND = { eyes: [1, 2, 3, 4], skill: 7, foeSkill: 6, foeLost: 0, lost: SHIFT };
+
+/** 使える、残してある戦闘 */
+const FIGHT = { id: 'duel', before: { value: 9, truth: 9 }, rounds: [ROUND], fallen: false };
+
+/** 使える、残してある判定 */
+const CHECK = { id: 'test', limit: 7, eyes: [3, 4] };
+
+/**
+ * 記録の値を置いて、判定と戦闘のある本の記録を読み、trials を返す。
+ * @param {unknown} trials 端末に置く記録の trials の値
+ * @param {number} [v] 記録の版
+ * @returns {Readonly<import('../../js/book/trials.js').SavedTrials>|undefined} 読んだ trials
+ */
+function readTrials(trials, v = 2) {
+  return readSheetRecord({ v, trials }, makeTrialBook()).trials;
+}
+
+/**
+ * 戦闘の回を1つだけ持つ戦闘を読み、残った戦闘の並びを返す。
+ * @param {object} round 回の値
+ * @returns {ReadonlyArray<object>} 残った戦闘（なければ空）
+ */
+function readRound(round) {
+  return readTrials({ checks: [CHECK], fights: [{ ...FIGHT, rounds: [ROUND, round] }] }).fights;
+}
+
+test('判定と戦闘の途中は、書いて読むと同じになり、中まで凍結している', () => {
+  const book = makeTrialBook();
+  withStorage(() => {
+    const record = createBookRecord('kari', book.pages.length, book.items, book.sheet);
+    const folds = createBookFolds(book.pages.length, record.saved, () => {});
+    const sheet = createCharSheet({ rules: book.sheet, items: book.items, random: () => 0 });
+    const trials = createTrials({ items: book.items, stats: book.sheet.fight, sheet });
+    trials.commit('test', trials.outcome('test', [3, 4]));
+    // 相手の勝ち、読者の勝ちの順
+    trials.commit('duel', trials.outcome('duel', [1, 1, 6, 6]));
+    trials.commit('duel', trials.outcome('duel', [6, 6, 1, 1]));
+    record.save(createBookState(book), folds, '', record.saved.memory, [], sheet.snapshot, trials.snapshot);
+
+    const { saved } = createBookRecord('kari', book.pages.length, book.items, book.sheet);
+    assert.deepStrictEqual(saved.trials, trials.snapshot);
+    const [fight] = saved.trials.fights;
+    const parts = [saved.trials, saved.trials.checks, saved.trials.checks[0], saved.trials.checks[0].eyes,
+      saved.trials.fights, fight, fight.before, fight.rounds, fight.rounds[0], fight.rounds[0].eyes,
+      fight.rounds[0].lost, fight.rounds[0].lost.before, fight.rounds[0].lost.before.crossed];
+    assert.ok(parts.every((part) => Object.isFrozen(part)));
+  });
+});
+
+test('読み直した記録から続きを戦えて、消していくと、読者の減る欄が戦う前に戻る', () => {
+  const book = makeTrialBook();
+  withStorage(() => {
+    const record = createBookRecord('kari', book.pages.length, book.items, book.sheet);
+    const folds = createBookFolds(book.pages.length, record.saved, () => {});
+    const open = (saved) => {
+      const sheet = createCharSheet({ rules: book.sheet, items: book.items, saved: saved.sheet, random: () => 0 });
+      return { sheet, trials: createTrials({ items: book.items, stats: book.sheet.fight, saved: saved.trials, sheet }) };
+    };
+    const lifeOf = (sheet) => {
+      const { value, truth, crossed } = sheet.snapshot.stats.find((row) => row.name === '命');
+      return { value, truth, crossed };
+    };
+    const first = open(record.saved);
+    // シートの数字と本当の値を違わせ、線を引いた数字がある形で戦い始める
+    first.sheet.write('命', 1);
+    const start = lifeOf(first.sheet);
+    assert.deepStrictEqual(start, { value: 10, truth: 9, crossed: [9] });
+    // 相手の勝ち、読者の勝ちの順
+    first.trials.commit('duel', first.trials.outcome('duel', [1, 1, 6, 6]));
+    first.trials.commit('duel', first.trials.outcome('duel', [6, 6, 1, 1]));
+    record.save(createBookState(book), folds, '', record.saved.memory, [], first.sheet.snapshot, first.trials.snapshot);
+
+    const { saved } = createBookRecord('kari', book.pages.length, book.items, book.sheet);
+    const { sheet, trials } = open(saved);
+    assert.equal(trials.of('duel').foe.life, 1);
+    trials.commit('duel', trials.outcome('duel', [6, 6, 1, 1]));
+    assert.equal(trials.of('duel').rounds.length, 3);
+    assert.equal(trials.of('duel').foe.life, 0);
+    assert.equal(trials.of('duel').over, true);
+
+    while (trials.undo('duel'));
+    assert.deepStrictEqual(trials.snapshot.fights, []);
+    assert.deepStrictEqual(lifeOf(sheet), start);
+  });
+});
+
+test('判定も戦闘も残っていなければ、書く形にも読んだ記録にも trials がない', () => {
+  const book = makeTrialBook();
+  withStorage((storage) => {
+    const record = createBookRecord('kari', book.pages.length, book.items, book.sheet);
+    const folds = createBookFolds(book.pages.length, record.saved, () => {});
+    for (const trials of [{ checks: [], fights: [] }, undefined]) {
+      record.save(createBookState(book), folds, '', record.saved.memory, [], undefined, trials);
+      assert.ok(!('trials' in JSON.parse(storage.data.get('so-sys:book:kari'))));
+    }
+  });
+  for (const trials of [undefined, null, 1, 'a', {}, { checks: 1, fights: 'a' }, { checks: [null, 1], fights: [] }]) {
+    assert.equal(readTrials(trials), undefined, JSON.stringify(trials));
+  }
+});
+
+test('版 1 の記録、シートのない読み方、名前を書き直した記録には、trials がない', () => {
+  const trials = { checks: [CHECK], fights: [FIGHT] };
+  assert.deepStrictEqual(readTrials(trials), trials);
+  assert.equal(readTrials(trials, 1), undefined);
+  const book = makeTrialBook();
+  withStorage((storage) => {
+    storage.data.set('so-sys:book:kari', JSON.stringify({ v: 2, trials }));
+    assert.equal(createBookRecord('kari', book.pages.length, book.items).saved.trials, undefined);
+    assert.equal(createBookRecord('kari', book.pages.length).saved.trials, undefined);
+  });
+  assert.ok(!('trials' in renewedRecord('名前', true)));
+});
+
+test('本にない項目と、判定（戦闘）を持たない項目の行は捨て、同じ ID は先のものを残す', () => {
+  const trials = {
+    checks: [{ ...CHECK, id: 'gone' }, { ...CHECK, id: 'duel' }, { ...CHECK, id: 'start' },
+      { ...CHECK, extra: 1 }, { ...CHECK, limit: 2 }],
+    fights: [{ ...FIGHT, id: 'gone' }, { ...FIGHT, id: 'test' }, { ...FIGHT, extra: 1 }, { ...FIGHT, fallen: true }],
+  };
+  assert.deepStrictEqual(readTrials(trials), { checks: [CHECK], fights: [FIGHT] });
+});
+
+test('判定の目と比べる数が使えない行は捨てる', () => {
+  const bad = [{ eyes: [1] }, { eyes: [1, 2, 3] }, { eyes: [0, 1] }, { eyes: [1, 7] }, { eyes: [1.5, 1] },
+    { eyes: '12' }, { limit: -1 }, { limit: 100 }, { limit: '7' }];
+  for (const fields of bad) {
+    assert.equal(readTrials({ checks: [{ ...CHECK, ...fields }] }), undefined, JSON.stringify(fields));
+  }
+});
+
+test('使えない回が1つでもある戦闘は、戦闘ごと捨て、判定は残る', () => {
+  const badLost = [undefined, 1, {}, { ...SHIFT, name: '技' }, { ...SHIFT, value: -3 }, { ...SHIFT, value: 1 },
+    { ...SHIFT, truth: -3 }, { ...SHIFT, truth: 1 }, { ...SHIFT, before: undefined },
+    { ...SHIFT, before: { value: 100, crossed: [] } }, { ...SHIFT, before: { value: 9 } },
+    { ...SHIFT, before: { value: 9, crossed: [1, 2, 3, 4] } }, { ...SHIFT, before: { value: 9, crossed: [-1] } }];
+  const bad = [{ eyes: [1, 2] }, { eyes: [1, 2, 3, 7] }, { skill: 100 }, { foeSkill: -1 }, { foeLost: 3 },
+    { foeLost: -1 }, { foeLost: '1' }, ...badLost.map((lost) => ({ lost }))];
+  for (const fields of bad) {
+    assert.deepStrictEqual(readRound({ ...ROUND, ...fields }), [], JSON.stringify(fields));
+  }
+  assert.deepStrictEqual(readRound(null), []);
+  for (const fields of [{ lost: null }, { foeLost: 2 }, { lost: { ...SHIFT, value: 0, truth: -1 } }]) {
+    assert.equal(readRound({ ...ROUND, ...fields })[0].rounds.length, 2, JSON.stringify(fields));
+  }
+});
+
+test('1回目の前の数字と回の並びが使えない戦闘は捨て、fallen は true のときだけ true', () => {
+  const bad = [{ before: undefined }, { before: { value: 100, truth: 9 } }, { before: { value: 9 } },
+    { rounds: [] }, { rounds: undefined }, { rounds: 'a' }];
+  for (const fields of bad) {
+    assert.equal(readTrials({ fights: [{ ...FIGHT, ...fields }] }), undefined, JSON.stringify(fields));
+  }
+  for (const [fallen, expected] of [[true, true], [false, false], [1, false], ['true', false], [undefined, false]]) {
+    assert.equal(readTrials({ fights: [{ ...FIGHT, fallen }] }).fights[0].fallen, expected, String(fallen));
+  }
 });
