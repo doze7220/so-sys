@@ -94,7 +94,8 @@ function fingerAt({ layout: { slots, pageHeight }, fingers }, x, y) {
 
 /**
  * 画面の位置がシートの紙の上なら、そのどこかを返す。シートの位置は本の動き（ずらしとめくり）に関わらないので、
- * ずらす前の配置から求める。行き先が画面の外の間は当たらない。道具は、行き先が出きった所のときだけ答える。
+ * ずらす前の配置から求める。行き先が画面の外の間は当たらない。道具は、行き先が出きった所のときと、
+ * 選択肢に乗っている（lay の行き先が 1 の）ときだけ答える。
  * @param {import('./screenView.js').Scene} scene 描いているもの
  * @param {number} x 横の位置（CSS ピクセル）
  * @param {number} y 縦の位置（CSS ピクセル）
@@ -102,9 +103,10 @@ function fingerAt({ layout: { slots, pageHeight }, fingers }, x, y) {
  */
 function charSheetAt({ layout, grid, charSheet }, x, y) {
   if (!charSheet || charSheet.goal === -1) return null;
-  const { statCount, amount, rise, goal, stats } = charSheet;
-  const place = charSheetPlace(layout, { grid, statCount, amount, rise });
-  return charSheetPartAt(place, { names: stats.map(({ name }) => name), tools: goal === 1 }, x, y);
+  const { statCount, amount, rise, goal, lay, stats } = charSheet;
+  const place = charSheetPlace(layout, { grid, statCount, amount, rise, lay });
+  const tools = goal === 1 || lay?.goal === 1;
+  return charSheetPartAt(place, { names: stats.map(({ name }) => name), tools }, x, y);
 }
 
 /**
@@ -236,6 +238,7 @@ function listAt({ layout, list, book }, x, y) {
  * キャラクターシートはその次で、本のどの部分よりも先に調べる。帯の中の紙も 'charSheet'（part が 'none'）と答える。
  * ただし、しまってある（出た度合いが 0。顔を出している間も同じ）シートは、挟んである指に当たる所だけは指に譲り、
  * 'finger' と答える。片面の右のふちと右の厚みに重なる所は、譲らずにシートと答える。
+ * 選択肢に乗っているシートは、指に譲らない。
  * 折り目の一覧が開いている間（開く途中を含み、閉じる途中を除く）は、メモのほかのどの位置でも 'list' と
  * 答える。閉じる途中の一覧は、ないものとする。説明のメモは、出る途中と戻る途中も 'note' と答える。
  * 指（BookPose.fingers）は、一覧とメモとキャラクターシートの次に調べ、本を左へずらしている間も 'finger' と答える。
@@ -268,7 +271,8 @@ export function hitBook(scene, x, y) {
   const sheet = charSheetAt(scene, x, y);
   const pose = bookPose(scene);
   if (sheet) {
-    const yields = scene.charSheet.amount === 0 && !scene.book.closed && fingerAt(pose, x, y) !== null;
+    const { amount, lay } = scene.charSheet;
+    const yields = amount === 0 && lay?.goal !== 1 && !scene.book.closed && fingerAt(pose, x, y) !== null;
     if (!yields) return { kind: 'charSheet', ...sheet, spineX: scene.layout.spineX };
   }
   const { layout, places, left, right, readSide } = pose;

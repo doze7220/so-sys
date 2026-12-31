@@ -21,6 +21,7 @@ import { loadBook } from './data/bookLoader.js';
 import { bindBook, numberOfItem, pageOfNumber, pageOfTarget } from './data/bookPages.js';
 import { storyStart } from './data/itemFormat.js';
 import { cleanOwnerName } from './data/ownerName.js';
+import { spreadOf } from './data/pageOrder.js';
 import { createCharSheetInput } from './input/charSheetInput.js';
 import { createChoiceInput } from './input/choiceInput.js';
 import { createCornerInput } from './input/cornerInput.js';
@@ -33,6 +34,7 @@ import { createThingInput } from './input/thingInput.js';
 import { attachTurnInput } from './input/turnInput.js';
 import { loadBookFont } from './view/bookFont.js';
 import { createBookShift } from './view/bookShift.js';
+import { createCharSheetLay } from './view/charSheetLay.js';
 import { createCharSheetSlide } from './view/charSheetSlide.js';
 import { createCharSheetWriting } from './view/charSheetWriting.js';
 import { createChoiceMark } from './view/choiceMark.js';
@@ -142,6 +144,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
   const epilogue = createEpilogueFade();
   const textFade = createTextFade();
   const charSheetSlide = createCharSheetSlide();
+  const charSheetLay = createCharSheetLay();
   const charSheetWriting = createCharSheetWriting();
   const thingFloat = createThingFloat();
   const thingFlight = createThingFlight();
@@ -166,6 +169,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
     const { stats, belongings } = charSheet.snapshot;
     return {
       ...motion,
+      lay: charSheetLay.active,
       statCount: stats.length,
       stats,
       owner: current.owner,
@@ -360,18 +364,46 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
   }
 
   /**
-   * アイテムに、浮かぶ項目を知らせる。浮かぶのは、浮いている紙がなく、指のページを覗いていなくて、項目を開いていて、
-   * まだ取っていないアイテムがあり、文が一度は出きっているとき。間を置き始めたら、描かずに feel.thingWait 秒
-   * 待ってから、浮かび上がらせる。
-   * step の中で、textFade.advance と peek.advance のあと、thingFloat.advance の前に呼ぶ（紙が動いているコマでも
-   * 呼び、null を渡す）。textFade.advance は文が出きったコマで、peek.advance は覗き終えたコマで false を返すので、
-   * 先に呼ぶと、そのコマではまだ条件がそろわず、次のコマも来ないで、アイテムが浮かばないため。
+   * 開いている項目のうち、浮いている紙がなく、文が一度は出きっているもの。指のページを覗いている間も答える。
+   * step の中で、textFade.advance と peek.advance のあとに呼ぶ。textFade.advance は文が出きったコマで、
+   * peek.advance は覗き終えたコマで false を返すので、先に呼ぶと、そのコマではまだ条件がそろわず、次のコマも
+   * 来ないで、項目に物が現れないため。
+   * @returns {Readonly<import('./book/bookState.js').Page> | null} openItem() のページ。条件がそろわなければ null
+   */
+  function openedItem() {
+    return turn?.active || !textFade.emerged ? null : openItem();
+  }
+
+  /**
+   * openedItem() のうち、指のページを覗いていないもの。項目の上に現れる物（アイテム）の条件は、ここだけに書く。
+   * @returns {Readonly<import('./book/bookState.js').Page> | null} 条件がそろわなければ null
+   */
+  function restingItem() {
+    return peek.active ? null : openedItem();
+  }
+
+  /**
+   * シートを選択肢の上に乗せる、開いている戦闘の項目の文のページ。呼ぶ時は openedItem() と同じ。
+   * 見開きで絵のページを読んでいることになっていても、向かいの文のページ（data/pageOrder.js の見開きの右）。
+   * @returns {Readonly<import('./book/bookState.js').Page> | null} 戦闘の項目を開いていなければ null
+   */
+  function openedFight() {
+    const page = openedItem();
+    if (!page || trials.of(page.id)?.kind !== 'fight') return null;
+    return book.pageAt(spreadOf(book.current).right);
+  }
+
+  /**
+   * アイテムに、浮かぶ項目を知らせる。浮かぶのは、restingItem() に、まだ取っていないアイテムがあるとき。
+   * 間を置き始めたら、描かずに feel.thingWait 秒待ってから、浮かび上がらせる。
+   * step の中で、openedItem() に書いた順を守り、thingFloat.advance の前に呼ぶ（紙が動いているコマでも
+   * 呼び、null を渡す）。
    * @returns {void}
    */
   function arriveThings() {
-    const page = turn?.active || peek.active ? null : openItem();
+    const page = restingItem();
     let id = null;
-    if (page?.things && textFade.emerged) {
+    if (page?.things) {
       const taken = takenThings(page.id);
       if (page.things.some((thing) => !taken.includes(thing.name))) id = page.id;
     }
@@ -396,7 +428,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
   }
 
   /**
-   * 紙と本と指と角と折り目の一覧と説明のメモと巻末の一言と文の出方と浮かぶアイテムと取ったアイテムとキャラシートの動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
+   * 紙と本と指と角と折り目の一覧と説明のメモと巻末の一言と文の出方と浮かぶアイテムと取ったアイテムとキャラシート（出入りと置き方）の動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
    * （めくり終えた紙の位置は、ずらしていないときの位置と同じなので、絵は飛ばない）。
    * @param {number} dt 進める秒数
    * @returns {boolean} 紙か本か指か角か一覧かメモか一言か文かアイテムかシートのどれかが、まだ動くなら true
@@ -429,14 +461,17 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
     const rising = epilogue.advance(dt);
     // 文の出方を進めたあとに呼ぶ（本の書き直しは、紙が止まり、文が出きってから見せる）
     const settled = Boolean(turn) && !turn.active && textFade.textShown;
-    charSheetInput.attend({ visible: isCharSheetVisible(), turnId: frameTurnId, settled });
+    charSheetInput.attend({
+      visible: isCharSheetVisible(), turnId: frameTurnId, settled, fight: openedFight(),
+    });
+    const laying = charSheetLay.advance(dt);
     const penning = charSheetWriting.advance(dt);
     // 届いたコマから顔を出し始めるように、シートの出入りを進める前に、この順で呼ぶ
     const taking = thingFlight.advance(dt);
     thingInput.attend();
     const sheeting = charSheetSlide.advance(dt);
     const busy = turning || shifting || sliding || peeking || cornering || listing || noting || rising || fading
-      || penning || taking || sheeting;
+      || penning || taking || sheeting || laying;
     // 止まった紙面で、マウスの下の選択肢を調べ直す（アイテムが浮かんでいる間も、紙面は止まっている）
     if (!busy) choiceInput.refresh();
     drifting = !busy && floating;
@@ -503,6 +538,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
 
   const charSheetInput = createCharSheetInput({
     slide: charSheetSlide,
+    lay: charSheetLay,
     writing: charSheetWriting,
     getSheet: () => charSheet,
     requestDraw: loop.request,
@@ -574,6 +610,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
     relayout: () => {
       endTurn();
       layout = computeLayout(readScreen());
+      charSheetLay.recenter();
       loop.request();
     },
     wait: loop.wait,

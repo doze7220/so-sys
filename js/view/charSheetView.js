@@ -9,6 +9,7 @@
  * 書き足している途中の持ち物の名前（penned）も、画像には入れず（場所と線は空けておく）、画像の上に毎回描く。
  * こちらは画像の中身が変わるので、除く名前の並びを鍵に足す（割合は足さないので、作り直すのは、名前が
  * 届いたときと、書き終えたときだけ）。位置は charSheetPlace.js と charSheetParts.js が決め、ここでは数え直さない。
+ * 画像は pictureUnit の倍率で作る。紙の倍率が違う間（選択肢の上へ動く間）は、作り直さずに拡大縮小して置く。
  *
  * 中身を足す手順
  *   1. BODY_PAINTERS に、中身の名前と、描く関数を1行足す（範囲は parts.body をもらう）。中身に、画像の上へ
@@ -21,7 +22,7 @@
 
 import { CHAR_SHEET_NAME_ROW, CHAR_SHEET_STAT_ROW } from '../core/charSheetSpec.js';
 import { bookFontOf } from './bookFont.js';
-import { belongingPlaces, charSheetParts } from './charSheetParts.js';
+import { belongingPlaces, charSheetParts, charSheetSize } from './charSheetParts.js';
 import { charSheetPlace } from './charSheetPlace.js';
 import { INK, PENCIL } from './inkColor.js';
 import { nameFontOf } from './nameFont.js';
@@ -53,6 +54,8 @@ const HEADING_SIZE = 15;
  * @property {number} amount 出た度合い（CharSheetSlide の amount）
  * @property {number} rise 顔を出している高さ（CSS ピクセル）
  * @property {-1 | 0 | 1} goal 出入りの行き先
+ * @property {Readonly<import('./charSheetLay.js').ActiveCharSheetLay> | null} lay 戦闘のときの置き方
+ *   （いつもの所なら null）
  * @property {number} statCount 数字の欄の数
  * @property {ReadonlyArray<Readonly<import('../book/charSheet.js').CharSheetRow>>} stats 数字の欄
  * @property {string} owner 持ち主の名前（なければ空の文字列）
@@ -292,25 +295,32 @@ export function createCharSheetView() {
      * @returns {void}
      */
     draw(ctx, { layout, grid, sheet, fontLoaded, nameFontLoaded }) {
-      const { statCount, amount, rise } = sheet;
-      const place = charSheetPlace(layout, { grid, statCount, amount, rise });
-      const { paper, unit } = place;
+      const { statCount, amount, rise, lay } = sheet;
+      const place = charSheetPlace(layout, { grid, statCount, amount, rise, lay });
+      const { paper, unit, pictureUnit } = place;
       if (paper.y - SHADOW_ROOM >= layout.height || unit <= 0) return;
 
       const { dpr } = layout;
       const pad = Math.ceil(SHADOW_ROOM * dpr);
-      const key = pictureKey(place, sheet, { dpr, fontLoaded, nameFontLoaded });
+      const size = charSheetSize(place);
+      const built = {
+        ...place,
+        unit: pictureUnit,
+        paper: { ...paper, width: size.width * pictureUnit, height: size.height * pictureUnit },
+      };
+      const key = pictureKey(built, sheet, { dpr, fontLoaded, nameFontLoaded });
       if (!picture || key !== builtFor) {
-        picture = createPicture(place, sheet, dpr, pad);
+        picture = createPicture(built, sheet, dpr, pad);
         builtFor = key;
       }
 
-      // 画像は画素の整数の位置へ等倍で置き、数字と、書いている途中の名前も同じ位置を基準にする
+      // 画像は画素の整数の位置へ置き（紙の倍率が pictureUnit なら等倍）、数字と、書いている途中の名前も同じ位置を基準にする
+      const zoom = unit / pictureUnit;
       const x = Math.round(paper.x * dpr);
       const y = Math.round(paper.y * dpr);
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.drawImage(picture, x - pad, y - pad);
+      ctx.drawImage(picture, x - pad * zoom, y - pad * zoom, picture.width * zoom, picture.height * zoom);
       ctx.setTransform(dpr * unit, 0, 0, dpr * unit, x, y);
       const { stats, body } = charSheetParts(sheet.face, place);
       stats.forEach(({ number }, index) => {

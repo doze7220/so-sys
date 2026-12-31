@@ -120,6 +120,9 @@ export const FEEL_ITEMS = Object.freeze([
   { key: 'charSheetWrite', label: '鉛筆で数字を書く秒数', unit: '秒', initial: 0.4, min: 0, max: 2, step: 0.05 },
   { key: 'charSheetNod', label: 'しまったシートが、顔を出す高さ', unit: 'px', initial: 72, min: 0, max: 200, step: 4 },
   { key: 'charSheetNodTime', label: '顔を出して戻る秒数', unit: '秒', initial: 1.5, min: 0.3, max: 4, step: 0.1 },
+  { key: 'charSheetLayTime', label: '戦闘のときに、シートが出てくる・戻る秒数', unit: '秒', initial: 0.4, min: 0.1, max: 1.5, step: 0.02 },
+  { key: 'charSheetShake', label: 'シートが揺れる幅（0で揺れない）', unit: 'px', initial: 16, min: 0, max: 40, step: 1 },
+  { key: 'charSheetShakeTime', label: 'シートが揺れる時間', unit: '秒', initial: 0.62, min: 0.2, max: 1.5, step: 0.02 },
   { key: 'thingWait', label: '紙が止まり、文が出てから、アイテムが浮かび始めるまでの時間', unit: '秒', initial: 0.4, min: 0, max: 3, step: 0.1 },
   { key: 'thingRise', label: 'アイテムが浮かび上がる秒数（0ですぐ）', unit: '秒', initial: 0.3, min: 0, max: 2, step: 0.05 },
   // thingSway の max は、次の2つを両方満たす値にする（値は core/thingSpec.js の THING_SPEC、長さは mm）。

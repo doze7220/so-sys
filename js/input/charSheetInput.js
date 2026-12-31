@@ -1,6 +1,6 @@
 /**
  * @file キャラクターシートの操作（出し入れ、引く、鉛筆と消しゴム）を、出入りと書き直しを見せる状態と、
- * シートの数字の変更に訳す。
+ * シートの数字の変更に訳し、戦闘のページをシートの置き方の状態に知らせる。
  */
 
 import { feel } from '../core/feel.js';
@@ -8,6 +8,7 @@ import { charSheetPlace } from '../view/charSheetPlace.js';
 
 /** @typedef {import('../book/charSheet.js').CharSheet} CharSheet */
 /** @typedef {import('../view/bookHit.js').BookHit} BookHit */
+/** @typedef {import('../view/charSheetLay.js').CharSheetLay} CharSheetLay */
 /** @typedef {import('../view/charSheetSlide.js').CharSheetSlide} CharSheetSlide */
 /** @typedef {import('../view/charSheetWriting.js').CharSheetWriting} CharSheetWriting */
 /** @typedef {import('../view/screenView.js').Scene} Scene */
@@ -16,14 +17,16 @@ import { charSheetPlace } from '../view/charSheetPlace.js';
 /**
  * シートの操作の口。ポインタのイベントは受けず、hold は turnInput.js から、attend と reset は main.js から呼ばれる。
  * @typedef {object} CharSheetInput
- * @property {(state: { visible: boolean, turnId: number | null, settled: boolean }) => void} attend 毎コマ、
+ * @property {(state: { visible: boolean, turnId: number | null, settled: boolean,
+ *   fight: Readonly<import('../book/bookState.js').Page> | null }) => void} attend 毎コマ、
  *   文の出方を進めたあとに呼び、出入りの状態に、見えるかどうかと、めくっている紙の通し番号（進める前の値。
- *   めくっていなければ null）を知らせる。見えていて settled（紙が止まり、文が出きっている）なら、待っている
- *   書き直しを見せ始め、しまってあるシートに顔を出させる
+ *   めくっていなければ null）を知らせ、置き方の状態に、fight（開いている戦闘の項目の文のページ。なければ null）を
+ *   知らせる。見えていて settled（紙が止まり、文が出きっている）なら、待っている書き直しを見せ始め、
+ *   しまってあるシートに顔を出させる（選択肢に乗っている間は、顔を出させない）
  * @property {(scene: Scene, hit: BookHit) => FingerGrip} hold シートに触れた（hit は kind が 'charSheet' のもの）。
  *   呼ぶ側は、紙や本の動きを終わらせずに呼んでよい（シートの位置は本の動きと関わらない）
  * @property {() => void} reset 書き換えの続きを待つのをやめ、書き直しを見せる状態をなくし、シートを動かさずに
- *   画面の外へ戻す（本を置き換えるときに呼ぶ。描き直しは呼び出し側が頼む）
+ *   置き方をいつもの所にして、画面の外へ戻す（本を置き換えるときに呼ぶ。描き直しは呼び出し側が頼む）
  */
 
 /**
@@ -41,6 +44,7 @@ const IDLE_GRIP = Object.freeze({
  * シートの操作を作る。
  * @param {object} options 受け取る先と、参照の取り方
  * @param {CharSheetSlide} options.slide シートの出入りの状態（ここから動かす）
+ * @param {CharSheetLay} options.lay 戦闘のときの置き方の状態（ここから動かす。advance は呼び出し側が呼ぶ）
  * @param {CharSheetWriting} options.writing 書き直しを見せる状態（ここから動かす。advance は呼び出し側が呼ぶ）
  * @param {() => CharSheet | null} options.getSheet いまの本のシートの数字と持ち物を返す（本がない間は null）
  * @param {() => void} options.requestDraw 描き直しを頼む
@@ -48,7 +52,7 @@ const IDLE_GRIP = Object.freeze({
  *   （core/loop.js の wait。取り消す関数を返す）
  * @returns {CharSheetInput} 操作の口
  */
-export function createCharSheetInput({ slide, writing, getSheet, requestDraw, wait }) {
+export function createCharSheetInput({ slide, lay, writing, getSheet, requestDraw, wait }) {
   /**
    * 続きの書き換えとみなして待っている欄と、待つのをやめる関数。
    * @type {Map<string, () => void>}
@@ -106,9 +110,10 @@ export function createCharSheetInput({ slide, writing, getSheet, requestDraw, wa
    * 道具か、道具でない紙に触れた指の操作の口を作る。feel.dragStart を超えて動いたら、どこから始めても引く動きにする。
    * @param {BookHit} hit 触れた所（part が 'eraser'・'pencil'・'paper' のもの）
    * @param {number} travel しまった所から出きった所まで、紙が縦に動く長さ（px）
+   * @param {boolean} laid シートが選択肢に乗っていれば true（引いても出し入れせず、紙をタップしてもしまわない）
    * @returns {FingerGrip} この操作の口（plan はいつも null）
    */
-  function paperGrip({ part, stat }, travel) {
+  function paperGrip({ part, stat }, travel, laid) {
     /** @type {{ from: number, goal: -1 | 0 | 1 } | null} 引き始めたときの度合いと行き先（引き始めるまでは null） */
     let pull = null;
 
@@ -121,7 +126,8 @@ export function createCharSheetInput({ slide, writing, getSheet, requestDraw, wa
     function drag(dx, dy) {
       if (!pull) {
         if (Math.hypot(dx, dy) <= feel.dragStart) return;
-        pull = { from: shownAmount(travel), goal: goalNow() };
+        // 乗っている間は、画面の外へ向かうシートと同じく、引いても動かさない
+        pull = { from: shownAmount(travel), goal: laid ? -1 : goalNow() };
       }
       if (pull.goal === -1) return;
       const before = slide.active;
@@ -150,7 +156,7 @@ export function createCharSheetInput({ slide, writing, getSheet, requestDraw, wa
         if (!pull) {
           if (part === 'eraser') write(stat, -1);
           else if (part === 'pencil') write(stat, 1);
-          else if (goalNow() !== -1) {
+          else if (!laid && goalNow() !== -1) {
             // 画面の外から入る途中（度合いが負）は drag が 0 に丸めるので、顔を出しているときだけ移す
             if (slide.active.rise !== 0) slide.drag(shownAmount(travel));
             settle(goalNow() === 1 ? 0 : 1);
@@ -181,12 +187,14 @@ export function createCharSheetInput({ slide, writing, getSheet, requestDraw, wa
     /**
      * 出入りの状態に、いまの様子を知らせてから、見せられるなら、待っている書き直しを見せ始める。
      * 顔を出すのは、行き先がしまった所のときだけ（slide.nod が決める）。
-     * @param {{ visible: boolean, turnId: number | null, settled: boolean }} state いまの様子
+     * @param {{ visible: boolean, turnId: number | null, settled: boolean,
+     *   fight: Readonly<import('../book/bookState.js').Page> | null }} state いまの様子
      * @returns {void}
      */
-    attend({ visible, turnId, settled }) {
+    attend({ visible, turnId, settled, fight }) {
       slide.attend({ visible, turnId });
-      if (visible && settled && writing.play()) slide.nod();
+      lay.attend(fight);
+      if (visible && settled && writing.play() && lay.active?.goal !== 1) slide.nod();
     },
 
     /**
@@ -195,10 +203,10 @@ export function createCharSheetInput({ slide, writing, getSheet, requestDraw, wa
      * @param {BookHit} hit 触れた所（kind が 'charSheet'）
      * @returns {FingerGrip} この操作の口（帯の中の紙では、何もしない）
      */
-    hold({ layout, grid, charSheet: { statCount } }, hit) {
+    hold({ layout, grid, charSheet: { statCount, lay: laid } }, hit) {
       if (hit.part === 'none') return IDLE_GRIP;
       const { travel } = charSheetPlace(layout, { grid, statCount, amount: 0 });
-      return paperGrip(hit, travel);
+      return paperGrip(hit, travel, laid?.goal === 1);
     },
 
     /**
@@ -210,6 +218,7 @@ export function createCharSheetInput({ slide, writing, getSheet, requestDraw, wa
       waits.clear();
       writing.reset();
       slide.reset();
+      lay.reset();
     },
   };
 }

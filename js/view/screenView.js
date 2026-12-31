@@ -156,8 +156,8 @@ export function createScreenView(canvas) {
     if (!flights || flights.length === 0) return;
     let to = null;
     if (charSheet) {
-      const { statCount, amount, rise } = charSheet;
-      to = charSheetDrop(charSheetPlace(layout, { grid, statCount, amount, rise }), amount);
+      const { statCount, amount, rise, lay } = charSheet;
+      to = charSheetDrop(charSheetPlace(layout, { grid, statCount, amount, rise, lay }), amount);
     }
     thingView.drawFlights(ctx, { layout, flights, to });
   }

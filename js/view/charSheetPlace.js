@@ -1,12 +1,14 @@
 /**
- * @file キャラクターシートの画面の位置と大きさと、取ったアイテムが届く所と、触れた所がシートのどこかを決める（描画はしない）。
+ * @file キャラクターシートの画面の位置と大きさ（戦闘のときに選択肢に乗る位置を含む）と、取ったアイテムが届く所と、
+ * 触れた所がシートのどこかを決める（描画はしない）。
  */
 
-import { CHAR_SHEET_BODY } from '../core/charSheetSpec.js';
+import { CHAR_SHEET_BODY, CHAR_SHEET_STAT_ROW } from '../core/charSheetSpec.js';
 import { feel } from '../core/feel.js';
 import { charSheetParts, charSheetSize, wideBodyHeight } from './charSheetParts.js';
+import { cornerAnchor, cornerReach } from './cornerPlace.js';
 import { fingerEntryArea } from './fingerEntryPlace.js';
-import { textFrame } from './textPlace.js';
+import { choiceWords, textFrame } from './textPlace.js';
 
 /*
  * シートの画面の位置は、このファイルだけで決める。描く側と当たりの側は、同じ結果を使う。
@@ -35,6 +37,21 @@ const EDGE_MIN = 44;
 /** 画面の外に置くときに、影まで見えなくするための余り */
 const SHADOW_ROOM = 24;
 
+/** 選択肢に乗るシートの右の端と本文との間、上の端と選択肢の言葉との間 */
+const COVER_GAP = 4;
+
+/** 選択肢に乗るシートの倍率がこれを下回る見開きでは、綴じ目をまたぐ（数字の行の高さが 44px になる倍率） */
+const COVER_UNIT = 44 / CHAR_SHEET_STAT_ROW.height;
+
+/** 片面で、選択肢に乗るシートの左の端を、左の厚みの外の端から内へ寄せる量 */
+const COVER_EDGE = 3;
+
+/** 綴じ目をまたぐときに、左のページの左の端から、シートの左の限りまでに残す幅（ダイスの置き場所） */
+const COVER_DICE_WIDTH = 80;
+
+/** 片面で、角の範囲とシートの間に残す高さ（ダイスの置き場所の高さ 150 と、上下の間 4） */
+const COVER_DICE_HEIGHT = 158;
+
 /** 収まりを比べるときに、浮動小数点の誤差を許す幅 */
 const SLACK = 1e-6;
 
@@ -48,6 +65,17 @@ const SLACK = 1e-6;
  * @property {number} bodyHeight 中身の範囲の高さ（倍率を掛ける前）
  * @property {number} floor 帯の余地の上の端の縦の位置。これより下の紙は、何も起きない
  * @property {number} travel しまった所から出きった所まで、紙が縦に動く長さ（1 以上）
+ * @property {number} pictureUnit 動かない部分の画像を作る倍率。選択肢の上へ動く間も変わらない（いつもは unit）
+ */
+
+/**
+ * 選択肢に乗る、決まった位置。
+ * @typedef {object} CharSheetCover
+ * @property {{ x: number, y: number, width: number, height: number }} paper 紙の範囲
+ * @property {number} unit 倍率
+ * @property {'tall'} form 紙の形（いつも縦の形）
+ * @property {number} statCount 数字の欄の数
+ * @property {number} bodyHeight 中身の範囲の高さ（倍率を掛ける前）
  */
 
 /**
@@ -130,6 +158,70 @@ function restCorner(layout, grid, floor, outX) {
 }
 
 /**
+ * 戦闘のときに、シートが選択肢に乗る位置と大きさを求める。右の端は本文の左の端の左、下の端は本文の範囲の下の端、
+ * 上の端は選択肢の言葉の下の端より下にする。倍率は、好みの倍率、幅に入る倍率、中身を下限にして高さに入る倍率の、
+ * いちばん小さいもの。幅の左の限りは、片面は左の厚み、見開きは綴じ目。片面では、角の範囲との間にダイスの
+ * 置き場所が残るように、中身の高さも縮める。見開きで倍率が COVER_UNIT を下回るときは、左のページへ綴じ目をまたぎ、
+ * それでも下回るときだけ、下の端を画面の下の端（帯の余地を除く）まで下げてよい。
+ * @param {import('./layout.js').Layout} layout 本をずらす前の配置
+ * @param {object} options 指定
+ * @param {{ chars: number, lines: number }} options.grid 字数・行数
+ * @param {number} options.statCount 数字の欄の数
+ * @param {Readonly<import('../book/bookState.js').Page>} options.page 乗せる項目の文のページ（面は layout.slots[0]）
+ * @returns {CharSheetCover | null} 位置。ページに選択肢がなければ null
+ */
+export function coverPlace(layout, { grid, statCount, page }) {
+  if (!page.choices?.length) return null;
+  const { mode, height, scale, safeBottom, spineX, slots, edgeWidth } = layout;
+  const frame = textFrame(slots[0], scale, grid);
+  const words = choiceWords(frame, page);
+  const right = words.bodyLeft - COVER_GAP;
+  const topLimit = words.bottom + COVER_GAP;
+  const textBottom = frame.top + frame.height;
+  const { tallHeight, tallMinHeight } = CHAR_SHEET_BODY;
+  const narrow = charSheetSize({ form: 'tall', statCount, bodyHeight: 0 });
+  const minHeight = narrow.height + tallMinHeight;
+  const preferred = Math.min(UNIT_MAX, Math.max(UNIT_MIN, scale / UNIT_SCALE));
+
+  /**
+   * 左の限りと下の端に収まる倍率を求める。
+   * @param {number} left 左の限り
+   * @param {number} bottom 下の端
+   * @param {number} most 倍率の上限
+   * @returns {number} 倍率（0 以上）
+   */
+  const fit = (left, bottom, most) => Math.max(0,
+    Math.min(most, (right - left) / narrow.width, (bottom - topLimit) / minHeight));
+
+  let bottom = textBottom;
+  let unit = fit(mode === 'single' ? slots[0].x - edgeWidth + COVER_EDGE : spineX, bottom, preferred);
+  if (mode === 'spread' && unit < COVER_UNIT - SLACK) {
+    const left = slots.find((slot) => slot.role === 'left').x + COVER_DICE_WIDTH;
+    unit = fit(left, bottom, preferred);
+    if (unit < COVER_UNIT - SLACK) {
+      unit = fit(left, height - safeBottom - MARGIN, COVER_UNIT);
+      bottom = Math.max(textBottom, topLimit + minHeight * unit);
+    }
+  }
+
+  let room = unit > 0 ? (bottom - topLimit) / unit - narrow.height : tallMinHeight;
+  if (mode === 'single' && unit > 0) {
+    const diceTop = cornerAnchor(slots[0]).y + cornerReach(layout);
+    room = Math.min(room, (bottom - diceTop - COVER_DICE_HEIGHT) / unit - narrow.height);
+  }
+  const bodyHeight = Math.min(tallHeight, Math.max(tallMinHeight, room));
+  const width = narrow.width * unit;
+  const paperHeight = (narrow.height + bodyHeight) * unit;
+  return {
+    paper: { x: right - width, y: bottom - paperHeight, width, height: paperHeight },
+    unit,
+    form: 'tall',
+    statCount,
+    bodyHeight,
+  };
+}
+
+/**
  * シートの画面の位置と大きさを求める。
  * @param {import('./layout.js').Layout} layout 本をずらす前の配置
  * @param {object} options 指定
@@ -139,9 +231,12 @@ function restCorner(layout, grid, floor, outX) {
  * @param {number} [options.rise] 顔を出す高さ（CSS ピクセル。amount が 0 のときだけ使う）。紙は出し入れと同じ
  *   道筋を、rise ÷ travel の割合だけ出きった所へ寄る（縦に rise 上がり、横も同じ割合で動く。出きった所は越えない）。
  *   同じ位置を amount で表すと amount + rise ÷ travel になる
+ * @param {Readonly<import('./charSheetLay.js').ActiveCharSheetLay> | null} [options.lay] 戦闘のときの置き方。
+ *   あれば、いつもの所の配置と、coverPlace の位置にずらした量を足した所を、度合いで混ぜて、横の揺れを足す。
+ *   紙の形と中身の高さは coverPlace のもので、倍率は混ぜる
  * @returns {CharSheetPlace} 配置
  */
-export function charSheetPlace(layout, { grid, statCount, amount, rise = 0 }) {
+export function charSheetPlace(layout, { grid, statCount, amount, rise = 0, lay = null }) {
   const { width, height, safeBottom, safeRight } = layout;
   const { unit, form, bodyHeight } = fitPaper(layout, statCount);
   const size = charSheetSize({ form, statCount, bodyHeight });
@@ -161,7 +256,7 @@ export function charSheetPlace(layout, { grid, statCount, amount, rise = 0 }) {
   const target = amount >= 0 ? out : { x: rest.x, y: height + SHADOW_ROOM };
   const rate = amount === 0 ? Math.min(1, rise / travel) : Math.abs(amount);
 
-  return {
+  const usual = {
     paper: {
       x: mix(rest.x, target.x, rate),
       y: mix(rest.y, target.y, rate),
@@ -174,6 +269,25 @@ export function charSheetPlace(layout, { grid, statCount, amount, rise = 0 }) {
     bodyHeight,
     floor,
     travel,
+    pictureUnit: unit,
+  };
+  const cover = lay && coverPlace(layout, { grid, statCount, page: lay.page });
+  if (!cover) return usual;
+
+  const mixed = mix(unit, cover.unit, lay.amount);
+  const coverSize = charSheetSize(cover);
+  return {
+    ...usual,
+    paper: {
+      x: mix(usual.paper.x, cover.paper.x + lay.dx, lay.amount) + lay.sway,
+      y: mix(usual.paper.y, cover.paper.y + lay.dy, lay.amount),
+      width: coverSize.width * mixed,
+      height: coverSize.height * mixed,
+    },
+    unit: mixed,
+    form: cover.form,
+    bodyHeight: cover.bodyHeight,
+    pictureUnit: cover.unit,
   };
 }
 
