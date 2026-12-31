@@ -5,7 +5,7 @@
 
 import { CHAR_SHEET_BODY, CHAR_SHEET_STAT_ROW } from '../core/charSheetSpec.js';
 import { feel } from '../core/feel.js';
-import { charSheetParts, charSheetSize, wideBodyHeight } from './charSheetParts.js';
+import { charSheetParts, charSheetSize, fightLogPlaces, wideBodyHeight } from './charSheetParts.js';
 import { cornerAnchor, cornerReach } from './cornerPlace.js';
 import { fingerEntryArea } from './fingerEntryPlace.js';
 import { choiceWords, textFrame } from './textPlace.js';
@@ -81,7 +81,8 @@ const SLACK = 1e-6;
 /**
  * 触れた所の、シートの中の部分。
  * @typedef {object} CharSheetPart
- * @property {'none' | 'eraser' | 'pencil' | 'paper'} part none は帯の中の紙、paper は道具でない紙
+ * @property {'none' | 'eraser' | 'pencil' | 'undo' | 'paper'} part none は帯の中の紙、undo はたたかいの覚えの
+ *   最後の行の消しゴム、paper は道具でない紙
  * @property {string} [stat] 欄の名前（part が 'eraser' か 'pencil' のときだけ）
  */
 
@@ -361,23 +362,26 @@ function isInRect(rect, x, y) {
  * @param {object} options 指定
  * @param {ReadonlyArray<string>} options.names 数字の欄の名前（欄の順。数は place.statCount と同じ）
  * @param {boolean} options.tools 道具を答えるなら true
+ * @param {number} [options.undoRows] たたかいの覚えの最後の行を消せるときの、回の数（消せなければ 0）
  * @param {number} x 横の位置（CSS ピクセル）
  * @param {number} y 縦の位置（CSS ピクセル）
  * @returns {CharSheetPart | null} 触れた部分
  */
-export function charSheetPartAt(place, { names, tools }, x, y) {
+export function charSheetPartAt(place, { names, tools, undoRows = 0 }, x, y) {
   const { paper, unit, floor } = place;
   if (!isInRect(paper, x, y)) return null;
   if (y >= floor) return { part: 'none' };
   if (tools) {
     const inX = (x - paper.x) / unit;
     const inY = (y - paper.y) / unit;
-    const { stats } = charSheetParts('front', place);
+    const { stats, body } = charSheetParts('front', place);
     for (const [index, row] of stats.entries()) {
       for (const part of ['eraser', 'pencil']) {
         if (isInRect(row[part], inX, inY)) return { part, stat: names[index] };
       }
     }
+    const { eraser } = fightLogPlaces(body.area, undoRows);
+    if (eraser && isInRect(eraser, inX, inY)) return { part: 'undo' };
   }
   return { part: 'paper' };
 }

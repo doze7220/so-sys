@@ -1,5 +1,6 @@
 /**
- * @file キャラクターシートの紙面の値（紙の幅、各部の高さ、列の横の範囲）と、名前の長さ・欄の数の上限を決める。
+ * @file キャラクターシートの紙面の値（紙の幅、各部の高さ、列の横の範囲、たたかいの覚えの値）と、
+ * 名前の長さ・欄の数の上限を決める。
  */
 
 // 長さの単位は、倍率1のときの CSS ピクセル。横の位置は、紙の左の端を 0 とする。
@@ -42,17 +43,21 @@ export const CHAR_SHEET_STAT_ROW = Object.freeze({
 });
 
 /**
- * 中身の範囲。見出しの高さと、左右の余白と、数字の行との間（縦の形）と、
+ * 中身の範囲。見出しの高さと字の大きさと、左右の余白と、数字の行との間（縦の形）と、
  * 縦の形の中身の高さ（tallHeight から tallMinHeight まで縮めてよい）。高さは見出しを含む。
  * 横の形の中身は、名前の行の下から、数字の行の下の端まで。
  */
 export const CHAR_SHEET_BODY = Object.freeze({
   headingHeight: 20,
+  headingSize: 15,
   sideMargin: 16,
   gap: 4,
   tallHeight: 118,
   tallMinHeight: 72,
 });
+
+/** たたかいの覚え。普通の字の大きさと、行の間と、最後の行の消しゴムの触れる範囲。 */
+export const CHAR_SHEET_LOG = Object.freeze({ fontSize: 15, linePitch: 22, eraserWidth: 48, eraserHeight: 46 });
 
 /** 持ち物の並び。普通の字の大きさと、そのときの行の間と、2列のときの列の間。 */
 export const CHAR_SHEET_BELONGINGS = Object.freeze({ fontSize: 17, linePitch: 23, columnGap: 12 });

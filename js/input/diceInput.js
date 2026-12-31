@@ -1,6 +1,6 @@
 /**
  * @file ダイスをつまむ・放す操作を、目とダイスの動きに訳し、開いている項目の判定か戦闘を、ダイスの動きの状態に知らせ、
- * 止まった目の結果を、書く動きを経て、判定と戦闘の途中に残す。
+ * 止まった目の結果を、書く動きを経て、判定と戦闘の途中に残す。残した戦闘の回を消すのも、ここを通す。
  */
 
 import { coveredChoices } from '../view/bookHit.js';
@@ -28,6 +28,8 @@ import { releaseSpeed } from './pullMath.js';
  *   止まったダイスは結果を書き始め、書き終えたら残す。結果は、書き終えるか finish を呼ぶまで残らない
  * @property {() => void} finish 転がる途中か書いている途中なら、その場で結果を残して、置いた形にする。
  *   ページ、本、配置が変わる前と、選択肢を選ぶ処理の最初に呼ぶ
+ * @property {(id: string) => void} undo その項目の戦闘の最後の1回を消し、戻った数字を書く動きで見せて、
+ *   ダイスのそばの計算の字をなくす。その項目の結果を書いている途中は何もしない
  */
 
 /**
@@ -38,9 +40,9 @@ import { releaseSpeed } from './pullMath.js';
  * @param {() => Trials | null} options.getTrials いまの本の判定と戦闘の途中を返す（本がない間は null）
  * @param {() => CharSheet | null} options.getSheet いまの本のシートの数字を返す（本がない間は null。
  *   結果を残して変わった欄を見つけるために読むだけ）
- * @param {(name: string) => void} options.rewrite 結果を残して数字が変わった欄を、書く動きで見せる
+ * @param {(name: string) => void} options.rewrite 結果を残すか消して数字が変わった欄を、書く動きで見せる
  *   （charSheetInput.js の rewrite）
- * @param {CharSheetWriting} options.foeWriting 相手のメモの数字の書く動き（結果を残して相手の数字が変わったら
+ * @param {CharSheetWriting} options.foeWriting 相手のメモの数字の書く動き（結果を残すか消して相手の数字が変わったら
  *   始め、項目が変わったらなくす。advance は呼び出し側が呼ぶ）
  * @param {() => Scene} options.getScene いま描いているもの（シートに覆われた選択肢を調べる）
  * @param {CharSheetLay} options.lay 戦闘のときのシートの置き方（決着がついたときに揺らす）
@@ -63,22 +65,41 @@ export function createDiceInput({
   }
 
   /**
-   * 書いている途中か書き終えた結果を残し、変わった数字を書く動きで見せて、置いた形にする。
-   * 結果を残すのはここだけで、置いた形にするので、1回の振りにつき1回だけになる。
-   * @returns {boolean} 残したら true
+   * ダイスが結果の字を書いている途中か、書き終えてまだ残していないか。
+   * @returns {boolean} そうなら true
    */
-  function commit() {
-    const { active } = motion;
-    if (active?.phase !== 'writing' && active?.phase !== 'written') return false;
+  function isWriting() {
+    const phase = motion.active?.phase;
+    return phase === 'writing' || phase === 'written';
+  }
+
+  /**
+   * 判定と戦闘の途中を変えて、変わった数字（相手のメモと、シートの欄）を、書く動きで見せる。
+   * @param {string} id 項目の ID
+   * @param {() => void} change 判定と戦闘の途中を変える処理
+   * @returns {void}
+   */
+  function showChange(id, change) {
     const before = getSheet().snapshot.stats;
-    const foeBefore = getTrials().of(active.id)?.foe?.life;
-    getTrials().commit(active.id, active.outcome);
-    const view = getTrials().of(active.id);
+    const foeBefore = getTrials().of(id)?.foe?.life;
+    change();
+    const view = getTrials().of(id);
     // 相手のメモの数字は、戦闘に使う欄の名前で、書く動きを覚える
     if (view?.foe && view.foe.life !== foeBefore) foeWriting.start(view.stats.life);
     getSheet().snapshot.stats
       .filter((row, i) => row.value !== before[i].value)
       .forEach((row) => rewrite(row.name));
+  }
+
+  /**
+   * 書いている途中か書き終えた結果を残し、変わった数字を書く動きで見せて、置いた形にする。
+   * 結果を残すのはここだけで、置いた形にするので、1回の振りにつき1回だけになる。
+   * @returns {boolean} 残したら true
+   */
+  function commit() {
+    if (!isWriting()) return false;
+    const { active } = motion;
+    showChange(active.id, () => getTrials().commit(active.id, active.outcome));
     motion.rest(active.outcome);
     return true;
   }
@@ -202,5 +223,20 @@ export function createDiceInput({
     },
 
     finish,
+
+    /**
+     * 戦闘の最後の1回を消す。
+     * @param {string} id 項目の ID
+     * @returns {void}
+     */
+    undo(id) {
+      const placed = motion.active?.id === id;
+      if (placed && isWriting()) return;
+      let undone = false;
+      showChange(id, () => { undone = getTrials().undo(id); });
+      if (!undone) return;
+      if (placed) motion.forget();
+      requestDraw();
+    },
   };
 }

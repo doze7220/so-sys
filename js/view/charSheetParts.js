@@ -1,9 +1,11 @@
 /**
- * @file キャラクターシートの紙の大きさと、紙の中の各部と持ち物の並びの位置を決める（描画はしない）。
+ * @file キャラクターシートの紙の大きさと、紙の中の各部と持ち物の並びとたたかいの覚えの行の位置を決める
+ * （描画はしない）。
  */
 
 import {
-  CHAR_SHEET_BELONGINGS, CHAR_SHEET_BODY, CHAR_SHEET_NAME_ROW, CHAR_SHEET_PAPER, CHAR_SHEET_STAT_ROW,
+  CHAR_SHEET_BELONGINGS, CHAR_SHEET_BODY, CHAR_SHEET_LOG, CHAR_SHEET_NAME_ROW, CHAR_SHEET_PAPER,
+  CHAR_SHEET_STAT_ROW,
 } from '../core/charSheetSpec.js';
 
 /*
@@ -152,6 +154,44 @@ const FACES = Object.freeze({ front: frontParts });
  */
 export function charSheetParts(face, shape) {
   return FACES[face](shape);
+}
+
+/**
+ * たたかいの覚えの行1つの場所。
+ * @typedef {object} FightLogRow
+ * @property {number} index 何番目の回か（0 が1回目）
+ * @property {number} x 字の左端
+ * @property {number} y 行の縦の中心
+ * @property {number} width 字の幅の限り（消しゴムの触れる範囲より左）
+ */
+
+/**
+ * たたかいの覚えの位置を求める。入る行の数だけ、新しい回のほうから選び、古い順に上から並べる。
+ * 消しゴムの触れる範囲は、最後の行の右の端で、縦は行の中心にそろえ、中身からはみ出すときは中へ寄せる。
+ * @param {CharSheetRect} area 並べる範囲（CharSheetParts の body.area）
+ * @param {number} count 回の数（書いている途中の回を含む）
+ * @returns {{ slots: number, lines: number[], rows: FightLogRow[], eraser: CharSheetRect | null }}
+ *   入る行の数、行の下の線の縦の位置（入る行の数だけ）、見せる行、最後の行の消しゴムの触れる範囲（回がなければ null）
+ */
+export function fightLogPlaces(area, count) {
+  const { fontSize, linePitch, eraserWidth, eraserHeight } = CHAR_SHEET_LOG;
+  const slots = Math.max(1, Math.floor(area.height / linePitch));
+  const first = Math.max(0, count - slots);
+  const rows = Array.from({ length: count - first }, (unused, i) => ({
+    index: first + i,
+    x: area.x,
+    y: area.y + linePitch * (i + 0.5),
+    width: area.width - eraserWidth,
+  }));
+  const lines = Array.from({ length: slots }, (unused, i) => area.y + linePitch * (i + 0.5) + fontSize * 0.66);
+  const last = rows.at(-1);
+  const eraser = last ? {
+    x: area.x + area.width - eraserWidth,
+    y: Math.max(area.y, Math.min(area.y + area.height - eraserHeight, last.y - eraserHeight / 2)),
+    width: eraserWidth,
+    height: eraserHeight,
+  } : null;
+  return { slots, lines, rows, eraser };
 }
 
 /**

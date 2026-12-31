@@ -184,7 +184,31 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
       penned: thingFlight.writing,
       ...charSheetWriting.active,
       face: 'front',
-      body: 'belongings',
+      // 戦闘のときの置き方がある間（いつもの所へ戻りきるまで）は、持ち物の代わりに、たたかいの覚え
+      body: charSheetLay.active ? 'fight' : 'belongings',
+      fight: charSheetLay.active ? fightLogScene(charSheetLay.active.page.id) : null,
+    };
+  }
+
+  /**
+   * シートに描く、たたかいの覚え。
+   * @param {string} id 乗せている項目の ID
+   * @returns {import('./view/fightLogView.js').FightLogScene | null} 戦闘のない項目は null
+   */
+  function fightLogScene(id) {
+    const view = trials.of(id);
+    if (view?.kind !== 'fight') return null;
+    const motion = diceMotion.active;
+    // 結果を書いている途中の回は、まだ残していないので、最後の行として別に渡す（その間は消せない）
+    const pending = motion?.id === id && (motion.phase === 'writing' || motion.phase === 'written')
+      ? { round: motion.outcome, writing: motion.writing }
+      : null;
+    return {
+      rounds: view.rounds,
+      pending,
+      foeName: view.foe.name,
+      lifeName: view.stats.life,
+      undoable: pending === null && view.rounds.length > 0,
     };
   }
 
@@ -565,6 +589,8 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
     lay: charSheetLay,
     writing: charSheetWriting,
     getSheet: () => charSheet,
+    // diceInput は、このあとで作る（呼ぶのは指の操作のときだけ）
+    undo: (id) => diceInput.undo(id),
     requestDraw: loop.request,
     wait: loop.wait,
   });

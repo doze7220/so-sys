@@ -1,6 +1,6 @@
 /**
- * @file キャラクターシートの操作（出し入れ、引く、鉛筆と消しゴム、選択肢の上でずらす・揺らす）を、出入りと書き直しを
- * 見せる状態と、シートの数字の変更に訳し、本の増減を見せ、戦闘のページと指の操作をシートの置き方の状態に知らせる。
+ * @file キャラクターシートの操作（出し入れ、引く、鉛筆と消しゴム、たたかいの覚えの最後の1回を消す、選択肢の上で
+ * ずらす・揺らす）を、出入りと書き直しを見せる状態と、数字と戦闘の回の変更に訳し、本の増減を見せ、置き方を知らせる。
  */
 
 import { feel } from '../core/feel.js';
@@ -53,12 +53,13 @@ const IDLE_GRIP = Object.freeze({
  * @param {CharSheetLay} options.lay 戦闘のときの置き方の状態（ここから動かし、ずらし、揺らす。advance は呼び出し側が呼ぶ）
  * @param {CharSheetWriting} options.writing 書き直しを見せる状態（ここから動かす。advance は呼び出し側が呼ぶ）
  * @param {() => CharSheet | null} options.getSheet いまの本のシートの数字と持ち物を返す（本がない間は null）
+ * @param {(id: string) => void} options.undo たたかいの覚えの最後の1回を消す（diceInput.js の undo）
  * @param {() => void} options.requestDraw 描き直しを頼む
  * @param {(seconds: number, action: () => void) => () => void} options.wait 描かずに時間を待つ口
  *   （core/loop.js の wait。取り消す関数を返す）
  * @returns {CharSheetInput} 操作の口
  */
-export function createCharSheetInput({ slide, lay, writing, getSheet, requestDraw, wait }) {
+export function createCharSheetInput({ slide, lay, writing, getSheet, undo, requestDraw, wait }) {
   /**
    * 続きの書き換えとみなして待っている欄と、待つのをやめる関数。
    * @type {Map<string, () => void>}
@@ -113,20 +114,25 @@ export function createCharSheetInput({ slide, lay, writing, getSheet, requestDra
   }
 
   /**
-   * 道具に触れた指を、動かさずに離した。鉛筆と消しゴムは数字を 1 増やすか減らす。紙は何もしない。
+   * 道具に触れた指を、動かさずに離した。鉛筆と消しゴムは数字を 1 増やすか減らし、たたかいの覚えの消しゴムは
+   * 乗せている項目の最後の1回を消す。紙は何もしない。
    * @param {BookHit} hit 触れた所
    * @returns {boolean} 道具だったら true
    */
   function useTool({ part, stat }) {
     if (part === 'eraser') write(stat, -1);
     else if (part === 'pencil') write(stat, 1);
+    else if (part === 'undo') {
+      const page = lay.active?.page;
+      if (page) undo(page.id);
+    }
     else return false;
     return true;
   }
 
   /**
    * 道具か、道具でない紙に触れた指の操作の口を作る。feel.dragStart を超えて動いたら、どこから始めても引く動きにする。
-   * @param {BookHit} hit 触れた所（part が 'eraser'・'pencil'・'paper' のもの）
+   * @param {BookHit} hit 触れた所（part が 'eraser'・'pencil'・'undo'・'paper' のもの）
    * @param {number} travel しまった所から出きった所まで、紙が縦に動く長さ（px）
    * @returns {FingerGrip} この操作の口（plan はいつも null）
    */
@@ -200,7 +206,7 @@ export function createCharSheetInput({ slide, lay, writing, getSheet, requestDra
   /**
    * 選択肢に乗っているシートに触れた指の操作の口を作る。feel.dragStart を超えて動いたら、どこから始めても、
    * 引き始めに見えていた位置から、指についてずらす（出し入れはしない）。
-   * @param {BookHit} hit 触れた所（part が 'eraser'・'pencil'・'paper' のもの）
+   * @param {BookHit} hit 触れた所（part が 'eraser'・'pencil'・'undo'・'paper' のもの）
    * @param {Pick<Scene, 'layout' | 'grid'> & { statCount: number }} shown 紙の位置を求める値
    * @returns {FingerGrip} この操作の口（plan はいつも null）
    */

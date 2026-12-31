@@ -82,6 +82,7 @@ const FACE_AXIS = Object.freeze([0, 0, 1]);
  * @property {(outcome: NonNullable<ActiveDice['outcome']>) => void} write 止まったダイスの結果の字を書き始める
  *   （止まっていなければ何もしない）。書き終えると段階は written
  * @property {(outcome: ActiveDice['outcome']) => void} rest ダイスを、結果と一緒に置かれた形にする
+ * @property {() => void} forget 出ている結果（計算の字）をなくす。ダイスと目はそのまま
  * @property {() => void} recenter 画面の大きさが変わったとき。置かれているダイスを、置く所へ戻す
  * @property {(dt: number) => boolean} advance 動きを dt 秒進める（次のコマも要るなら true）
  * @property {() => void} reset 本を作り直したとき。ダイスがない状態にする
@@ -357,6 +358,18 @@ export function createDiceMotion({ random }) {
       thrown = true;
       phase = 'placed';
       keep();
+    },
+
+    /**
+     * 出ている結果をなくす（戦闘の回を消したとき）。つまみ直しを打ち切ったときに、消した結果が戻らないように、
+     * 最後に置かれていた形からもなくす。振り終えたことは残すので、まだ振っていないときのひとことは出さない。
+     * 字を書いている途中には呼ばない。
+     * @returns {void}
+     */
+    forget() {
+      if (current === null) return;
+      shown = null;
+      kept = { ...kept, shown: null };
     },
 
     /**

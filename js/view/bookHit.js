@@ -102,7 +102,8 @@ function fingerAt({ layout: { slots, pageHeight }, fingers }, x, y) {
 /**
  * 画面の位置がシートの紙の上なら、そのどこかを返す。シートの位置は本の動き（ずらしとめくり）に関わらないので、
  * ずらす前の配置から求める。行き先が画面の外の間は当たらない。道具は、行き先が出きった所のときと、
- * 選択肢に乗っている（lay の行き先が 1 の）ときだけ答える。
+ * 選択肢に乗っている（lay の行き先が 1 の）ときだけ答える。たたかいの覚えの消しゴムは、選択肢に乗っていて、
+ * 消せる（fight の undoable）ときだけ答える。
  * @param {import('./screenView.js').Scene} scene 描いているもの
  * @param {number} x 横の位置（CSS ピクセル）
  * @param {number} y 縦の位置（CSS ピクセル）
@@ -110,10 +111,11 @@ function fingerAt({ layout: { slots, pageHeight }, fingers }, x, y) {
  */
 function charSheetAt({ layout, grid, charSheet }, x, y) {
   if (!charSheet || charSheet.goal === -1) return null;
-  const { statCount, amount, rise, goal, lay, stats } = charSheet;
+  const { statCount, amount, rise, goal, lay, stats, fight } = charSheet;
   const place = charSheetPlace(layout, { grid, statCount, amount, rise, lay });
   const tools = goal === 1 || lay?.goal === 1;
-  return charSheetPartAt(place, { names: stats.map(({ name }) => name), tools }, x, y);
+  const undoRows = lay?.goal === 1 && fight?.undoable ? fight.rounds.length : 0;
+  return charSheetPartAt(place, { names: stats.map(({ name }) => name), tools, undoRows }, x, y);
 }
 
 /**

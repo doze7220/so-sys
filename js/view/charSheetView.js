@@ -20,10 +20,11 @@
  * 面を足すときは、FACE_PAINTERS に1行足し、charSheetParts.js の FACES にも足す。
  */
 
-import { CHAR_SHEET_NAME_ROW, CHAR_SHEET_STAT_ROW } from '../core/charSheetSpec.js';
+import { CHAR_SHEET_BODY, CHAR_SHEET_NAME_ROW, CHAR_SHEET_STAT_ROW } from '../core/charSheetSpec.js';
 import { bookFontOf } from './bookFont.js';
 import { belongingPlaces, charSheetParts, charSheetSize } from './charSheetParts.js';
 import { charSheetPlace } from './charSheetPlace.js';
+import { paintFightLog, penFightLog } from './fightLogView.js';
 import { INK, PENCIL } from './inkColor.js';
 import { nameFontOf } from './nameFont.js';
 import { drawPaperPiece } from './paperPiece.js';
@@ -45,9 +46,6 @@ const BASELINE = 31;
 /** 行の上端から、下の線までの距離 */
 const UNDERLINE = 39;
 
-/** 中身の見出しの字の大きさ */
-const HEADING_SIZE = 15;
-
 /**
  * 描くシート。
  * @typedef {object} CharSheetScene
@@ -67,7 +65,9 @@ const HEADING_SIZE = 15;
  * @property {ReadonlyArray<Readonly<{ name: string, progress: number }>>} writing
  *   書いている途中の欄の名前と、書いた割合（0〜1。なければ空）
  * @property {'front'} face 見せている面
- * @property {'belongings'} body 中身の種類
+ * @property {'belongings' | 'fight'} body 中身の種類
+ * @property {Readonly<import('./fightLogView.js').FightLogScene> | null} fight たたかいの覚え（body が 'fight' の
+ *   ときだけ。ほかは null）
  */
 
 /**
@@ -145,7 +145,7 @@ function paintBelongings(ctx, { heading, area }, sheet) {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = INK;
   ctx.globalAlpha = 0.85;
-  ctx.font = bookFontOf(HEADING_SIZE);
+  ctx.font = bookFontOf(CHAR_SHEET_BODY.headingSize);
   ctx.fillText('持ち物', heading.x, heading.y + heading.height / 2);
   ctx.globalAlpha = 1;
 
@@ -175,10 +175,10 @@ function penBelongings(ctx, { area }, sheet) {
 }
 
 /** 中身ごとの、画像に入る部分の描き方。中身を足すときは、ここに1行足す */
-const BODY_PAINTERS = Object.freeze({ belongings: paintBelongings });
+const BODY_PAINTERS = Object.freeze({ belongings: paintBelongings, fight: paintFightLog });
 
 /** 中身ごとの、画像の上に毎回描く部分の描き方。毎回描くものがない中身は、行を持たない */
-const BODY_PENNERS = Object.freeze({ belongings: penBelongings });
+const BODY_PENNERS = Object.freeze({ belongings: penBelongings, fight: penFightLog });
 
 /**
  * 表の面の動かない部分を描く。紙は呼び出し側が描く。
@@ -240,10 +240,15 @@ const FACE_PAINTERS = Object.freeze({ front: paintFront });
  */
 function pictureKey(place, sheet, { dpr, fontLoaded, nameFontLoaded }) {
   const { paper, unit, form } = place;
+  const { fight } = sheet;
+  const log = fight && [
+    fight.rounds.map(({ own, foe, result }) => [own, foe, result]),
+    fight.pending !== null, fight.undoable, fight.foeName, fight.lifeName,
+  ];
   return JSON.stringify([
     paper.width, paper.height, unit, form, dpr, sheet.face, sheet.body, sheet.owner,
     sheet.stats.map((row) => row.name), sheet.belongings, sheet.penned.map(({ name }) => name),
-    fontLoaded, nameFontLoaded,
+    log, fontLoaded, nameFontLoaded,
   ]);
 }
 
