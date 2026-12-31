@@ -566,3 +566,148 @@ test('消えない火の洞窟では、down でも hall でも、鍵を持って
     }
   }
 });
+
+/**
+ * 体力の行を指定して、数字と持ち物を作る。
+ * @param {object} [numbers] 体力の行の差し替え（value、truth、crossed）
+ * @returns {object} setup の戻り値
+ */
+function setupBody(numbers = {}) {
+  const body = { name: '体力', first: 8, value: 8, truth: 8, crossed: [], ...numbers };
+  return setup({ saved: { stats: [body], fresh: false } });
+}
+
+/**
+ * 行の、シートの数字、本当の値、前の数字を取り出す。
+ * @param {object} row 欄の行
+ * @returns {Array} [value, truth, crossed]
+ */
+function numbersOf({ value, truth, crossed }) {
+  return [value, truth, [...crossed]];
+}
+
+test('adjust は実際に動いた数を返し、0 で止まった分は戻さない', () => {
+  const { sheet, row, changes } = setupBody({ value: 1, truth: 1 });
+  const moved = sheet.adjust('体力', -2);
+  assert.deepEqual(moved, { name: '体力', value: -1, truth: -1, before: { value: 1, crossed: [] } });
+  assert.deepEqual(numbersOf(row()), [0, 0, [1]]);
+  assert.equal(sheet.revert(moved), true);
+  assert.deepEqual(numbersOf(row()), [1, 1, []]);
+  assert.equal(changes(), 2);
+});
+
+test('どちらの数字も動かなければ、adjust は null を返し、onChange を呼ばない', () => {
+  const { sheet, changes } = setupBody({ value: 0, truth: 0 });
+  assert.equal(sheet.adjust('体力', -2), null);
+  assert.equal(sheet.adjust('ない欄', -2), null);
+  assert.equal(changes(), 0);
+});
+
+test('シートの数字と本当の値は、それぞれ動いた分だけを戻す', () => {
+  for (const [value, truth, expected] of [[1, 5, [-1, -2]], [5, 1, [-2, -1]], [0, 5, [0, -2]], [5, 0, [-2, 0]]]) {
+    const { sheet, row } = setupBody({ value, truth, crossed: [7] });
+    const moved = sheet.adjust('体力', -2);
+    assert.deepEqual([moved.value, moved.truth], expected);
+    assert.equal(sheet.revert(moved), true);
+    assert.deepEqual(numbersOf(row()), [value, truth, [7]]);
+  }
+});
+
+test('戻すと引いた線も消え、前の数字が3つある欄でも元の並びに戻る', () => {
+  const { sheet, row } = setupBody({ crossed: [11, 10, 9] });
+  const moved = sheet.adjust('体力', -2);
+  assert.deepEqual(numbersOf(row()), [6, 6, [10, 9, 8]]);
+  assert.equal(sheet.revert(moved), true);
+  assert.deepEqual(numbersOf(row()), [8, 8, [11, 10, 9]]);
+});
+
+test('間に読者が書き換えたら、書いた数字に線を引いて、動いた分だけを足し戻す', () => {
+  const { sheet, row } = setupBody();
+  const moved = sheet.adjust('体力', -2);
+  sheet.write('体力', -1);
+  assert.equal(sheet.revert(moved), true);
+  assert.deepEqual(numbersOf(row()), [7, 8, [8, 6, 5]]);
+});
+
+test('読者が書き換えて元の数字に戻していれば、戻すと動く前の形になる', () => {
+  const { sheet, row } = setupBody();
+  const moved = sheet.adjust('体力', -2);
+  sheet.write('体力', -1);
+  sheet.write('体力', 1, true);
+  assert.equal(sheet.revert(moved), true);
+  assert.deepEqual(numbersOf(row()), [8, 8, []]);
+});
+
+test('続けて2回減らして後ろから戻すと、元の形になる', () => {
+  const { sheet, row } = setupBody({ crossed: [9] });
+  const first = sheet.adjust('体力', -2);
+  const second = sheet.adjust('体力', -2);
+  assert.equal(sheet.revert(second), true);
+  assert.deepEqual(numbersOf(row()), [6, 6, [9, 8]]);
+  assert.equal(sheet.revert(first), true);
+  assert.deepEqual(numbersOf(row()), [8, 8, [9]]);
+});
+
+test('setBack は2つの数字を渡した数にし、シートの数字が変わったら前の行を返して線を引く', () => {
+  const { sheet, row, changes } = setupBody({ value: 4, truth: 3, crossed: [8] });
+  const before = sheet.setBack('体力', { value: 7, truth: 6 });
+  assert.deepEqual(numbersOf(before), [4, 3, [8]]);
+  assert.deepEqual(numbersOf(row()), [7, 6, [8, 4]]);
+  assert.equal(sheet.setBack('体力', { value: 7, truth: 5 }), null);
+  assert.deepEqual(numbersOf(row()), [7, 5, [8, 4]]);
+  assert.equal(changes(), 2);
+  assert.equal(sheet.setBack('体力', { value: 7, truth: 5 }), null);
+  assert.equal(sheet.setBack('ない欄', { value: 1, truth: 1 }), null);
+  assert.equal(changes(), 2);
+  sheet.setBack('体力', { value: 200, truth: -1 });
+  assert.deepEqual(numbersOf(row()), [99, 0, [8, 4, 7]]);
+});
+
+test('adjust・revert・setBack のあとの読者の書き換えは、続きでも新しい書き直しになる', () => {
+  const moves = [
+    (sheet) => sheet.adjust('体力', -1),
+    (sheet) => sheet.revert({ name: '体力', value: 1, truth: 1, before: { value: 5, crossed: [] } }),
+    (sheet) => sheet.setBack('体力', { value: 3, truth: 3 }),
+  ];
+  for (const move of moves) {
+    const { sheet, row } = setupBody();
+    sheet.write('体力', 1);
+    move(sheet);
+    const { value, crossed } = row();
+    sheet.write('体力', 1, true);
+    assert.deepEqual(row().crossed, [...crossed, value].slice(-3));
+  }
+});
+
+test('戻した数は本が足した合計に入らず、選んでも増えすぎにならない', () => {
+  const { sheet, memory, pick } = setup();
+  pick('start', 'road');
+  sheet.revert(sheet.adjust('体力', -2));
+  pick('road', 'end');
+  assert.equal(memory.snapshot.broken, false);
+  sheet.write('体力', 1);
+  pick('road', 'end');
+  assert.equal(memory.snapshot.broken, true);
+});
+
+test('onRestore は、初めに戻すときだけ呼ぶ', () => {
+  const book = makeBook();
+  let restored = 0;
+  const sheet = createCharSheet({
+    rules: book.sheet, items: book.items, random: dice(3), onRestore: () => { restored += 1; },
+  });
+  sheet.choose('start', 'road', () => {});
+  sheet.revert(sheet.adjust('体力', -2));
+  sheet.adjust('体力', -2);
+  sheet.setBack('体力', { value: 5, truth: 5 });
+  sheet.write('体力', 1);
+  sheet.choose('road', 'trap', () => {});
+  assert.equal(restored, 0);
+  sheet.choose('trap', 'start', () => {});
+  assert.equal(restored, 1);
+  sheet.choose('start', 'road', () => {});
+  assert.equal(restored, 1);
+  sheet.choose('road', 'pot', () => {});
+  sheet.choose('start', 'road', () => {});
+  assert.equal(restored, 2);
+});

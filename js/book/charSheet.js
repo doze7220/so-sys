@@ -42,11 +42,23 @@ export const CROSSED_MAX = 3;
  */
 
 /**
+ * adjust の1回で実際に動いた数。revert に渡すと、その1回を取り消す。
+ * @typedef {object} StatShift
+ * @property {string} name 欄の名前
+ * @property {number} value シートの数字が動いた数（減ったら負）
+ * @property {number} truth 本当の値が動いた数（減ったら負）
+ * @property {Readonly<{value: number, crossed: ReadonlyArray<number>}>} before 動く前の、シートの数字と線を引いた前の数字
+ */
+
+/**
  * 数字と持ち物の状態と、その口。
  * @typedef {object} CharSheet
  * @property {SavedCharSheet} snapshot いまの値（読み取り専用。凍結した値）
  * @property {(name: string, by: number, joined?: boolean) => boolean} write 読者の書き換え。変わったら true
- * @property {(name: string, by: number) => void} adjust 本の増減
+ * @property {(name: string, by: number) => Readonly<StatShift>|null} adjust 本の増減。実際に動いた数を返す
+ * @property {(shift: Readonly<StatShift>) => boolean} revert adjust の1回を取り消す。変わったら true
+ * @property {(name: string, numbers: {value: number, truth: number}) => Readonly<CharSheetRow>|null} setBack
+ *   シートの数字と本当の値を、渡した数にする。シートの数字が変わったら、変える前の行を返す
  * @property {(id: string, name: string, judge: () => boolean) => boolean} take アイテムを取る。取ったら true
  * @property {(from: string, to: string, judge: (raised: boolean, unmet: boolean) => void,
  *   uses?: ReadonlyArray<string>) => ReadonlyArray<Readonly<CharSheetRow>>} choose
@@ -104,9 +116,13 @@ function rollRow({ name, add, dice, divide }, random) {
  *   書き換えない）。ない欄は random で決め直し、belongings がなければ本の初めの持ち物にする
  * @param {() => number} options.random 0以上1未満の値を返す乱数（core/rng.js のもの）
  * @param {() => void} [options.onChange] 値を変えたあとに、1回呼ぶ
+ * @param {() => void} [options.onRestore] 初めに戻すたびに、1回呼ぶ（シートと一緒に初めに戻す状態を持つ側のため）。
+ *   onChange より先に呼ぶ
  * @returns {CharSheet} 新しい状態
  */
-export function createCharSheet({ rules, items = [], saved, random, onChange = () => {} }) {
+export function createCharSheet({
+  rules, items = [], saved, random, onChange = () => {}, onRestore = () => {},
+}) {
   const start = storyStart(items);
   const changesById = new Map(items.map((item) => [item.id, item.changes ?? []]));
   const thingsById = new Map(items.map((item) => [item.id, item.things ?? []]));
@@ -151,20 +167,35 @@ export function createCharSheet({ rules, items = [], saved, random, onChange = (
    * 本の増減を1つ足す。onChange は呼ばない。
    * @param {string} name 欄の名前
    * @param {number} by 増減
-   * @returns {void}
+   * @returns {Readonly<StatShift>|null} 実際に動いた数（凍結）。どちらの数字も動かなければ null
    */
   function shift(name, by) {
     const row = rowOf(name);
-    if (row === undefined) return;
+    if (row === undefined) return null;
     const value = clamp(row.value + by);
     const truth = clamp(row.truth + by);
-    if (value === row.value && truth === row.truth) return;
-    let { crossed } = row;
-    if (value !== row.value) {
-      crossed = crossOut(crossed, row.value);
-      runs.delete(name);
-    }
-    replaceRow({ ...row, value, truth, crossed });
+    if (value === row.value && truth === row.truth) return null;
+    replaceNumbers(row, value, truth);
+    return Object.freeze({
+      name, value: value - row.value, truth: truth - row.truth,
+      before: Object.freeze({ value: row.value, crossed: row.crossed }),
+    });
+  }
+
+  /**
+   * 本の書き直しとして、行の2つの数字を差し替える。シートの数字が変わるときは、前の数字に線を引き、
+   * 読者の続きの書き換えを打ち切る。onChange は呼ばない。
+   * @param {Readonly<CharSheetRow>} row 今の行
+   * @param {number} value 新しいシートの数字（欄の範囲の中）
+   * @param {number} truth 新しい本当の値（欄の範囲の中）
+   * @param {ReadonlyArray<number>} [crossed] 新しい前の数字の並び。省けば、シートの数字が変わるときに今の数字を足す
+   * @returns {void}
+   */
+  function replaceNumbers(row, value, truth, crossed) {
+    const changed = value !== row.value;
+    if (changed) runs.delete(row.name);
+    const kept = changed ? crossOut(row.crossed, row.value) : row.crossed;
+    replaceRow({ ...row, value, truth, crossed: crossed ?? kept });
   }
 
   /**
@@ -187,7 +218,7 @@ export function createCharSheet({ rules, items = [], saved, random, onChange = (
   /**
    * 欄に、本が足した数の合計を返す。書き直しが済んだ項目の書き直しのうち、増やす分だけを、そのつど本のデータから足す
    * （端末には残さない）。減らした数は入れない（本に従って減らしていない読者を、増やしすぎとみなさないため）。
-   * adjust の増減も入れない（後の戦闘で数字を元に戻す分を、合計に入れないため）。
+   * adjust・revert・setBack の増減も入れない（戦闘で減らした分を戻すのを、合計に入れないため）。
    * @param {string} name 欄の名前
    * @returns {number} 足した合計（0 以上）
    */
@@ -197,7 +228,7 @@ export function createCharSheet({ rules, items = [], saved, random, onChange = (
 
   /**
    * 初めに戻す。数字と本当の値は初めの数字、前の数字はなし、持ち物は本の初めの持ち物、取った印と済んだ項目はなしにする。
-   * 初めの数字は振り直さない。fresh は呼び出し側が決める。
+   * 初めの数字は振り直さない。fresh は呼び出し側が決める。最後に onRestore を1回呼ぶ。
    * @returns {void}
    */
   function restore() {
@@ -207,6 +238,7 @@ export function createCharSheet({ rules, items = [], saved, random, onChange = (
       ...state, stats: Object.freeze(stats), belongings: initialBelongings,
       taken: Object.freeze([]), done: Object.freeze([]),
     });
+    onRestore();
   }
 
   return {
@@ -249,12 +281,59 @@ export function createCharSheet({ rules, items = [], saved, random, onChange = (
      * シートの数字が変われば、1回の書き直しとして前の数字に足す。本が数字を増減するときは、必ずこの口か choose を使う。
      * @param {string} name 欄の名前（ない欄なら何もしない）
      * @param {number} by 増減
-     * @returns {void}
+     * @returns {Readonly<StatShift>|null} 実際に動いた数（凍結）。どちらの数字も動かなければ null（onChange も呼ばない）
      */
     adjust(name, by) {
-      const old = state;
-      shift(name, by);
-      if (state !== old) onChange();
+      const moved = shift(name, by);
+      if (moved !== null) onChange();
+      return moved;
+    },
+
+    /**
+     * adjust の1回を取り消す。本当の値は、動いた数の分だけ戻す。
+     * シートの数字は、いまの行が adjust が書いた直後の形のままなら、動く前の形に丸ごと戻す（引いた線も消える）。
+     * 違えば読者か本が書き直しているので、動いた分だけを足し戻し、いまの数字に線を引く。
+     * シートの数字が動いていなければ（value が 0）、シートの数字と線には触れない。
+     * どちらも STAT_MIN〜STAT_MAX で止める。
+     * @param {Readonly<StatShift>} moved adjust が返した値（同じ値を2度渡さないことは、呼び出し側が見る）
+     * @returns {boolean} 変わったら true（変わったら onChange を呼ぶ）
+     */
+    revert({ name, value: by, truth: truthBy, before }) {
+      const row = rowOf(name);
+      if (row === undefined) return false;
+      const truth = clamp(row.truth - truthBy);
+      let { value } = row;
+      let crossed;
+      if (by !== 0) {
+        const written = crossOut(before.crossed, before.value);
+        const untouched = row.value === before.value + by && row.crossed.length === written.length
+          && written.every((number, i) => row.crossed[i] === number);
+        if (untouched) ({ value, crossed } = before);
+        else value = clamp(row.value - by);
+      }
+      if (value === row.value && truth === row.truth) return false;
+      replaceNumbers(row, value, truth, crossed);
+      onChange();
+      return true;
+    },
+
+    /**
+     * シートの数字と本当の値を、渡した数にする（STAT_MIN〜STAT_MAX で止める）。本の書き直しとして、
+     * シートの数字が変わるなら前の数字に線を引く。
+     * @param {string} name 欄の名前（ない欄なら何もしない）
+     * @param {{value: number, truth: number}} numbers 新しいシートの数字と本当の値
+     * @returns {Readonly<CharSheetRow>|null} シートの数字が変わったら、変える前の行。ほかは null
+     *   （本当の値だけが変わったときも null。そのときも onChange は呼ぶ）
+     */
+    setBack(name, numbers) {
+      const row = rowOf(name);
+      if (row === undefined) return null;
+      const value = clamp(numbers.value);
+      const truth = clamp(numbers.truth);
+      if (value === row.value && truth === row.truth) return null;
+      replaceNumbers(row, value, truth);
+      onChange();
+      return value === row.value ? null : row;
     },
 
     /**
