@@ -29,7 +29,8 @@ import { hitBook } from '../view/bookHit.js';
  *   止まっている状態で hit を調べて呼ぶ
  * @property {(x: number, y: number) => void} hover 指を置いていないマウスが、その位置にある（タッチでは呼ばない）
  * @property {() => void} leaveHover マウスがキャンバスの外へ出た
- * @property {() => void} refresh 覚えたマウスの位置で調べ直す（動きがすべて止まったときに呼ぶ。描き直しは頼まない）
+ * @property {() => void} refresh 覚えたマウスの位置で調べ直す（紙面を変える動きが止まっている間、毎コマ呼ぶ
+ *   （アイテムが浮かんでいる間も）。描き直しは頼まない）
  * @property {() => boolean} reset 線と計画を捨てる（ページや配置を外から変えるときに呼ぶ。線を出していたら true。
  *   描き直しは呼び出し側が頼む）
  * @property {() => ReadonlyArray<Readonly<TurnPlan>>} plans いま開いているページの選択肢の、行き先までの計画
@@ -188,7 +189,8 @@ export function createChoiceInput({
     },
 
     /**
-     * 覚えたマウスの位置で調べ直す。このあと描くときに呼ぶので、描き直しは頼まない。
+     * 覚えたマウスの位置で調べ直す。紙面を変える動きが止まっている間、毎コマ呼ぶ（アイテムが浮かんでいる間も）。
+     * 描き直しは頼まない。
      * @returns {void}
      */
     refresh() {

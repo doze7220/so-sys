@@ -8,8 +8,10 @@ import { createBookMemory } from './book/bookMemory.js';
 import { createBookRecord, renewedRecord } from './book/bookRecord.js';
 import { createBookState } from './book/bookState.js';
 import { createCharSheet } from './book/charSheet.js';
+import { createDice } from './book/dice.js';
 import { createPageTurn } from './book/pageTurn.js';
 import { createShownItems } from './book/shownItems.js';
+import { createTrials } from './book/trials.js';
 import { feel } from './core/feel.js';
 import { createLoop } from './core/loop.js';
 import { PAGE_KIND } from './core/pageKind.js';
@@ -57,6 +59,8 @@ import { createThingFloat } from './view/thingFloat.js';
  *   閉じていれば開く
  * @property {() => void} redraw 描き直しを頼む
  * @property {() => void} clearRecord いまの本の端末の記録を消して、記録のないときの閉じた表紙に戻す
+ * @property {(eyes: ReadonlyArray<number>) => void} presetDice 次に出るダイスの目を指定する（確認用。
+ *   扱いは book/dice.js の preset）
  */
 
 /**
@@ -80,10 +84,13 @@ import { createThingFloat } from './view/thingFloat.js';
  *   冒険の記憶と、いまの並びでの項目の番号を返す関数（本にない ID は null）を渡す
  * @param {(snapshot: import('./book/charSheet.js').SavedCharSheet | null) => void} [options.onCharSheet]
  *   本の状態を作り直したあとと、キャラシートの数字が変わるたびと、選択肢を選んだあとに呼ぶ。
- *   いまのシートの値を渡す（シートのない本では null）
+ *   判定と戦闘の途中が変わったときも呼ぶ。いまのシートの値を渡す（シートのない本では null）
+ * @param {(snapshot: import('./book/trials.js').SavedTrials | null) => void} [options.onTrials]
+ *   本の状態を作り直したあとと、判定と戦闘の途中かキャラシートが変わるたびに呼ぶ。
+ *   いまの判定と戦闘の途中を渡す（シートのない本では null）
  * @returns {Engine} 操作の口
  */
-export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
+export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTrials }) {
   let layout = computeLayout(readScreen());
   let book = null;
   /** いまの本のめくりの状態。book と組で作り替える（本を読み込む前は null） */
@@ -96,6 +103,12 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
   let memory = null;
   /** いまの本のキャラシートの数字と持ち物。book と組で作り替える（本を読み込む前は null） */
   let charSheet = null;
+  /** いまの本の判定と戦闘の途中。book と組で作り替える（本を読み込む前は null） */
+  let trials = null;
+  /** ダイスの目。起動で1回だけ作り、本を替えても使い続ける。乱数は、目を決めることだけに使う */
+  const dice = createDice(createFreshRng());
+  /** シートが数字を初めに戻したら true（onChoose が、選ぶ前に false にする） */
+  let restored = false;
   /** いまの本の、今回の冒険で文を表示した項目。book と組で作り替える（本を読み込む前は null） */
   let shownItems = null;
   /**
@@ -457,6 +470,14 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     onCharSheet?.(current.data.sheet ? charSheet.snapshot : null);
   }
 
+  /**
+   * いまの本の判定と戦闘の途中を、外へ渡す。シートのない本では null。
+   * @returns {void}
+   */
+  function reportTrials() {
+    onTrials?.(current.data.sheet ? trials.snapshot : null);
+  }
+
   const loop = createLoop({
     step,
     draw: () => screen.draw(scene()),
@@ -525,13 +546,19 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     onChoose: (page, index) => {
       const chosen = book.pageAt(page);
       let renewed = false;
+      const { to, uses, good = false } = chosen.choices[index];
+      // 順は、trials.choose、charSheet.choose（中の judge で memory.choose）、charSheetWriting.hold。
+      // trials.choose は、得な道の条件を変える前の値で調べ、シートの数字を戻すことがあるので、charSheet.choose より先に呼ぶ。
       // 本の書き直しと数字の比べと記憶の判定の順は、charSheet.choose が持つ
-      const { to, uses } = chosen.choices[index];
+      const judged = trials.choose({ from: chosen.id, to, good, place: memory.snapshot.place });
+      restored = false;
       const rewritten = charSheet.choose(chosen.id, to, (raised, unmet) => {
-        renewed = memory.choose(chosen, index, raised, unmet);
+        renewed = memory.choose(chosen, index, raised, unmet || judged.unmet);
       }, uses);
-      // シートの数字はもう変わっている。見せるのは、行き先に着いて文が出きってから
-      charSheetWriting.hold(rewritten);
+      // シートの数字はもう変わっている。見せるのは、行き先に着いて文が出きってから。
+      // 同じ欄は後ろが勝つので、trials の行（いちばん前の数字）を後ろに置く。
+      // 数字が初めに戻ったときは、戻す前の数字からの書き直しを見せないように、trials の行は渡さない
+      charSheetWriting.hold(restored ? rewritten : [...rewritten, ...judged.rewritten]);
       if (renewed) shownItems.restart(storyStart(current.data.items));
       reportMemory();
       if (epilogue.decide(memory.snapshot.epilogue, renewed)) loop.request();
@@ -648,7 +675,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     const source = saved ?? record.saved;
     const owner = source.owner ?? '';
     /**
-     * この回に作った本の状態と持ち主の名前と冒険の記憶と文を表示した項目とキャラシートを、記録に書く。
+     * この回に作った本の状態と持ち主の名前と冒険の記憶と文を表示した項目とキャラシートと判定と戦闘の途中を、記録に書く。
      * 項目を持たない本の記録には、記憶も文を表示した項目も書かない。シートのない本の記録には、シートを書かない。
      * main.js の変数を後から読むと、本を切り替えたときに別の本の状態を書くので、この回に作った組を渡す。
      * @returns {void}
@@ -660,7 +687,17 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
       data.items && nextMemory.snapshot,
       data.items && nextShown.snapshot,
       data.sheet && nextCharSheet.snapshot,
+      nextTrials.snapshot,
     );
+    /**
+     * シートか判定と戦闘の途中が変わったときに、記録に書いて、外へ知らせる。
+     * @returns {void}
+     */
+    const changed = () => {
+      save();
+      reportCharSheet();
+      reportTrials();
+    };
     const bound = bindBook(data, owner);
     const nextBook = createBookState(bound, { resume: source.page, onChange: save });
     const nextFolds = createBookFolds(nextBook.pageCount, source, save);
@@ -671,10 +708,19 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
       items: data.items,
       saved: source.sheet,
       random: createFreshRng(),
-      onChange: () => {
-        save();
-        reportCharSheet();
+      onChange: changed,
+      // 判定と戦闘は、シートと一緒に初めに戻す。onChange は、続くシートのものが呼ぶ
+      onRestore: () => {
+        nextTrials.restart();
+        restored = true;
       },
+    });
+    const nextTrials = createTrials({
+      items: data.items,
+      stats: data.sheet?.fight,
+      saved: source.trials,
+      sheet: nextCharSheet,
+      onChange: changed,
     });
     current = { data, bound, record, owner };
     book = nextBook;
@@ -682,6 +728,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     memory = nextMemory;
     shownItems = nextShown;
     charSheet = nextCharSheet;
+    trials = nextTrials;
     epilogue.reset(nextMemory.snapshot.epilogue);
     textFade.reset();
     thingFloat.reset();
@@ -690,6 +737,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
     turn = createPageTurn(book, fingers, createFreshRng());
     reportMemory();
     reportCharSheet();
+    reportTrials();
   }
 
   /**
@@ -776,6 +824,15 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet }) {
       record.remove();
       setBook(data);
       loop.request();
+    },
+
+    /**
+     * 次に出るダイスの目を指定する（確認用）。
+     * @param {ReadonlyArray<number>} eyes 目の並び
+     * @returns {void}
+     */
+    presetDice(eyes) {
+      dice.preset(eyes);
     },
   };
 }

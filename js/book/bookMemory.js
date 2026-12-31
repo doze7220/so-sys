@@ -168,7 +168,7 @@ export function createBookMemory(items = [], saved = startMemory(items), onChang
      * @param {number} index page.choices の番号
      * @param {boolean} [raised] シートの側に、破ったとみなすことがあるか。
      *   何をそうみなすかは charSheet.js の choose が決め、judge に渡す
-     * @param {boolean} [unmet] 選んだ選択肢の条件（要る持ち物）を満たしていないか。
+     * @param {boolean} [unmet] 選んだ選択肢の条件（要る持ち物と、得な道なら判定と戦闘の結果）を満たしていないか。
      *   条件の種類を増やすときも、呼ぶ側でこの値に合わせる
      * @returns {boolean} 新しい冒険が始まったら true。項目でないページか、ない選択肢なら、何もせず false
      */
