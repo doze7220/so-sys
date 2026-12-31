@@ -13,6 +13,7 @@ import { createCharSheetPanel } from './charSheetPanel.js';
 import { createFeelPanel } from './feelPanel.js';
 import { createMemoryPanel } from './memoryPanel.js';
 import { createSlowestFrame } from './slowestFrame.js';
+import { createDicePresetForm, createTrialPanel } from './trialPanel.js';
 
 /** 切り替えられる本（場所は bench.html から見た相対パス）。先頭の本を最初に開く */
 const BOOKS = [
@@ -38,6 +39,9 @@ const memoryPanel = createMemoryPanel();
 
 /** キャラシートの表示。本を読み込むと onCharSheet で書き換わるので、冒険の記憶と同じく起動の前に用意する */
 const charSheetPanel = createCharSheetPanel();
+
+/** 判定と戦闘の表示。本を読み込むと onTrials で書き換わるので、冒険の記憶と同じく起動の前に用意する */
+const trialPanel = createTrialPanel();
 
 /**
  * 選ぶ欄を作る。
@@ -74,7 +78,10 @@ const ITEMS = [
      */
     build(engine) {
       const choices = BOOKS.map(({ label, dir }) => ({ value: dir, label }));
-      return createSelect(choices, BOOKS[0].dir, (dir) => engine.openBook(dir));
+      return createSelect(choices, BOOKS[0].dir, (dir) => {
+        trialPanel.load(dir);
+        engine.openBook(dir);
+      });
     },
   },
   {
@@ -146,6 +153,27 @@ const ITEMS = [
     },
   },
   {
+    label: '次に出る目',
+    /**
+     * 次に出るダイスの目の入力欄を作る。
+     * @param {import('../js/main.js').Engine} engine 操作の口
+     * @returns {HTMLElement} 入力欄とボタン
+     */
+    build(engine) {
+      return createDicePresetForm((eyes) => engine.presetDice(eyes));
+    },
+  },
+  {
+    label: '判定と戦闘',
+    /**
+     * 判定の結果と戦闘の途中の表示を返す。文字は onTrials で書き換わる。
+     * @returns {HTMLElement} 判定と戦闘の表示
+     */
+    build() {
+      return trialPanel.element;
+    },
+  },
+  {
     label: '描いた回数',
     /**
      * 描いた回数の表示を返す。文字は onDraw で書き換わる。
@@ -178,6 +206,8 @@ const ITEMS = [
   },
 ];
 
+trialPanel.load(BOOKS[0].dir);
+
 const engine = startBook({
   canvas: /** @type {HTMLCanvasElement} */ (document.getElementById('screen')),
   bookDir: BOOKS[0].dir,
@@ -189,7 +219,11 @@ const engine = startBook({
     }
   },
   onMemory: memoryPanel.show,
-  onCharSheet: charSheetPanel.show,
+  onCharSheet: (snapshot) => {
+    charSheetPanel.show(snapshot);
+    trialPanel.holdSheet(snapshot);
+  },
+  onTrials: trialPanel.show,
 });
 
 const panel = createBenchPanel();
