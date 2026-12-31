@@ -5,8 +5,8 @@
 
 import { feel } from '../core/feel.js';
 import { createRng } from '../core/rng.js';
-import { pathAt, planThrow, rotationAbout } from './dicePath.js';
-import { DIE_SIDES, faceUp, multiply } from './dieShape.js';
+import { pathAt, planThrow } from './dicePath.js';
+import { DIE_SIDES, faceUp, multiply, rotationAbout } from './dieShape.js';
 
 /** まだ振っていないダイスの、ひねる角度の幅（ラジアン。0 を中心に、この半分まで） */
 const TURN_RANGE = 1.1;

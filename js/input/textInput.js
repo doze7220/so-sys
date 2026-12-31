@@ -21,6 +21,8 @@ const BLOCKED = Object.freeze([
   (hit) => Boolean(hit.thing),
   // ダイスの上
   (hit) => Boolean(hit.dice),
+  // 相手のメモの上
+  (hit) => Boolean(hit.foeMemo),
 ]);
 
 /**

@@ -148,6 +148,8 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
   const charSheetSlide = createCharSheetSlide();
   const charSheetLay = createCharSheetLay();
   const charSheetWriting = createCharSheetWriting();
+  /** 相手のメモの数字の書く動き */
+  const foeWriting = createCharSheetWriting();
   const thingFloat = createThingFloat();
   const thingFlight = createThingFlight();
   // 転がり方で引く回数が出る目に影響しないように、目の乱数（dice）とは分ける
@@ -211,7 +213,9 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
   function trialScene() {
     const id = restingItem()?.id;
     const view = id === undefined ? null : trials.of(id);
-    return view && { id, view, dice: diceMotion.active, statCount: charSheet.snapshot.stats.length };
+    return view && {
+      id, view, dice: diceMotion.active, statCount: charSheet.snapshot.stats.length, foeWriting: foeWriting.active,
+    };
   }
 
   /**
@@ -443,10 +447,10 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
   }
 
   /**
-   * 紙と本と指と角と折り目の一覧と説明のメモと巻末の一言と文の出方と浮かぶアイテムとダイスと取ったアイテムとキャラシート（出入りと置き方）の動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
+   * 紙と本と指と角と折り目の一覧と説明のメモと巻末の一言と文の出方と浮かぶアイテムとダイスと相手のメモと取ったアイテムとキャラシート（出入りと置き方）の動きを進める。めくりが終わって読むページが変わったら、本のずらしをなくす
    * （めくり終えた紙の位置は、ずらしていないときの位置と同じなので、絵は飛ばない）。
    * @param {number} dt 進める秒数
-   * @returns {boolean} 紙か本か指か角か一覧かメモか一言か文かアイテムかダイスかシートのどれかが、まだ動くなら true
+   * @returns {boolean} 紙か本か指か角か一覧かメモか一言か文かアイテムかダイスか相手のメモかシートのどれかが、まだ動くなら true
    */
   function step(dt) {
     // 紙が増えるのは操作の受け取りの中だけなので、進める前を見れば、このコマのめくりが分かる
@@ -484,12 +488,14 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
     });
     const laying = charSheetLay.advance(dt);
     const penning = charSheetWriting.advance(dt);
+    // diceInput.attend が始めた回を進めるように、そのあとに呼ぶ
+    const foePenning = foeWriting.advance(dt);
     // 届いたコマから顔を出し始めるように、シートの出入りを進める前に、この順で呼ぶ
     const taking = thingFlight.advance(dt);
     thingInput.attend();
     const sheeting = charSheetSlide.advance(dt);
     const busy = turning || shifting || sliding || peeking || cornering || listing || noting || rising || fading
-      || penning || taking || sheeting || laying || dicing;
+      || penning || foePenning || taking || sheeting || laying || dicing;
     // 止まった紙面で、マウスの下の選択肢を調べ直す（アイテムが浮かんでいる間も、紙面は止まっている）
     if (!busy) choiceInput.refresh();
     drifting = !busy && floating;
@@ -582,6 +588,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
     getTrials: () => trials,
     getSheet: () => charSheet,
     rewrite: charSheetInput.rewrite,
+    foeWriting,
     getScene: scene,
     lay: charSheetLay,
     requestDraw: loop.request,
@@ -807,6 +814,7 @@ export function startBook({ canvas, bookDir, onDraw, onMemory, onCharSheet, onTr
     thingFloat.reset();
     thingFlight.reset();
     diceMotion.reset();
+    foeWriting.reset();
     fingers = createBookFingers(book);
     turn = createPageTurn(book, fingers, createFreshRng());
     reportMemory();

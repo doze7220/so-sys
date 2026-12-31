@@ -63,6 +63,23 @@ function rotationZ(angle) {
   return [c, -s, 0, s, c, 0, 0, 0, 1];
 }
 
+/**
+ * ある軸のまわりの回転を作る。
+ * @param {number[]} axis 長さ 1 の軸
+ * @param {number} angle ラジアン
+ * @returns {number[]} 回転
+ */
+export function rotationAbout([x, y, z], angle) {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  const t = 1 - c;
+  return [
+    t * x * x + c, t * x * y - s * z, t * x * z + s * y,
+    t * x * y + s * z, t * y * y + c, t * y * z - s * x,
+    t * x * z - s * y, t * y * z + s * x, t * z * z + c,
+  ];
+}
+
 /** 点の位置の目安（面の中心から端までを 1 とする） */
 const P = 0.5;
 

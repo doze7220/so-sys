@@ -84,6 +84,7 @@ import { gripLength, pullPath, pullProgress, pullRatio, releaseSpeed, releaseTur
  * ほかの所と同じドラッグにする。紙か本が動いている間に触れた指と、触れたことで文が出た指では、取らない）。
  * ダイス（BookHit.dice）に触れたときは、diceInput.js に任せ、指しおりと同じく、離すまでその指では紙も本のずらしも
  * 動かさない。ただし、紙か本が動いている間に触れた指と、触れたことで文が出た指では、つままない。
+ * 相手のメモ（BookHit.foeMemo）のタップは、何もしない。ドラッグは、ほかのページの上と同じ。
  * 指しおりの操作は fingerInput.js に任せ、離すまでその指では紙も本のずらしも動かさない。
  * - 挟んである指に触れたとき（折り目の一覧と説明のメモの次に優先する）。ただし、本をずらしている間は任せない
  *   （タップは本を元の位置へ戻すだけで、ドラッグは無視する）。
@@ -172,8 +173,8 @@ export function attachTurnInput({
   }
 
   /**
-   * 指しおりか一覧かメモかシートの操作の紙が、呼び出しの前と変わっていたら、画像の準備を頼み直す。
-   * @param {FingerGrip} grip 指しおりか一覧かメモかシートの操作の口
+   * 指しおりかダイスか一覧かメモかシートの操作の紙が、呼び出しの前と変わっていたら、画像の準備を頼み直す。
+   * @param {FingerGrip} grip 指しおりかダイスか一覧かメモかシートの操作の口
    * @param {Readonly<TurnPlan> | null} before 呼び出しの前の grip.plan
    * @returns {void}
    */
@@ -182,8 +183,8 @@ export function attachTurnInput({
   }
 
   /**
-   * 指しおりか一覧かメモかシートの操作を打ち切る。
-   * @param {FingerGrip} grip 指しおりか一覧かメモかシートの操作の口
+   * 指しおりかダイスか一覧かメモかシートの操作を打ち切る。
+   * @param {FingerGrip} grip 指しおりかダイスか一覧かメモかシートの操作の口
    * @returns {void}
    */
   function cancelGrip(grip) {
@@ -304,6 +305,8 @@ export function attachTurnInput({
       nameInput.start(getScene(), hit);
       return;
     }
+    // 相手のメモのタップは、何もしない（文を出すことも、本をずらすこともしない）
+    if (hit.foeMemo) return;
     // plan があるのは、めくる紙のある厚みに触れた指
     if (shifted) {
       if (plan) return;

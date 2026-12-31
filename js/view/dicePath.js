@@ -3,17 +3,14 @@
  */
 
 import { feel } from '../core/feel.js';
-import { faceUp, multiply } from './dieShape.js';
-import { DIE_JITTER } from './trialPlace.js';
+import { faceUp, multiply, rotationAbout } from './dieShape.js';
+import { DIE_JITTER, DIE_SEEN } from './trialPlace.js';
 
 /*
  * このファイルは乱数を作らない。引数の random から引く。同じ引数と同じ乱数なら、同じ道のりになる。
  * 出る目は引数で受け取り、向きは、止まったときにその目が上になる向きから逆に求めるので、動きで目は変わらない。
  * 長さの単位は CSS ピクセル。
  */
-
-/** ダイスの見える大きさ（一辺に対する割合。trialPlace.js の置き方の見込みと同じ値）。壁はこの半分だけ内側 */
-const DIE_SEEN = Object.freeze({ width: 1.4, height: 1.75 });
 
 /** これより遅く放したら、向きと速さを乱数で決める（px/秒） */
 const SLOW_SPEED = 120;
@@ -67,23 +64,6 @@ const TURN_RANGE = 1.2;
  * @property {import('./trialPlace.js').Rect} box ダイスの中心が跳ね返る壁
  * @property {DiePath[]} paths ダイスごとの道のり
  */
-
-/**
- * ある軸のまわりの回転を作る。
- * @param {number[]} axis 長さ 1 の軸
- * @param {number} angle ラジアン
- * @returns {number[]} 回転（dieShape.js の形）
- */
-export function rotationAbout([x, y, z], angle) {
-  const c = Math.cos(angle);
-  const s = Math.sin(angle);
-  const t = 1 - c;
-  return [
-    t * x * x + c, t * x * y - s * z, t * x * z + s * y,
-    t * x * y + s * z, t * y * y + c, t * y * z - s * x,
-    t * x * z - s * y, t * y * z + s * x, t * z * z + c,
-  ];
-}
 
 /**
  * まっすぐ進んだ位置を、2つの壁の間で折り返した位置にする。

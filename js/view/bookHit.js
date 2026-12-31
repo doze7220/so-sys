@@ -1,5 +1,5 @@
 /**
- * @file 画面の位置に、本のどこ（挟んだ指とページの角を含む）か、折り目の一覧か、説明のメモが描かれているか、指を挟み始められる所か、浮かぶアイテムか、扉の名前の欄か、ダイスか、選択肢（シートに覆われたものを含む）か、キャラクターシートかを答える。
+ * @file 画面の位置に、本のどこ（挟んだ指とページの角を含む）か、折り目の一覧か、説明のメモが描かれているか、指を挟み始められる所か、浮かぶアイテムか、扉の名前の欄か、ダイスか、相手のメモか、選択肢（シートに覆われたものを含む）か、キャラクターシートかを答える。
  */
 
 import { paperOf, turnedSheets } from '../book/sheetOrder.js';
@@ -45,6 +45,8 @@ import { placedTrial } from './trialPlace.js';
  *   （kind が 'page' のときだけ）
  * @property {boolean} [dice] ダイスの触れられる範囲なら true。このとき entry・thing・corner・nameField・choice は
  *   null、covered と atSpine は false（kind が 'page' のときだけ。ほかでは持たないか false）
+ * @property {boolean} [foeMemo] ページに重なる相手のメモの上なら true。このとき thing・corner・nameField・choice は
+ *   null、covered と atSpine は false。entry はそのまま（kind が 'page' のときだけ。ほかでは持たないか false）
  * @property {number} spineX いまの綴じ目の横の位置（CSS ピクセル）
  */
 
@@ -193,6 +195,23 @@ function diceAt(scene, pose, x, y) {
 }
 
 /**
+ * 画面の位置が、ページに重ねて描く相手のメモの紙の上かどうか。範囲は trialPlace.js の placedTrial の memo。
+ * 本に差し込む形（tucked）は、ページの上では紙に隠れるので答えない。メモを描いていない間（本をずらしている間、
+ * 紙が浮いている間、ダイスがない間）はない。
+ * @param {import('./screenView.js').Scene} scene 描いているもの
+ * @param {import('./bookPose.js').BookPose} pose 本の各部のいまの位置
+ * @param {number} x 横の位置（CSS ピクセル）
+ * @param {number} y 縦の位置（CSS ピクセル）
+ * @returns {boolean} メモの上なら true
+ */
+function foeMemoAt(scene, pose, x, y) {
+  const { shift, leaves, trial } = scene;
+  if (shift || leaves.length > 0 || !trial?.dice || trial.dice.id !== trial.id) return false;
+  const memo = placedTrial(scene, pose)?.memo;
+  return Boolean(memo) && !memo.tucked && isInRect(memo.paper, x, y);
+}
+
+/**
  * 画面の位置が浮かぶアイテムの触れられる範囲なら、そのアイテムを返す。範囲は thingPlace.js の floatingThings に
  * 尋ねる。本をずらしている間はない。
  * @param {import('./screenView.js').Scene} scene 描いているもの
@@ -298,8 +317,10 @@ function listAt({ layout, list, book }, x, y) {
  * 片面の右のふちと重なる所は選択肢とする（atSpine は false）。シートに覆われた選択肢の範囲は、choice が null で
  * covered が true（角と右のふちとの重なりは、選択肢と同じ）。
  * ダイスも 'page' のうちで、dice を持つ。指を挟み始められる所と重なる所もダイスとする。
- * 浮かぶアイテムも 'page' のうちで、thing を持つ。当たりは、挟んである指、ダイス、アイテム、角、扉の名前の欄と
- * 選択肢の順に決め、アイテムに当たれば corner・nameField・choice は null、covered と atSpine は false。
+ * 相手のメモも、ページに重なる所は 'page' のうちで、foeMemo を持つ。机の上のメモは机と答え、厚みに重なる所は
+ * 厚みと答える。
+ * 浮かぶアイテムも 'page' のうちで、thing を持つ。当たりは、挟んである指、ダイス、相手のメモ、アイテム、角、
+ * 扉の名前の欄と選択肢の順に決め、アイテムに当たれば corner・nameField・choice は null、covered と atSpine は false。
  * 片面で本を左へずらしている間の厚みは、右（読み終えた側）だけで、左の厚みの所と、読み終えた側の無地の紙の上は
  * 机と答える。
  * 閉じている本は、表紙か裏表紙の上なら 'cover'、ほかは厚みの上も含めて机と答える。
@@ -350,6 +371,12 @@ export function hitBook(scene, x, y) {
   // 読み終えた側の紙は、ページとしては答えない
   const pageSlots = places.map(({ slot }) => slot).filter((slot) => slot !== readSide);
   if (isOnPage({ ...layout, slots: pageSlots }, x, y)) {
+    if (foeMemoAt(scene, pose, x, y)) {
+      return {
+        kind: 'page', foeMemo: true, atSpine: false, entry, thing: null, corner: null, nameField: null,
+        choice: null, covered: false, ...base,
+      };
+    }
     const thing = thingAt(scene, pose, x, y);
     const corner = thing === null ? cornerAt(scene, pose, x, y) : null;
     const free = thing === null && corner === null;

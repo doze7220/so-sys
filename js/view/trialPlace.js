@@ -24,8 +24,8 @@ const DIE_PREFERRED_MIN = 24;
 const DIE_MIN = 16;
 const DIE_MAX = 56;
 
-/** ダイスの見える大きさ（一辺に対する割合。傾きを入れた値） */
-const DIE_SEEN = Object.freeze({ width: 1.4, height: 1.75 });
+/** ダイスの見える大きさ（一辺に対する割合。傾きを入れた値）。転がるときの壁（dicePath.js）も、この値を使う */
+export const DIE_SEEN = Object.freeze({ width: 1.4, height: 1.75 });
 
 /** 幅に並べるときに、ダイス1個に取る幅（一辺に対する割合） */
 const DIE_PITCH = 1.65;

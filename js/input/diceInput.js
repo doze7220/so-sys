@@ -12,6 +12,7 @@ import { releaseSpeed } from './pullMath.js';
 /** @typedef {import('../book/dice.js').Dice} Dice */
 /** @typedef {import('../book/trials.js').Trials} Trials */
 /** @typedef {import('../view/charSheetLay.js').CharSheetLay} CharSheetLay */
+/** @typedef {import('../view/charSheetWriting.js').CharSheetWriting} CharSheetWriting */
 /** @typedef {import('../view/diceMotion.js').DiceMotion} DiceMotion */
 /** @typedef {import('../view/screenView.js').Scene} Scene */
 /** @typedef {import('./fingerInput.js').FingerGrip} FingerGrip */
@@ -39,12 +40,16 @@ import { releaseSpeed } from './pullMath.js';
  *   結果を残して変わった欄を見つけるために読むだけ）
  * @param {(name: string) => void} options.rewrite 結果を残して数字が変わった欄を、書く動きで見せる
  *   （charSheetInput.js の rewrite）
+ * @param {CharSheetWriting} options.foeWriting 相手のメモの数字の書く動き（結果を残して相手の数字が変わったら
+ *   始め、項目が変わったらなくす。advance は呼び出し側が呼ぶ）
  * @param {() => Scene} options.getScene いま描いているもの（シートに覆われた選択肢を調べる）
  * @param {CharSheetLay} options.lay 戦闘のときのシートの置き方（決着がついたときに揺らす）
  * @param {() => void} options.requestDraw 描き直しを頼む
  * @returns {DiceInput} 操作の口
  */
-export function createDiceInput({ motion, dice, getTrials, getSheet, rewrite, getScene, lay, requestDraw }) {
+export function createDiceInput({
+  motion, dice, getTrials, getSheet, rewrite, foeWriting, getScene, lay, requestDraw,
+}) {
   /**
    * 転がり終えたダイスの、結果の字を書き始める。結果がなければ（決着のあと）、目だけを置いた形にする。
    * @returns {void}
@@ -66,7 +71,11 @@ export function createDiceInput({ motion, dice, getTrials, getSheet, rewrite, ge
     const { active } = motion;
     if (active?.phase !== 'writing' && active?.phase !== 'written') return false;
     const before = getSheet().snapshot.stats;
+    const foeBefore = getTrials().of(active.id)?.foe?.life;
     getTrials().commit(active.id, active.outcome);
+    const view = getTrials().of(active.id);
+    // 相手のメモの数字は、戦闘に使う欄の名前で、書く動きを覚える
+    if (view?.foe && view.foe.life !== foeBefore) foeWriting.start(view.stats.life);
     getSheet().snapshot.stats
       .filter((row, i) => row.value !== before[i].value)
       .forEach((row) => rewrite(row.name));
@@ -180,6 +189,8 @@ export function createDiceInput({ motion, dice, getTrials, getSheet, rewrite, ge
         return;
       }
       finish();
+      // 前の項目の相手の書く動きを、次の項目のメモに持ち込まない
+      foeWriting.reset();
       const view = id === null ? null : getTrials()?.of(id);
       if (!view) {
         motion.leave();
