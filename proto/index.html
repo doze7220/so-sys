@@ -1,0 +1,1871 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>消えない火の洞窟</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1d130c; overscroll-behavior: none; }
+  canvas { display: block; position: fixed; left: 0; top: 0; touch-action: none; user-select: none; -webkit-user-select: none; outline: none; }
+  /* 名前を書くところだけは、日本語入力のために本物の入力欄を使う */
+  #owner {
+    position: fixed; display: none; box-sizing: border-box; margin: 0; padding: 0;
+    border: 0; border-radius: 0; background: transparent; outline: none; text-align: center;
+    color: #3d3a38; caret-color: #6b4a2c;
+    font-family: "Klee", "Klee One", "YuKyokasho", "Hiragino Mincho ProN", "Yu Mincho", serif;
+  }
+  #owner::placeholder { color: rgba(80, 60, 40, .38); }
+</style>
+</head>
+<body>
+<canvas id="cv" tabindex="-1" aria-label="ゲームブック『消えない火の洞窟』"></canvas>
+<input id="owner" type="text" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="（名前を書く）" aria-label="この本の持ち主">
+<script>
+'use strict';
+
+/* ============================================================
+   1. 手触りの数字（ここを触ると感触が変わる）
+   ============================================================ */
+const T = {
+  // 選択肢を押したときのパラパラ
+  flipMin: 0.52,        // 隣のページへ行くときの秒数
+  flipMax: 1.30,        // いちばん遠くへ行くときの秒数
+  flipFar: 30,          // これだけ離れたら flipMax になる（ページ数）
+  flipEase: 1.75,       // 大きいほど、出だしが速く終わりがゆっくり
+  leafFast: 0.26,       // パラパラの最初の1枚が倒れる秒数
+  leafSlow: 0.46,       // 最後の1枚が倒れる秒数
+  leafMax: 12,          // 同時に描く、宙に浮いた紙の枚数
+  // 紙のしなり
+  curl: 1.25,           // しなりの強さ（ラジアン）
+  persp: 0.00038,       // 持ち上がった紙が手前に大きく見える度合い
+  // 1枚めくり
+  dragStart: 7,         // これ以上動いたらドラッグとみなす（px）
+  dragCommit: 0.24,     // ページ幅のこの割合を超えて離すと、めくれる
+  dragFlick: 380,       // この速さ（px/秒）で払っても、めくれる
+  dragSettle: 0.42,     // 離してから倒れきるまでの秒数（最大）
+  // 端の厚み
+  edgeInner: 26,        // 紙の端から内側へ、つかめる幅
+  edgeOuter: 34,        // 紙の端から外側へ、つかめる幅
+  edgeSpan: 0.95,       // ページ幅の何倍ドラッグすると、本を丸ごとめくれるか
+  scrubFollow: 15,      // 指への追いつき（大きいほど機敏）
+  // 指
+  fingerMax: 4,
+  fingerPull: 34,       // 外へこれだけ引くと抜ける（px）
+  // 紙もの（キャラシート・しおり）
+  paperFollow: 13,      // 置き場所へ戻る速さ
+  paperFlick: 520,      // この速さで払うと、しまわれる
+  paperKeep: 26,        // これより小さい動きは、元の位置へ戻る（px）
+  // ダイス
+  diceTime: 1.15,       // 転がる秒数
+  diceSpread: 0.28,     // 止まる時刻のばらつき
+  diceFar: 620,         // ふつうに投げたときに転がる距離（px）
+  diceEase: 2.5,        // 止まりぎわの粘り
+  diceHop: 46,          // 跳ねる高さ（px）
+  // 鉛筆
+  writeTime: 1.25,      // 1ラウンドの記録を書く秒数。この間につまむと振り直しになる
+  dwell: 0.6            // 手でめくって、これだけ開いていたら「読んだ」とみなす（秒）
+};
+/* 挿絵の画風。本ごとに、ここの一語で選ぶ。
+     'line'   線のまま
+     'fade'   かすれ     古い紙に合う。洋風ファンタジー
+     'ink'    墨         中華風
+     'crayon' クレヨン   童話
+     'wood'   木版画     中華風、昔話 */
+const STYLE = 'fade';
+/* かすれの具合（ここを触ると刷りの古さが変わる） */
+const FADE = {
+  from: 0.30, to: 0.52, // この間で、欠け→残りに変わる。両方を大きくすると、よく欠ける
+  blotch: 0.50,         // 大きなむら（刷りの弱い所）の効き
+  speck: 0.62,          // 細かい欠けの効き
+  darker: 0.22          // 残った線を濃くする分
+};
+
+/* ============================================================
+   2. 本文
+      p: 段落、c: 選択肢（s: 文、to: 行き先の合言葉）
+      ページ番号は書かない。持ち主の名前から割り当てる。
+   ============================================================ */
+const FIRST_LINE = '冬の夜、村じゅうの火が消えた。';
+const ITEMS = {
+  /* ---------- 物語（24項目） ---------- */
+  start: { t: '火の消えた村', art: 'village', p: [
+    FIRST_LINE,
+    'かまども、ランプも、パン屋の窯も、いっぺんに。薪に火をつけても、あくび一つのあいだに消えてしまう。',
+    '「山の洞窟に、消えない火があるそうだよ」と粉屋のおばあさんが言った。それから、みんなが黙って、あなたを見た。',
+    'あなたは空のランタンを一つ提げて、雪の山道を登った。洞窟の口が見えてきた。'],
+    c: [{ s: 'そのまま中へ入る', to: 'fork' }, { s: '入口のまわりを見てみる', to: 'porch' }] },
+  porch: { t: '植木鉢の下', art: 'plant', gain: '小さな鍵', p: [
+    '入口の脇に、物干し竿が渡してあった。洞窟に、物干し竿。洗濯ばさみが大きさの順に並んでいて、持ち主の性分がわかる。',
+    '足もとには、植木鉢が一つ。どけてみると、小さな鍵があった。隠し場所というのは、どこの家でも同じらしい。',
+    'あなたは鍵をポケットに入れた。（持ち物に「小さな鍵」を書き足す）'],
+    c: [{ s: '洞窟へ入る', to: 'fork' }] },
+  fork: { t: '分かれ道', art: 'fork', p: [
+    '道は二つに分かれていた。',
+    '左からは、水の音と冷たい風。壁に「近道」と彫ってあるが、その下に小さく「だった」と足してある。',
+    '右からは、玉ねぎを煮ているような、いい匂い。ただし、まっ暗だ。',
+    'あなたの腹が、右に一票を入れた。'],
+    c: [{ s: '左の、水の音のするほうへ', to: 'bridge' }, { s: '右の、匂いのするほうへ', to: 'dark' }] },
+  bridge: { t: '近道だった橋', art: 'bridge', p: [
+    '地面が裂けていて、縄の橋が一本かかっていた。底は見えない。',
+    '板には一枚ずつ番号がふってあり、傷んだものは新しい板に替えてある。まめな人がいるのだ。',
+    'けれど直した跡は途中で終わっていて、最後の十枚は、見るからに機嫌が悪い。'],
+    c: [{ s: '勢いをつけて、走って渡る', to: 'fall' }, { s: '一枚ずつ確かめて渡る', to: 'careful' }, { s: '縄を伝って、底へ降りる', to: 'down' }] },
+  careful: { t: '板の機嫌', art: 'planks', check: { stat: 'skill' }, p: [
+    '一枚ずつ、足の先でたずねながら進む。よろしいですか。よろしい。よろしいですか。よろしい。',
+    'よろしいですか。……返事がない。',
+    'ダイスを二つ振り、出た目の合計を、技術点と比べること。'],
+    c: [{ s: '技術点以下なら、渡りきって', to: 'hall' }, { s: '技術点より大きいなら', to: 'fall' }] },
+  fall: { t: '四歩目', art: 'fallen', p: [
+    '三歩目までは、うまくいっていた。',
+    '四歩目の板が、くるりと裏を向いた。落ちながら、縄をつかむ機会は二度あった。二度とも、ランタンを持っているほうの手が出た。',
+    'ランタンは無事だ。割れもしなかった。そのことだけは、村の人に自慢していい。'],
+    c: [{ s: '14へ行け。', to: 'death', go: true }] },
+  down: { t: '落とし物の底', art: 'hats', p: [
+    '縄のおかげで、底には無事に着いた。橋から落ちた物が、落ち葉の上に積もっている。帽子が三つ、手袋が片方、欠けた茶碗が一つ。',
+    '茶碗には、割れたのを継いで直した跡があった。直して、また落としたらしい。',
+    '手すりのついた階段が、上へ続いている。手すりは、よく磨いてあった。'],
+    c: [{ s: '階段を上る', to: 'hall' }, { s: '鍵を持っているなら、階段の脇の小さな戸を開ける', to: 'store' }] },
+  dark: { t: '光る目', art: 'eyes', p: [
+    '匂いをたどって進むと、暗がりに目が二つ、光っていた。',
+    'あなたが止まると、目も止まった。一歩下がると、一歩近づいてきた。ランタンは空なので、照らして確かめることもできない。',
+    '喉を鳴らすような、低い音がする。'],
+    c: [{ s: 'その場に座って、待ってみる', to: 'cat' }, { s: 'ランタンを振って、追い払う', to: 'catfight' }, { s: '壁に張りついて、脇を抜ける', to: 'sneak' }] },
+  sneak: { t: '壁のふり', art: 'eyes', check: { stat: 'luck', cost: 1 }, p: [
+    'あなたは壁になったつもりで、横歩きに進んだ。壁にしては、息が荒い。',
+    'ダイスを二つ振り、出た目の合計を、運勢点と比べること。振ったら、運勢点を一つ減らす。'],
+    c: [{ s: '運勢点以下なら、抜けきって', to: 'hall' }, { s: '大きいなら、やわらかいものを踏んで', to: 'catfight' }] },
+  catfight: { t: '暗がりの獣', art: 'beast', fight: { id: 'beast', name: '暗がりの獣', real: 'ニボシ', skill: 6, hp: 4 }, p: [
+    '毛のかたまりが飛びかかってきた。重い。そして、なぜか少し、煮干しくさい。',
+    '爪は出していないように思えるが、確かめている暇はない。'],
+    c: [{ s: '勝ったなら', to: 'cat' }, { s: '負けたなら', to: 'death' }] },
+  cat: { t: 'ニボシ', art: 'cat', p: [
+    '目が慣れてくると、それは猫だった。ただし、子牛ほどある。猫はあなたの膝に頭をのせて、足がしびれるまで動かなかった。',
+    '首輪は毛糸で、何度も編み足してある。木の札には、震えた字で「ニボシ」。夕飯の時間に、この名前を呼ぶ人がいるのだ。',
+    '猫は伸びをして、匂いのするほうへ歩き出した。'],
+    c: [{ s: 'ついていく', to: 'hall' }] },
+  hall: { t: '洗濯物の広間', art: 'socks', p: [
+    '通路がひらけて、部屋のような所に出た。綱に靴下が干してある。どれも大きく、かかとに継ぎが当たっていて、左右で色が違う。',
+    '隅には、湯気の立つ鍋。その奥の曲がり角から、ちらちらと明かりがもれている。'],
+    c: [{ s: '明かりのほうへ行く', to: 'fire' }, { s: '鍋のふたを取ってみる', to: 'pot' }, { s: '鍵を持っているなら、壁ぎわの小さな戸を開ける', to: 'store' }] },
+  pot: { t: '一人ぶんの鍋', art: 'pot', add: { stat: 'hp', n: 2 }, p: [
+    '玉ねぎのスープだった。鍋の底は何度も継いであって、もう、もとの鍋の所のほうが少ない。',
+    '匙は一本。椀は二つ。一つは縁がすり減っていて、もう一つは、伏せたまま、ほこりをかぶっている。',
+    '味見をした。薄い。長いこと、誰にも「薄い」と言われなかった味だ。（体力に2を足す）'],
+    c: [{ s: '明かりのほうへ行く', to: 'fire' }] },
+  store: { t: '小さな戸の中', art: 'blanket', add: { stat: 'luck', n: 1 }, p: [
+    '物置だった。毛布が一枚、きちんと畳んである。縫い直した糸の目が、端から順に、だんだん大きくなっていた。',
+    '壁には、日を数えた線がびっしり。途中から飽きたらしく、「春」「また春」「春か？」と書いてある。',
+    '棚には、村の粉屋の袋。屋号の字が、いまより二つ古い。なんだか、腹がすわった。（運勢点に1を足す）'],
+    c: [{ s: '明かりのほうへ行く', to: 'fire' }] },
+  fire: { t: '消えない火', art: 'fire', p: [
+    '火は、そこにあった。薪も油もなしに、石のくぼみで燃えている。',
+    'その前に、大きな背中が座っていた。こくり、と頭が下がる。すると、火も、すっと小さくなる。はっと頭が上がると、火も戻る。',
+    '「触るな」と背中が言った。振り向いた顔は、ひげと眉毛で、ほとんど見えない。手には、橋の板ほどもある火かき棒。'],
+    c: [{ s: '村から来たのだと、わけを話す', to: 'talk' }, { s: '隙を見て、ランタンを火に近づける', to: 'battle' }] },
+  talk: { t: '耳の遠い番人', art: 'ear', p: [
+    '「村から来ました」とあなたは言った。',
+    '「ムラカミ？　知らんな」と番人は言った。',
+    '「村の、火が、消えたんです」',
+    '「ヒガキさんも、知らん」',
+    '番人は耳に手を当てたまま、もう片方の手で、火かき棒を握り直した。話は、体のほうで聞くつもりらしい。'],
+    c: [{ s: 'しかたがない。身構える', to: 'battle' }] },
+  battle: { t: '火の番人', art: 'guardian', fight: { id: 'guardian', name: '火の番人', real: '番人', skill: 7, hp: 6 }, p: [
+    '番人が立つと、天井が低く見えた。',
+    '「この火に触りたければ、わしを座らせてみろ」',
+    'さっきまで座っていたくせに、と言う暇はなかった。'],
+    c: [{ s: '勝ったなら', to: 'truth' }, { s: '負けたなら', to: 'death' }] },
+  truth: { t: '尻もち', art: 'bowls', p: [
+    '番人は尻もちをついて、それから、笑い出した。「まいった。ここまで火をもらいに来たやつは、いつ以来だ。ああ、わしか」',
+    '番人は、ひげの奥から村の名前を言った。粉屋の、パン屋の、井戸の場所まで言えた。',
+    '「すぐ帰るつもりだったんだがな。この火は、誰かが見とらんと消える。前の番のばあさんが、ちょっと見ていてくれと言って、それきりだ」'],
+    c: [{ s: '村の火が消えた夜のことを話す', to: 'why' }] },
+  why: { t: 'うたた寝', art: 'nap', p: [
+    '番人は長いこと黙って、頭をかいた。「その晩なら、うとうとした。ほんの少しだ。夢で、パンを焼いておった」',
+    '村のかまどの火は、もとをたどれば、みんなここから分けた火なのだという。親が細れば、子も消える。',
+    '番人は、伏せてあった椀のほこりを袖でふき、スープをよそって、あなたにくれた。「この年になると、夜が長くてな」'],
+    c: [{ s: 'スープを飲みながら、考える', to: 'choice' }] },
+  choice: { t: '二つの椀', art: 'book', p: [
+    '火は、誰かが見ていれば消えない。一人では、いつか眠る。',
+    '「持って帰るなら、全部持っていけ。村なら、見る目が多い」と番人は言った。「残ってくれるなら、本がある。わしはもう百ぺん読んだ。犯人は、いや、言わんでおこう」',
+    '火のそばに、角の丸くなった本が一冊、置いてあった。'],
+    c: [{ s: '火をランタンに移し、番人と村へ帰る', to: 'carry' }, { s: '番を代わり、番人を村へ帰す', to: 'endB' }] },
+  carry: { t: '帰り道', art: 'road', p: [
+    '洞窟は、あなたたちの後ろで、奥から順に暗くなっていった。',
+    '雪道を、二人で下りる。ランタンの火は、あなたが十歩見て、番人が十歩見た。一度、二人ともよそ見をして、火がすぼんだ。先を歩く大きな猫が振り返ると、また明るくなった。猫でもいいらしい。',
+    '「二人いると、星が見られるな」と番人が言った。'],
+    c: [{ s: '村へ入る', to: 'endA' }] },
+  endA: { t: '当番表', art: 'lit', end: 'A', p: [
+    '村に、明かりが戻った。',
+    '火は広場のかまどに移され、見張りは当番制になった。三十軒で回せば、月に一晩。眠くなったら、隣を起こせばいい。',
+    '番人は粉屋のおばあさんの前に立って、借りたままの袋のことを詫びた。おばあさんは「遅い」とだけ言って、スープをよそった。ちゃんと塩の入ったやつを。',
+    '山の洞窟は、もう暗い。植木鉢だけが、戸口で留守番をしている。'],
+    c: [] },
+  endB: { t: '火の番', art: 'fire', end: 'B', p: [
+    '「戸じまりだけ頼む」と言って、番人は山を下りていった。',
+    'しばらくして、ふもとに明かりが一つ、ともった。二つ、三つ。あとは数えきれない。あなたが見ているかぎり、ここの火は細らない。だから、村の火も消えない。',
+    '夜は長い。そばにあった本を開いた。持ち主の欄に、あなたの名前が書いてある。はて、と思いながら、一ページ目を読む。',
+    FIRST_LINE],
+    c: [] },
+  death: { t: 'おしまい', art: 'candle', p: [
+    'あなたの冒険は、ここで終わる。',
+    '死に方は、聞かないことにしている。みんな、あと一歩だったと言うからだ。',
+    '村は、まだ暗い。空のランタンは、あなたの隣で静かに冷えている。どこか遠くで、水が一滴落ちて、それきり音がしない。',
+    'もう一度読むなら、はじめのページへ戻るといい。あなたはまた、ランタンを一つ提げて、雪の山道に立っている。'],
+    c: [{ s: '最初から読み直す', to: 'start' }] },
+
+  /* ---------- どこからも呼ばれない項目（16項目） ---------- */
+  x_turned: { stray: 1, t: '散らかった部屋', art: 'hand', p: [
+    'ここへ来る道は、ないはずだ。めくったな？',
+    'いや、いいんだ。めったに人が来ないので、少し散らかっている。その辺に座ってくれ。',
+    'お茶は出せないが、一つだけ、いいことを教えよう。よその家の植木鉢の下は、見ておいたほうがいい。'] },
+  x_diary1: { stray: 1, t: '日記の切れ端・一', art: 'note', p: [
+    '十二月三日。洞窟に着いた。消えない火は、ほんとうにあった。',
+    '番のばあさんが、ちょっと見ていてくれと言って、外へ出ていった。いい人そうだ。',
+    '戻ってきたら火を分けてもらって、夜明けまでには村に帰る。パンの仕込みがあるので、急がないといけない。'] },
+  x_diary2: { stray: 1, t: '日記の切れ端・二', art: 'note', p: [
+    '十二月九日。ばあさんは、まだ戻らない。',
+    '目を離すと、火が細くなることに気がついた。なので、これは火を見ながら書いている。字が曲がっているのは、そのせいだ。',
+    '一行書いては、火を見る。一行書いては、火を'] },
+  x_diary3: { stray: 1, t: '日記の切れ端・三', art: 'kitten', p: [
+    '三月ごろ。子猫が入ってきた。手のひらにのる大きさで、煮干しを一本やったら、帰らなくなった。',
+    'わしが眠いときは、かわりに火を見てくれる。火のほうも、猫で構わないようだ。',
+    'あまり大きくならないといいのだが。'] },
+  x_diary4: { stray: 1, t: '日記の切れ端・四', art: 'planks', p: [
+    '春か？　橋の板を替えた。誰か来たときに、危ないといけない。',
+    '椀も、もう一つ彫った。誰か来たときに、いるだろう。',
+    'スープを二人ぶん作ってしまい、二日かけて飲んだ。'] },
+  x_diary5: { stray: 1, t: '日記の切れ端・五', art: 'note', p: [
+    '今日は、何日でもない。膝が痛いので、橋は途中でやめた。残りの十枚は、来年やる。',
+    '近ごろ、まばたきが長い。',
+    'もし誰か来て、わしが怖い顔で火かき棒を振り回しても、気を悪くしないでほしい。人と話すのが、ひさしぶりなだけだ。'] },
+  x_letter: { stray: 1, t: '前の番より', art: 'letter', p: [
+    '次の番の人へ。ちょっと、と言ったのは悪かったね。村で孫の顔を見たら、帰りそびれてしまった。',
+    '火のそばに置いてきた本は、好きに読んでおくれ。名前を書くと、その人の本になる。退屈はしないはずだよ。',
+    'めくり方に、決まりはないからね。'] },
+  x_camel: { stray: 1, t: '砂漠の夜', art: 'camel', p: [
+    'ラクダが、首を横に振った。三度目だ。',
+    '「この先に井戸がある」と、あなたは地図を見せた。ラクダはもう一度、首を横に振った。地図のほうが古いらしい。',
+    'ラクダに従うか、地図に従うか。どちらにしても、この続きは、よその本に載っている。'] },
+  x_sub: { stray: 1, t: '深海の三人', art: 'submarine', p: [
+    '艦長は、潜望鏡から目を離さずに言った。「右だ」',
+    '副長は、海図を指でなぞって言った。「左です」',
+    '料理長が、スープのこぼれないほうへ舵を切った。全員が助かった理由を、軍の記録は「適切な判断」としか書いていない。'] },
+  x_tower: { stray: 1, t: '塔の上の用事', art: 'tower', p: [
+    '「助けに来ました」とあなたは言った。',
+    '姫は塔の窓から顔を出して、「いま、いいところなの」と言った。手には、分厚い本があった。',
+    'あなたは塔の下に腰をおろし、竜と並んで待った。竜は慣れた様子で、毛布を貸してくれた。'] },
+  x_cake: { stray: 1, t: '犯人はこの中に', art: 'cake', p: [
+    '「犯人は、この中にいます」と探偵が言ったところで、停電になった。',
+    '明かりがつくと、探偵の皿のケーキだけが消えていた。',
+    '一同は、最初の事件のことをすっかり忘れて、口のまわりを調べ合った。いちばん念入りにふいていたのは、探偵だった。'] },
+  x_lonely: { stray: 1, t: '背筋', art: 'hand', p: [
+    'この項目は、誰にも呼ばれたことがない。ほかの項目が「何番へ行け」と言われているのを、ずっと隣で聞いていた。',
+    'だから、あなたの指が紙の端にかかったとき、少しだけ背筋を伸ばした。',
+    '紙なので、見た目は変わらないと思う。'] },
+  x_proof: { stray: 1, t: '校正係より', art: 'quill', p: [
+    '校正係より。この項目は、物語のどことも、つながっていません。消し忘れか、誰かのいたずらと思われます。',
+    '朱を入れようとしましたが、読んだら少し笑ってしまったので、このまま残します。',
+    '見つけた方は、内緒にしておいてください。'] },
+  x_soup: { stray: 1, t: 'スープの作り方', art: 'onion', p: [
+    '玉ねぎを三つ、薄く切る。泣く。',
+    '鍋を火にかけ、飴色になるまで混ぜる。消えない火を使う場合、焦げるのは全部こちらの責任になる。',
+    '水を入れ、塩をひとつまみ。塩を切らしているときは、その話はしないで出す。'] },
+  x_lost: { stray: 1, t: '忘れ物のお知らせ', art: 'hats', p: [
+    '帽子三つ、手袋片方、傘一本、勇気少々。橋の下でお預かりしています。',
+    '勇気は、日のたったものから順に、持ち主のところへ戻るようです。',
+    'お心あたりの方は、そのまま先へお進みください。'] },
+  x_behind: { stray: 1, t: '紙の裏側', art: 'lantern', p: [
+    '物語は、いま、よそのページで進んでいる。ここは、ちょうどその裏側にあたる。',
+    '耳をすますと、誰かが橋を渡る音や、猫のあくびが、紙ごしに聞こえる。',
+    '急ぐ旅でないなら、少し休んでいくといい。戻る道は、指が覚えている。'] }
+};
+const IDS = Object.keys(ITEMS);
+const LAST = 40;           // 最後の項目
+const INSIDE = LAST + 1;   // 裏表紙の内側
+const FIXED = { start: 1, death: 14, endA: LAST };
+
+/* 名前から種を作る（FNV-1a） */
+function hashName(name) {
+  let h = 2166136261;
+  for (const ch of name) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+/* 種つき乱数（mulberry32） */
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+/* 項目 → ページ番号。同じ名前なら、いつも同じ並び */
+function assignPages(name) {
+  const r = rng(hashName(name)), num = Object.assign({}, FIXED), free = [];
+  const used = new Set(Object.values(FIXED));
+  for (let n = 1; n <= LAST; n++) if (!used.has(n)) free.push(n);
+  for (let i = free.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [free[i], free[j]] = [free[j], free[i]]; }
+  let k = 0;
+  for (const id of IDS) if (!(id in num)) num[id] = free[k++];
+  const at = [];
+  for (const id of IDS) at[num[id]] = id;
+  return { num, at };
+}
+
+/* ============================================================
+   3. 状態と保存
+   ============================================================ */
+const STAT_NAMES = { skill: '技術点', hp: '体力', luck: '運勢点' };
+const d6 = () => 1 + Math.floor(Math.random() * 6);
+
+let owner = '名無し';           // 持ち主の名前
+let pages = assignPages(owner); // 項目とページ番号の対応
+let S = newBook();              // 保存されるもの全部
+let cur = 0;                    // 開いているページ（0:表紙、41:裏表紙の内側）
+
+function newRun() {
+  return { items: [], strays: [], rolls: 0, rerolls: 0, edits: 0, fingers: 0, deaths: 0, undone: 0,
+    wins: [], quick: [], fights: {}, battles: {}, checks: {}, fx: [], keyless: 0,
+    peekEnd: false, ended: null, seenEnd: null, dead: false, anchor: 'start', steps: 0 };
+}
+function newSheet() {
+  const v = { skill: 7 + Math.ceil(d6() / 2), hp: 5 + d6(), luck: 5 + d6() };
+  const st = {};
+  for (const k in v) st[k] = { v: v[k], hist: [] };
+  return { init: v, st, items: ['空のランタン'] };
+}
+function newBook() { return { v: 1, pos: 1, laps: 0, sheet: newSheet(), fingers: [], run: newRun(), wear: {} }; }
+
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem('usui_hon:' + k)); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem('usui_hon:' + k, JSON.stringify(v)); } catch (e) { /* 書けなくても本は読める */ } }
+};
+const cleanName = s => (s || '').normalize('NFKC').trim().slice(0, 12) || '名無し';
+const save = () => { if (cur > 0) S.pos = cur; store.set('book:' + owner, S); store.set('last', owner); };
+function openBookOf(name) {
+  owner = cleanName(name);
+  pages = assignPages(owner);
+  const got = store.get('book:' + owner);
+  S = got && got.v === 1 ? got : newBook();
+  texClear();
+}
+const idAt = n => pages.at[n];
+const itemAt = n => ITEMS[pages.at[n]];
+
+/* ============================================================
+   4. ルール（ここは記録するだけで、読者を止めない）
+   ============================================================ */
+/* ページに着いた。how: choice 選択肢 / hand 手でめくった / finger 指で戻った / open 本を開いた */
+function visit(n, how) {
+  if (n < 1 || n > LAST) return;
+  const id = idAt(n), it = ITEMS[id], run = S.run, from = ITEMS[run.anchor];
+  // 手でめくって来ても、いまの項目が指している先なら、選んで来たのと同じ
+  let told = how === 'choice';
+  if (!told && how === 'hand' && from && id !== run.anchor && (from.c || []).some(c => c.to === id))
+    told = id !== 'death' || from.c.length === 1;
+  if (!run.items.includes(id)) run.items.push(id);
+  if (it.stray && !run.strays.includes(id)) run.strays.push(id);
+  const w = S.wear[id] || (S.wear[id] = { n: 0, f: 0 });
+  w.n++;
+  if (it.stray) return;
+  // 死んだあとで、よその項目を開いた
+  if (run.dead && id !== 'death' && !(told && id === 'start')) { run.dead = false; run.undone++; comeBack(); }
+  if (told) {
+    if (id === 'death') { run.deaths++; run.dead = true; }
+    if (id === 'start') freshStart();
+    if (id !== run.anchor) run.steps++;
+    run.anchor = id;
+    if (!run.fx.includes(id)) {
+      if (it.gain && !S.sheet.items.includes(it.gain)) { S.sheet.items.push(it.gain); run.fx.push(id); bumpSheet(); }
+      if (it.add) { setStat(it.add.stat, S.sheet.st[it.add.stat].v + it.add.n); run.fx.push(id); bumpSheet(); }
+    }
+  } else if (how === 'finger') run.anchor = id;
+  if (it.end) {
+    run.seenEnd = run.seenEnd || it.end;
+    if (told) { run.ended = it.end; run.seenEnd = it.end; }
+    else if (!run.ended) run.peekEnd = true;
+  }
+}
+/* 死ななかったことになった：負けた戦いは始まる前に、体力もそのときの数字に戻る */
+function comeBack() {
+  const bs = S.run.battles;
+  for (const k in bs) { const b = bs[k], l = b.rounds[b.rounds.length - 1]; if (!b.done && l && l.res < 0 && S.sheet.st.hp.v <= 0) { setStat('hp', b.hp0 || S.sheet.init.hp); bs[k] = { hp: ITEMS[k].fight.hp, hist: [], rounds: [], done: false, hp0: b.hp0 }; } }
+}
+/* 「最初から読み直す」：数字と持ち物は書き直し、記録は続ける */
+function freshStart() {
+  const run = S.run;
+  run.dead = false; run.battles = {}; run.checks = {}; run.fx = [];
+  for (const k in S.sheet.st) setStat(k, S.sheet.init[k]);
+  S.sheet.items = S.sheet.items.slice(0, 1);
+}
+/* 選択肢を選んだときの記録 */
+function choose(n, ch) {
+  const id = idAt(n), it = itemAt(n), run = S.run;
+  if (it && it.fight && ch.to !== 'death') {
+    const b = battleOf(id);
+    if (!run.wins.includes(it.fight.id)) run.wins.push(it.fight.id);
+    if (b.hp > 0 && !run.quick.includes(it.fight.id)) run.quick.push(it.fight.id);
+    b.done = true;
+  }
+  if (ch.to === 'store' && !S.sheet.items.includes('小さな鍵')) run.keyless++;
+}
+/* 鉛筆で数字を書き直す */
+function setStat(k, v, byHand) {
+  const st = S.sheet.st[k], now = performance.now();
+  v = Math.max(0, Math.min(99, v));
+  if (v === st.v) return;
+  const same = byHand && sheet.handKey === k && now - sheet.handAt < 1600;
+  if (!same) { st.hist.push(st.v); if (st.hist.length > 9) st.hist.shift(); }
+  st.v = v;
+  if (byHand) {
+    if (!same) S.run.edits++;
+    sheet.handKey = k; sheet.handAt = now;
+  }
+  sheet.mark[k] = now;
+}
+function battleOf(id) {
+  const f = ITEMS[id].fight, b = S.run.battles;
+  return b[id] || (b[id] = { hp: f.hp, hist: [], rounds: [], done: false });
+}
+/* 1ラウンド：2個のダイス＋技術点を比べ、低いほうが体力を2失う */
+function makeRound(id, d) {
+  const a = d[0] + d[1] + S.sheet.st.skill.v, b = d[2] + d[3] + ITEMS[id].fight.skill;
+  return { d, sk: S.sheet.st.skill.v, a, b, res: a > b ? 1 : a < b ? -1 : 0 };
+}
+function commitRound(id, r) {
+  const b = battleOf(id);
+  if (r.res > 0) { b.hist.push(b.hp); b.hp = Math.max(0, b.hp - 2); }
+  if (r.res < 0) { r.was = S.sheet.st.hp.v; setStat('hp', r.was - 2); }
+  b.rounds.push(r);
+}
+/* 最後の一行を消しゴムで消す */
+function eraseRound(id) {
+  const b = battleOf(id), r = b.rounds.pop();
+  if (!r) return false;
+  if (r.res > 0) b.hp = b.hist.pop();
+  if (r.res < 0) {
+    const st = S.sheet.st.hp;
+    if (st.hist[st.hist.length - 1] === r.was) { st.v = st.hist.pop(); } else setStat('hp', st.v + 2);
+    sheet.mark.hp = performance.now();
+  }
+  return true;
+}
+const fightOver = id => battleOf(id).hp <= 0 || S.sheet.st.hp.v <= 0;
+
+const KAN = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+function kanji(n) { return n <= 10 ? KAN[n] : n < 20 ? '十' + KAN[n - 10] : n < 100 ? KAN[Math.floor(n / 10)] + '十' + (n % 10 ? KAN[n % 10] : '') : String(n); }
+
+/* 本からの一言。いちばん目立った読み方を、ひとつだけ拾う */
+function bookWord() {
+  const r = S.run, list = [[0, '静かに読んでくれて、ありがとう。火は、ついている。']];
+  const fought = Object.keys(r.fights).filter(k => r.fights[k] > 0);
+  const friend = Object.keys(r.fights).find(k => r.fights[k] >= 3);
+  if (!r.ended && r.steps < 4) list.push([100, '最後のページから開く人も、いる。いい火だったろう。']);
+  if (r.strays.length >= 8) list.push([90, `誰にも呼ばれない項目を、${kanji(r.strays.length)}も見つけてくれた。みんな、背筋を伸ばしていた。`]);
+  else if (r.strays.length >= 4) list.push([62, `道のないページを、${kanji(r.strays.length)}枚。あそこを読む人は、めったにいない。`]);
+  if (friend) list.push([85, `${friend === 'guardian' ? 'あの番人' : 'あの猫'}とは、もう友達だろう。`]);
+  if (r.fingers >= 6) list.push([80, '指の跡が、まだ温かい。']);
+  if (r.rerolls >= 3) list.push([78, 'この机は、よくダイスの落ちる机だ。仕方ない。']);
+  if (r.peekEnd && r.ended) list.push([76, '結末を知っていて、それでも来てくれたのか。']);
+  if (r.deaths && r.undone) list.push([72, r.undone > 1 ? `${kanji(r.undone)}度死んで、${kanji(r.undone)}度とも、けろりと戻ってきた。丈夫な人だ。` : '死んだはずの人が、ページの間から戻ってきた。よくあることだ。']);
+  else if (r.deaths) list.push([71, '14へ行けと言われて、ほんとうに行ったのか。律儀な人だ。']);
+  if (r.wins.length && !r.rolls) list.push([70, r.wins.length > 1 ? `一度も振らずに${kanji(r.wins.length)}度も勝つとは。さぞ強かったのだろう。` : r.wins[0] === 'guardian' ? '一度も振らずに番人を座らせるとは。さぞ強かったのだろう。' : '一度も振らずに、あの猫に勝つとは。さぞ強かったのだろう。']);
+  if (r.fingers >= 3) list.push([61, '指の跡が、まだ温かい。']);
+  if (r.rerolls) list.push([60, '机から落ちたのなら、仕方ない。']);
+  if (r.edits >= 2) list.push([58, '鉛筆は、そのためについている。']);
+  if (r.keyless) list.push([50, '鍵なら、ポケットの奥にあったのだろう。']);
+  if (fought.length && !r.quick.length) list.push([40, 'ダイスの音が、心地よかった。']);
+  else if (fought.length) list.push([39, '勝負は、途中でわかるものだ。']);
+  return list.sort((a, b) => b[0] - a[0])[0][1];
+}
+
+/* ============================================================
+   5. 画面の寸法と行組み
+   ============================================================ */
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const ownerInput = document.getElementById('owner');
+const INK = '#38261a', PENCIL_COL = '#4b4744', RED = '#8a3324';
+const MINCHO = '"Hiragino Mincho ProN","Yu Mincho","YuMincho","Noto Serif CJK JP","Noto Serif JP","MS PMincho",serif';
+const HAND = '"Klee","Klee One","YuKyokasho Yoko","YuKyokasho","UD デジタル 教科書体 NK-R","Hiragino Mincho ProN","Yu Mincho",serif';
+const G = {};   // 寸法
+
+function computeLayout() {
+  const W = innerWidth, H = innerHeight, dpr = Math.min(3, devicePixelRatio || 1);
+  Object.assign(G, { W, H, dpr, portrait: H > W * 1.05 });
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  if (G.portrait) {
+    G.pw = Math.round(Math.min(W - 28, 620));
+    G.zone = Math.max(88, Math.min(112, H * 0.128));      // 下端：厚みと指とキャラシートの場所
+    G.ph = Math.round(Math.min(H - 30 - G.zone, G.pw * 2.02));
+    G.spx = Math.round((W - G.pw) / 2) - 1;               // 綴じ目のx
+    G.py = Math.round(26 + (H - 30 - G.zone - G.ph) / 2);
+    G.ss = clamp(W / 390, 0.82, 1.35);
+    G.strip = { x: G.spx, y: G.py + G.ph + 3, w: G.pw - 104 * G.ss, h: 30 };
+    G.mL = G.pw * 0.075; G.mR = G.pw * 0.07;
+  } else {
+    G.ph = Math.round(Math.min(H * 0.88, H - 44));
+    const side = Math.max(70, W * 0.07);
+    G.pw = Math.round(Math.min(G.ph * (H < 520 ? 1.0 : 0.76), (W - side * 2) / 2));
+    G.ph = Math.round(Math.min(G.ph, G.pw * 1.45));
+    G.spx = Math.round(W / 2);
+    G.py = Math.round((H - G.ph) / 2) + 6;
+    G.ss = clamp(G.ph / 640, 0.62, 1.4);
+    G.mL = G.pw * 0.105; G.mR = G.pw * 0.095;
+  }
+  fitFont();
+  makeDesk(); makePaper(); texClear();
+  layoutScene(true);
+  placeInput();
+}
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = t => t * t * (3 - 2 * t);
+
+/* 文字幅は100pxで一度だけ測って使い回す */
+const widths = new Map();
+function charW(ch, fs) {
+  let w = widths.get(ch);
+  if (w === undefined) { ctx.font = '100px ' + MINCHO; w = ctx.measureText(ch).width; widths.set(ch, w); }
+  return w * fs / 100;
+}
+const NO_HEAD = new Set('、。，．・：；？！）」』】〉》…ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ々　)!?');
+const NO_TAIL = new Set('（「『【〈《(');
+const HANG = new Set('、。');
+/* 簡易の行組み。数字の並びと「→23へ」は途中で切らない */
+function breakLines(text, fs, width, indent) {
+  const tok = text.match(/→\d+へ|\d+|……|./gu) || [], lines = [];
+  const wOf = t => { let w = 0; for (const c of t) w += charW(c, fs); return w; };
+  let line = [], w = indent;
+  const push = () => { lines.push({ s: line.join(''), x: lines.length ? 0 : indent }); line = []; w = 0; };
+  for (const t of tok) {
+    const tw = wOf(t);
+    if (w + tw > width + 0.5 && line.length) {
+      if (HANG.has(t) && w + tw <= width + fs * 1.05) { line.push(t); w += tw; continue; }  // 句読点はぶら下げる
+      const carry = [];
+      let head = t;
+      while (line.length > 1 && (NO_HEAD.has(head[0]) || NO_TAIL.has(line[line.length - 1]))) { head = line.pop(); carry.unshift(head); }
+      push();
+      for (const c of carry) { line.push(c); w += wOf(c); }
+    }
+    line.push(t); w += tw;
+  }
+  if (line.length) push();
+  return lines;
+}
+const choiceText = c => c.go ? c.s : `${c.s}　→${pages.num[c.to]}へ`;
+
+/* 1項目ぶんの配置（ページの左上を原点とする） */
+function layoutItem(n, fs) {
+  const it = itemAt(n), P = G.portrait, lh = fs * 1.72;
+  const tw = Math.floor((G.pw - G.mL - G.mR) / fs) * fs;
+  const x0 = G.mL + (G.pw - G.mL - G.mR - tw) / 2;
+  const L = { n, fs, x0, tw, lines: [], choices: [], art: null, dice: null };
+  let top = P ? fs * 4.5 : fs * 3.7;
+  if (P && it.fight) top = Math.max(fs * 4.5, 108 * G.ss);
+  const paras = it.p.map((p, i) => breakLines(p, fs, tw, p[0] === '「' || p[0] === '（' ? 0 : fs));
+  const bottom = G.ph - fs * 2.7;
+  // 選択肢
+  const minRow = P ? 42 : 34;
+  const chs = it.c ? it.c.map(c => {
+    const ls = breakLines(choiceText(c), fs, tw - fs * 1.3, 0);
+    return { c, ls, h: Math.max(minRow, ls.length * lh * 0.92 + fs * 0.62) };
+  }) : [];
+  const textH = paras.reduce((a, p) => a + p.length * lh + fs * 0.3, 0);
+  const chH = chs.reduce((a, c) => a + c.h, 0);
+  const low = !!(it.fight || it.check);     // 戦いと判定は、選択肢をページの下に置く
+  let rest = bottom - top - textH - chH - fs * 0.9;
+  L.over = rest < -0.5;
+  // 縦画面では、余った高さに線画を入れる（本文とは重ねない）
+  if (P && !it.fight) {
+    const need = it.check ? 120 : 0, a = Math.min(rest - need - fs, G.pw * 0.5, 210);
+    if (a > 74) { L.art = { x: G.pw / 2, y: top + a / 2 - fs * 0.3, s: a }; top += a + fs * 0.5; rest -= a + fs * 0.5; }
+    if (!low && rest > fs) { top += Math.min(rest * 0.3, fs * 2); }
+  }
+  let y = top;
+  for (const p of paras) { for (const l of p) { L.lines.push({ s: l.s, x: x0 + l.x, y: y + lh * 0.72 }); y += lh; } y += fs * 0.3; }
+  L.textEnd = y;
+  y = low ? bottom - chH : y + fs * 0.9;
+  L.chTop = y;
+  for (const c of chs) {
+    const inner = c.ls.length * lh * 0.92, off = (c.h - inner) / 2;
+    L.choices.push({ c: c.c, x: x0, y, w: tw, h: c.h,
+      ls: c.ls.map((l, i) => ({ s: l.s, x: x0 + (c.c.go ? 0 : l.s[0] === '→' ? tw - [...l.s].reduce((a, ch) => a + charW(ch, fs), 0) : fs * 1.3), y: y + off + lh * 0.92 * i + lh * 0.68 })) });
+    y += c.h;
+  }
+  if (P && low) L.dice = { x: x0, y: L.textEnd + 4, w: tw, h: Math.max(84, L.chTop - L.textEnd - 10) };
+  return L;
+}
+/* 全項目が必ず1ページに収まる、いちばん大きな文字を選ぶ */
+let layouts = [];
+function fitFont() {
+  let fs = G.portrait ? Math.min(23, G.pw / 20.4) : G.pw / 24.2;
+  for (; fs > 9; fs -= 0.25) {
+    layouts = [];
+    let ok = true;
+    for (let n = 1; n <= LAST && ok; n++) { layouts[n] = layoutItem(n, fs); if (layouts[n].over) ok = false; }
+    if (ok) break;
+  }
+  G.fs = fs;
+}
+
+/* ============================================================
+   6. 線画（すべてペンの線で描く。中心が原点、大きさは±50）
+   ============================================================ */
+class Pen {
+  constructor(c, seed, col) { this.c = c; this.r = rng(seed); this.col = col || INK; this.w = 1; }
+  j(v) { return (this.r() - 0.5) * v; }
+  /* 折れ線。少しずつ震わせて、二度なぞる */
+  l(p, w = this.w, a = 0.85) {
+    const c = this.c;
+    c.strokeStyle = this.col; c.lineCap = c.lineJoin = 'round';
+    for (let k = 0; k < 2; k++) {
+      c.globalAlpha = a * (k ? 0.45 : 1); c.lineWidth = w * (k ? 0.7 : 1);
+      c.beginPath();
+      for (let i = 0; i < p.length; i += 2) {
+        const x = p[i] + this.j(0.9), y = p[i + 1] + this.j(0.9);
+        if (!i) c.moveTo(x, y);
+        else { const px = p[i - 2], py = p[i - 1]; c.quadraticCurveTo((px + x) / 2 + this.j(1.3), (py + y) / 2 + this.j(1.3), x, y); }
+      }
+      c.stroke();
+    }
+    c.globalAlpha = 1; return this;
+  }
+  path(p, close) {
+    const c = this.c, n = p.length / 2, at = i => [p[((i + n) % n) * 2], p[((i + n) % n) * 2 + 1]];
+    c.beginPath();
+    if (close) {
+      let [a, b] = at(0), [d, e] = at(n - 1); c.moveTo((a + d) / 2, (b + e) / 2);
+      for (let i = 0; i < n; i++) { const [x, y] = at(i), [u, v] = at(i + 1); c.quadraticCurveTo(x, y, (x + u) / 2, (y + v) / 2); }
+    } else {
+      c.moveTo(p[0], p[1]);
+      for (let i = 1; i < n - 1; i++) { const [x, y] = at(i), [u, v] = at(i + 1); c.quadraticCurveTo(x, y, i === n - 2 ? u : (x + u) / 2, i === n - 2 ? v : (y + v) / 2); }
+      if (n === 2) c.lineTo(p[2], p[3]);
+    }
+  }
+  /* なめらかな線 */
+  s(p, w = this.w, a = 0.85, close) {
+    const c = this.c; c.strokeStyle = this.col; c.lineCap = c.lineJoin = 'round';
+    for (let k = 0; k < 2; k++) {
+      c.globalAlpha = a * (k ? 0.4 : 1); c.lineWidth = w * (k ? 0.6 : 1);
+      this.path(p.map(v => v + this.j(k ? 1 : 0.3)), close); c.stroke();
+    }
+    c.globalAlpha = 1; return this;
+  }
+  /* 薄いインクの塗り */
+  f(p, a = 0.12, smoothed, col) {
+    const c = this.c; c.fillStyle = col || this.col; c.globalAlpha = a;
+    if (smoothed) this.path(p, true);
+    else { c.beginPath(); for (let i = 0; i < p.length; i += 2) i ? c.lineTo(p[i], p[i + 1]) : c.moveTo(p[i], p[i + 1]); }
+    c.fill(); c.globalAlpha = 1; return this;
+  }
+  /* 平行線の影 */
+  h(x, y, w, h, step = 2.4, a = 0.4, slant = 0.5) {
+    for (let k = 0; k < h; k += step) this.l([x + this.j(2), y + k, x + w + this.j(3), y + k - w * slant * 0.3], 0.45, a);
+    return this;
+  }
+  o(x, y, rx, ry = rx, w = this.w, a = 0.85) {
+    const p = []; for (let i = 0; i < 12; i++) { const t = i / 12 * Math.PI * 2; p.push(x + Math.cos(t) * rx * 1.03, y + Math.sin(t) * ry * 1.03); }
+    return this.s(p, w, a, true);
+  }
+  fo(x, y, rx, ry, a, col) { const c = this.c; c.globalAlpha = a; c.fillStyle = col || this.col; c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, 7); c.fill(); c.globalAlpha = 1; return this; }
+}
+const flame = (p, x, y, s, glow = true) => {
+  if (glow) {
+    const g = p.c.createRadialGradient(x, y - 4 * s, 1, x, y - 4 * s, 26 * s);
+    g.addColorStop(0, 'rgba(214,140,48,.38)'); g.addColorStop(1, 'rgba(214,140,48,0)');
+    p.c.fillStyle = g; p.c.beginPath(); p.c.arc(x, y - 4 * s, 26 * s, 0, 7); p.c.fill();
+  }
+  const o = [0, 6, -6, 4, -7, -2, -3, -8, -2, -15, 2, -10, 3, -19, 6, -9, 8, -2, 6, 4].map((v, i) => (i % 2 ? y : x) + v * s);
+  p.f(o, 0.3, true, '#c8752a').s(o, 0.9 * Math.max(0.6, s), 0.9, true);
+  p.s([0, 4, -3, 1, -1, -5, 1, -8, 3, -2, 2, 3].map((v, i) => (i % 2 ? y : x) + v * s), 0.6, 0.7, true);
+};
+const snow = (p, n, x, y, w, h) => { for (let i = 0; i < n; i++) p.fo(x + p.r() * w, y + p.r() * h, 0.5 + p.r() * 0.5, 0.5 + p.r() * 0.5, 0.45); };
+const house = (p, x, y, s, lit) => {
+  p.l([x - 9 * s, y, x - 9 * s, y - 9 * s, x + 9 * s, y - 9 * s, x + 9 * s, y, x - 9 * s, y]);
+  p.s([x - 12 * s, y - 8 * s, x - 1 * s, y - 19 * s, x + 12 * s, y - 8 * s]).s([x - 12 * s, y - 10 * s, x - 1 * s, y - 21.5 * s, x + 12 * s, y - 10 * s], 0.7);
+  p.l([x + 4 * s, y - 16 * s, x + 4 * s, y - 22 * s, x + 7 * s, y - 22 * s, x + 7 * s, y - 13 * s], 0.7);
+  if (lit) {
+    const g = p.c.createRadialGradient(x - 3 * s, y - 4 * s, 1, x - 3 * s, y - 4 * s, 13 * s);
+    g.addColorStop(0, 'rgba(220,150,50,.6)'); g.addColorStop(1, 'rgba(220,150,50,0)');
+    p.c.fillStyle = g; p.c.beginPath(); p.c.arc(x - 3 * s, y - 4 * s, 13 * s, 0, 7); p.c.fill();
+    p.s([x + 5.5 * s, y - 23 * s, x + 9 * s, y - 28 * s, x + 4 * s, y - 33 * s, x + 8 * s, y - 39 * s], 0.5, 0.5);
+  } else p.f([x - 6 * s, y - 7 * s, x - 1 * s, y - 7 * s, x - 1 * s, y - 2 * s, x - 6 * s, y - 2 * s], 0.75);
+  p.l([x - 6 * s, y - 7 * s, x - 1 * s, y - 7 * s, x - 1 * s, y - 2 * s, x - 6 * s, y - 2 * s, x - 6 * s, y - 7 * s], 0.6);
+  p.l([x + 3 * s, y, x + 3 * s, y - 6 * s, x + 7 * s, y - 6 * s, x + 7 * s, y], 0.6);
+};
+const lantern = (p, x, y, s, lit) => {
+  const q = a => a.map((v, i) => (i % 2 ? y : x) + v * s);
+  if (lit) flame(p, x, y + 6 * s, 0.62 * s);
+  p.s(q([-9, -18, -10, -36, 0, -42, 10, -36, 9, -18]), 1);
+  p.l(q([-12, -17, -5, -25, 5, -25, 12, -17, -12, -17])).f(q([-12, -17, -5, -25, 5, -25, 12, -17]), 0.35);
+  p.l(q([-10, -16, -11, 16])).l(q([10, -16, 11, 16])).l(q([-3.5, -16, -4, 16]), 0.6).l(q([3.5, -16, 4, 16]), 0.6);
+  p.l(q([-14, 17, 14, 17, 12, 24, -12, 24, -14, 17])).f(q([-14, 17, 14, 17, 12, 24, -12, 24]), 0.4);
+  p.l(q([-2, 15, -2, 8, 2, 8, 2, 15]), 0.7);
+};
+const catShape = (p, x, y, s) => {
+  const q = a => a.map((v, i) => (i % 2 ? y : x) + v * s);
+  const body = q([-30, 24, -34, 6, -22, -8, -2, -12, 18, -8, 32, 6, 34, 24, 2, 27]);
+  p.f(body, 0.16, true).s(body, 1.1, 0.9, true);
+  p.s(q([32, 18, 46, 14, 44, -4, 36, -10, 34, -4]), 1.1);
+  const head = q([-40, 4, -40, -12, -28, -20, -14, -18, -8, -6, -12, 6, -26, 11]);
+  p.f(head, 0.9, true, '#e9dabb').f(head, 0.1, true).s(head, 1.1, 0.9, true);
+  p.l(q([-38, -13, -39, -27, -29, -19])).l(q([-21, -19, -12, -28, -9, -11]));
+  p.s(q([-34, -6, -31, -4, -28, -6]), 1).s(q([-20, -7, -17, -5, -14, -7]), 1);
+  p.l(q([-26, -1, -24, 1, -22, -1, -26, -1]), 0.8).s(q([-28, 4, -25, 4, -24, 1, -22, 4, -19, 4]), 0.7);
+  for (const k of [-2, 1, 4]) p.l(q([-32, k, -46, k * 1.7 - 1]), 0.4, 0.6).l(q([-15, k, -2, k * 1.7 - 3]), 0.4, 0.6);
+  for (let i = 0; i < 6; i++) p.s(q([-2 + i * 6, -10 + Math.abs(i - 2), 0 + i * 6, -4, -1 + i * 6, 3]), 0.8, 0.5);
+  p.s(q([-24, 11, -16, 13, -9, 8]), 1.6, 0.6).o(x - 17 * s, y + 16 * s, 3 * s, 3.4 * s, 0.7);
+};
+const ART = {
+  village(p) {
+    p.s([-50, 16, -30, -14, -16, -4, 4, -38, 22, -12, 34, -22, 50, 8], 0.9, 0.6); p.h(4, -26, 14, 24, 3, 0.3, -1);
+    p.fo(1, -22, 3.4, 2.6, 0.85); p.s([-50, 30, -20, 22, 14, 28, 50, 20], 0.8);
+    house(p, -28, 30, 0.95); house(p, 0, 38, 1.15); house(p, 29, 32, 0.9); snow(p, 60, -50, -48, 100, 92);
+  },
+  lit(p) {
+    p.s([-50, 16, -30, -14, -16, -4, 4, -38, 22, -12, 34, -22, 50, 8], 0.9, 0.45); p.s([-50, 30, -20, 22, 14, 28, 50, 20], 0.8);
+    house(p, -28, 30, 0.95, 1); house(p, 0, 40, 1.15, 1); house(p, 29, 32, 0.9, 1); snow(p, 40, -50, -48, 100, 60);
+  },
+  plant(p) {
+    p.l([-46, -30, 46, -34], 1.3).l([-42, -32, -44, 30], 1.2).l([42, -34, 44, 30], 1.2);
+    [-30, -22, -13, -3, 9].forEach((x, i) => { const s = 0.55 + i * 0.14; p.l([x - 2 * s, -34, x - 1.4 * s, -22 - i * 1.6 + 8, x, -24, x + 1.4 * s, -22 - i * 1.6 + 8, x + 2 * s, -34], 0.8); });
+    const pot = [-16, 6, 16, 6, 12, 32, -12, 32]; p.f(pot, 0.2).l([...pot, -16, 6]).l([-18, 0, 18, 0, 18, 7, -18, 7, -18, 0]).h(2, 12, 11, 20, 2.6, 0.45);
+    p.s([0, 0, -2, -8, -12, -12]).s([0, 0, 3, -10, 12, -14]).s([-12, -12, -16, -18, -8, -17, -5, -9], 0.8).s([12, -14, 18, -20, 9, -20, 5, -10], 0.8);
+    p.o(26, 34, 4).l([30, 34, 44, 36, 44, 40]).l([39, 35, 39, 39]); p.s([-50, 38, -10, 34, 50, 42], 0.7, 0.6); snow(p, 26, -50, -28, 100, 60);
+  },
+  fork(p) {
+    p.s([-48, 44, -46, -6, -30, -34, -10, -30, -4, 4, -6, 44], 1.2).s([6, 44, 5, 4, 12, -28, 32, -32, 46, -4, 48, 44], 1.2);
+    p.f([-45, 43, -45, 20, -42, -8, -30, -29, -16, -29, -8, -6, -8, 20, -8, 43], 0.42, 1).f([-38, 43, -37, 10, -28, -14, -17, -12, -13, 12, -12, 43], 0.4, 1);
+    p.f([8, 43, 7, 18, 9, -8, 17, -27, 31, -28, 42, -8, 45, 18, 45, 43], 0.55, 1).f([13, 43, 14, 8, 22, -16, 32, -16, 39, 8, 40, 43], 0.75, 1);
+    p.s([-50, -20, -24, -46, 26, -46, 50, -22], 0.9, 0.6); p.h(-6, -40, 14, 30, 3, 0.35);
+    p.l([-4, 14, 4, 14], 0.6).l([4, 8, -5, 8, -1, 4], 1).l([-5, 8, -1, 12], 1);
+    for (let i = 0; i < 4; i++) p.s([18 + i * 5, 34 - i * 9, 22 + i * 4, 28 - i * 9, 18 + i * 4, 22 - i * 9], 0.7, 0.5);
+    p.c.globalAlpha = 1; p.col = '#e6d6b4'; p.s([-34, 40, -28, 36, -24, 42, -17, 38], 0.9, 0.9).s([-34, 30, -28, 27, -22, 32], 0.8, 0.7); p.col = INK;
+  },
+  bridge(p) {
+    p.l([-50, 0, -34, -2, -30, 14, -34, 46], 1.3).l([50, -4, 36, -4, 30, 12, 36, 46], 1.3).h(-50, 6, 17, 40, 3.2, 0.5).h(34, 4, 16, 42, 3.2, 0.5);
+    p.f([-31, 14, 31, 12, 36, 46, -34, 46], 0.28);
+    p.s([-36, -20, -14, -4, 10, -4, 36, -24], 1.1).s([-36, -2, -14, 12, 10, 12, 36, -4], 1.2);
+    p.l([-37, -24, -36, 0], 1.6).l([37, -28, 36, -2], 1.6);
+    for (let i = 0; i < 11; i++) {
+      const t = i / 10, x = lerp(-33, 33, t), y = -2 + Math.sin(t * Math.PI) * 13 - t * 2;
+      if (i === 7 || i === 9) { p.l([x, y, x + 2, y + 9], 1.6, 0.8); continue; }
+      p.l([x - 1.6, y + 2, x + 1.6, y - 2.4], 2.4, 0.8); p.l([x, y - 2, x, y - 17 + Math.sin(t * Math.PI) * 2], 0.5, 0.6);
+    }
+  },
+  planks(p) {
+    for (let i = 0; i < 6; i++) {
+      const y = 34 - i * 14, w = 34 - i * 3.6, k = i > 3 ? p.j(9) : p.j(1.5);
+      if (i === 4) { p.l([-w + 6, y + 2, -w + 10, y - 7, 4, y + 9, 0, y + 16, -w + 6, y + 2]); continue; }
+      const q = [-w, y + k, w, y - k, w, y + 8 - k, -w, y + 8 + k]; p.f(q, i > 3 ? 0.25 : 0.1).l([...q, -w, y + k]);
+      p.l([-w + 5, y + 3 + k, w - 12, y + 3 - k], 0.4, 0.5).fo(-w + 4, y + 4 + k, 0.9, 0.9, 0.8).fo(w - 4, y + 4 - k, 0.9, 0.9, 0.8);
+    }
+    p.s([-40, 46, -30, 0, -14, -48], 1.2).s([40, 46, 30, 0, 14, -48], 1.2);
+  },
+  fallen(p) {
+    p.l([-50, -40, -12, -34], 1.4).l([50, -42, 18, -36], 1.4).l([-12, -34, -10, -22, -14, -16], 0.8).l([18, -36, 17, -20], 0.8);
+    p.c.save(); p.c.translate(14, -6); p.c.rotate(0.6); p.l([-9, -2, 9, -2, 9, 3, -9, 3, -9, -2]).l([-6, 0, 5, 0], 0.4); p.c.restore();
+    p.c.save(); p.c.translate(-6, 20); p.c.rotate(-0.35); lantern(p, 0, 0, 0.62, false); p.c.restore();
+    for (const [x, y] of [[-32, -10], [-24, 6], [22, 14], [30, -4], [12, 30]]) p.l([x, y, x + 1, y - 16], 0.5, 0.5);
+    p.f([-50, 46, -30, 40, 0, 44, 30, 39, 50, 46, 50, 50, -50, 50], 0.6);
+  },
+  hats(p) {
+    const hat = (x, y, s, k) => { const q = a => a.map((v, i) => (i % 2 ? y : x) + v * s); p.s(q([-18, 4, -8, 7, 8, 7, 18, 3, 8, 0, -8, 0]), 1, 0.9, true); const b = q(k ? [-9, 1, -8, -14, 0, -11, 8, -14, 9, 1] : [-9, 1, -9, -10, 0, -15, 9, -10, 9, 1]); p.f(b, 0.18, true).s(b).l(q([-9, -2, 9, -2]), 1.6, 0.6); };
+    hat(-22, 10, 1, 1); hat(18, -8, 0.85, 0); hat(26, 28, 1.05, 1);
+    p.s([-14, 34, -20, 22, -16, 20, -12, 27, -11, 17, -8, 17, -7, 26, -4, 18, -1, 19, -3, 28, 1, 24, 3, 27, -3, 38, -14, 34], 0.9);
+    p.s([-42, 28, -40, 40, -28, 40, -26, 28]).l([-42, 28, -36, 31, -33, 27, -26, 28]).s([-38, 40, -35, 33, -37, 29], 0.7);
+    for (let i = 0; i < 16; i++) { const x = p.j(96), y = 40 + p.r() * 8; p.s([x, y, x + 4, y - 3, x + 8, y, x + 4, y + 2], 0.5, 0.5, true); }
+    p.l([-34, -44, -30, -14], 0.6, 0.5).l([-6, -48, -4, -20], 0.6, 0.5).l([20, -46, 20, -30], 0.6, 0.5);
+  },
+  eyes(p) {
+    const g = p.c.createRadialGradient(0, 0, 8, 0, 0, 52); g.addColorStop(0, 'rgba(40,26,16,.92)'); g.addColorStop(0.7, 'rgba(40,26,16,.8)'); g.addColorStop(1, 'rgba(40,26,16,0)');
+    p.c.fillStyle = g; p.c.beginPath(); p.c.ellipse(0, 0, 52, 44, 0, 0, 7); p.c.fill();
+    for (let i = 0; i < 46; i++) { const a = p.r() * 6.28, r = 36 + p.r() * 12; p.l([Math.cos(a) * r, Math.sin(a) * r * 0.85, Math.cos(a) * (r + 7), Math.sin(a) * (r + 7) * 0.85], 0.5, 0.5); }
+    for (const x of [-13, 13]) { p.fo(x, 4, 7, 5, 0.95, '#ecd58e').fo(x, 4, 1.6, 4.6, 1); p.fo(x - 2.5, 2, 1.1, 1.1, 0.9, '#fff'); }
+    p.col = '#cdb98c'; p.l([-36, 16, -20, 14], 0.4, 0.4).l([36, 16, 20, 14], 0.4, 0.4); p.col = INK;
+  },
+  beast(p) { ART.eyes(p); p.col = '#dcc99c'; p.l([-20, -10, -18, -24, -8, -14], 0.9, 0.7).l([20, -10, 18, -24, 8, -14], 0.9, 0.7).s([-6, 16, 0, 19, 6, 16], 0.8, 0.7).l([-3, 17, -2, 22, -1, 18], 0.7, 0.8).l([3, 17, 2, 22, 1, 18], 0.7, 0.8); p.col = INK; },
+  cat(p) { p.s([-50, 36, 0, 32, 50, 38], 0.7, 0.5); catShape(p, 0, 6, 1.05); },
+  kitten(p) { p.s([-40, 30, -24, 34, 10, 34, 34, 26, 28, 22, -30, 24], 1, 0.9); p.s([-40, 30, -44, 40, -30, 48], 1); p.s([34, 26, 40, 34, 30, 48], 1); catShape(p, 2, 6, 0.62); p.s([36, -20, 26, -16, 36, -12, 44, -16], 0.8, 0.9, true).l([26, -16, 21, -20, 21, -12, 26, -16], 0.8); },
+  socks(p) {
+    p.s([-50, -26, -10, -18, 50, -30], 1);
+    [[-32, 0], [-8, 1], [18, 2]].forEach(([x, k]) => {
+      const q = [x - 6, -20, x - 6, 8, x - 12, 17, x - 4, 24, x + 8, 14, x + 7, -20];
+      p.f(q, [0.1, 0.35, 0.2][k], true).s(q, 1, 0.9).l([x - 6, -14, x + 7, -14], 0.7).l([x - 1, 8, x + 5, 5, x + 7, 11, x + 1, 15, x - 1, 8], 0.7);
+      if (k === 2) for (let i = 0; i < 4; i++) p.l([x - 5, -8 + i * 4, x + 6, -8 + i * 4], 0.8, 0.5);
+      p.l([x - 3, -26, x - 3, -17], 1.4).l([x + 4, -26, x + 4, -17], 1.4);
+    });
+    p.s([28, 42, 27, 30, 46, 30, 45, 42]).l([25, 30, 48, 30]).s([33, 26, 30, 20, 35, 15, 32, 8], 0.6, 0.5).s([40, 26, 38, 20, 42, 15, 39, 8], 0.6, 0.5); p.s([-50, 42, 0, 40, 50, 43], 0.7, 0.5);
+  },
+  pot(p) {
+    const b = [-28, -6, -30, 20, -18, 32, 18, 32, 30, 20, 28, -6]; p.f(b, 0.22, true).s(b, 1.2); p.s([-30, -6, -16, -11, 16, -11, 30, -6, 16, -2, -16, -2], 1.1, 0.9, true);
+    p.s([-29, 2, -38, 0, -38, 12, -30, 13]).s([29, 2, 38, 0, 38, 12, 30, 13]); p.l([-14, 14, -4, 12, -3, 22, -13, 24, -14, 14], 0.8).l([6, 18, 17, 16, 18, 26, 8, 27, 6, 18], 0.8);
+    for (const [x, y] of [[-13, 15], [-5, 13], [-4, 21], [-12, 23], [7, 19], [16, 17], [17, 25], [9, 26]]) p.fo(x, y, 0.7, 0.7, 0.9);
+    p.h(-24, 4, 12, 24, 3, 0.3); for (const x of [-10, 2, 13]) p.s([x, -16, x - 5, -24, x + 3, -31, x - 3, -41], 0.7, 0.5);
+    p.s([34, 34, 36, 42, 48, 42, 50, 34]).l([34, 34, 50, 34]); p.s([-50, 42, -48, 34, -36, 34, -34, 42]).l([-51, 42, -33, 42]); p.l([-48, 33, -40, 30], 0.4, 0.4);
+  },
+  blanket(p) {
+    p.l([-44, 26, 44, 24], 1.3).l([-40, 26, -40, 44]).l([40, 25, 40, 44]);
+    for (let i = 0; i < 4; i++) { const y = 20 - i * 8, q = [-28, y, 26, y - 1, 30, y - 5, 26, y - 8, -28, y - 7, -31, y - 3]; p.f(q, 0.08 + (i % 2) * 0.14, true).s(q, 1, 0.9, true); }
+    for (let i = 0; i < 9; i++) { const s = 0.7 + i * 0.22, x = -25 + i * 5.6; p.l([x, 4 - s, x + s, 4 + s], 0.8).l([x + s, 4 - s, x, 4 + s], 0.8); }
+    for (let i = 0; i < 15; i++) { const x = -44 + (i % 5) * 4 + Math.floor(i / 5) * 26; p.l((i % 5 === 4) ? [x - 17, -24, x - 1, -36] : [x, -36, x + p.j(1), -24], 0.8, 0.7); }
+    p.s([32, 23, 31, 8, 36, 4, 43, 8, 43, 23]).l([32, 9, 42, 9], 0.6);
+  },
+  fire(p) {
+    p.s([-46, 40, -40, 10, -34, -24, -14, -44, 16, -44, 36, -22, 42, 10, 47, 40], 0.9, 0.5); p.h(-44, 0, 8, 36, 3, 0.35).h(36, 0, 8, 36, 3, 0.35);
+    flame(p, 0, 18, 1.75); p.s([-24, 30, -14, 24, 14, 24, 24, 30, 14, 37, -14, 37], 1.2, 0.9, true);
+    for (const x of [-26, -14, 0, 14, 26]) p.s([x - 6, 40, x - 5, 33, x + 4, 32, x + 7, 40, x, 42], 0.9, 0.8, true);
+  },
+  guardian(p) {
+    flame(p, -34, 40, 0.8);
+    const b = [-26, 48, -30, 12, -20, -12, -6, -20, 12, -20, 28, -10, 36, 14, 34, 48]; p.f(b, 0.24, true).s(b, 1.3);
+    p.h(8, -6, 22, 50, 2.6, 0.45).h(-24, 14, 14, 30, 3, 0.35);
+    p.f([-10, -20, -10, -38, 3, -44, 16, -38, 16, -20], 1, true, '#e9dabb').s([-10, -18, -11, -36, 3, -45, 17, -36, 16, -18], 1.2);
+    p.s([-9, -30, -5, -34, 1, -29], 2.6, 0.9).s([5, -29, 11, -34, 15, -30], 2.6, 0.9).s([1, -29, 0, -24, 4, -23], 0.9);
+    const d = [-10, -24, -12, -6, -4, 10, 4, 17, 12, 8, 18, -6, 16, -24, 8, -19, -2, -19]; p.f(d, 1, true, '#eadfc4').s(d, 1, 0.9, true);
+    for (let i = 0; i < 8; i++) p.s([-8 + i * 3, -14, -7 + i * 2.8, -4, -4 + i * 2, 5], 0.5, 0.5);
+    p.l([-46, -36, -14, 20, 0, 44], 2.4, 0.9).l([-46, -36, -50, -28, -44, -24], 1.6); p.s([-22, 2, -28, 10, -20, 18, -12, 14, -14, 6], 1.1, 0.95, true); p.s([30, 6, 38, 18, 30, 28], 1.1);
+  },
+  ear(p) {
+    p.s([-34, 48, -36, 22, -20, 8, -16, -6, -20, -26, -6, -42, 14, -40, 24, -26, 24, -12], 1.2); p.s([24, -12, 30, -6, 24, -3, 25, 4, 16, 10], 1);
+    p.s([-4, -10, -10, -18, -2, -24, 5, -18, 3, -10, -2, -3, -6, -6], 1.1); p.s([-14, 12, -20, 0, -16, -18, -10, -22], 1).s([-14, 12, -6, 10, -8, -2], 1); for (let i = 0; i < 3; i++) p.s([-13 + i * 2, -22 - i * 2, -11 + i * 3, -27, -6 + i * 3, -28], 1, 0.8);
+    p.s([10, 8, 20, 18, 16, 36, 4, 44], 0.9).s([4, 14, 12, 26, 6, 38], 0.6, 0.6); p.s([14, -24, 20, -26, 23, -22], 2.2, 0.9);
+    p.l([34, -20, 46, -24], 0.8, 0.6).l([35, -12, 49, -12], 0.8, 0.6).l([34, -4, 46, 0], 0.8, 0.6); p.h(-32, 26, 26, 22, 3, 0.35);
+  },
+  bowls(p) {
+    p.s([-40, 4, -38, 22, -28, 28, -14, 28, -5, 22, -3, 4], 1.2).s([-40, 4, -30, 0, -12, 0, -3, 4, -12, 8, -30, 8], 1, 0.9, true).l([-28, 28, -28, 31, -14, 31, -14, 28]);
+    p.s([8, 31, 10, 12, 20, 6, 34, 6, 43, 12, 45, 31], 1.2).l([7, 31, 46, 31]).l([19, 6, 19, 2, 34, 2, 34, 6]); p.h(28, 12, 12, 18, 2.6, 0.4);
+    for (let i = 0; i < 9; i++) p.fo(12 + p.r() * 30, 7 + p.r() * 8, 0.5, 0.5, 0.5); p.s([-44, 38, -34, 36, 4, 40, 10, 37], 1.8, 0.8).o(-46, 38, 5, 3); p.s([-22, -6, -26, -14, -18, -20, -23, -30], 0.7, 0.5); p.s([-50, 34, 0, 32, 50, 34], 0.6, 0.4);
+  },
+  nap(p) {
+    flame(p, -28, 34, 0.55); p.s([-40, 40, -28, 36, -16, 40], 1);
+    const b = [-6, 46, -8, 18, 6, 0, 26, 0, 42, 18, 42, 46]; p.f(b, 0.24, true).s(b, 1.2); p.s([6, 6, 2, -10, 10, -20, 24, -16, 26, 0], 1.1); p.s([4, 4, 0, 14, 8, 22, 16, 14, 20, 4], 1, 0.9);
+    p.s([8, -8, 11, -6, 14, -8], 1.2); p.h(18, 12, 20, 32, 3, 0.4); p.s([-4, -14, -10, -20], 0.6).o(-6, -20, 1.4, 1.2, 0.6).o(-12, -25, 2, 1.8, 0.6);
+    const c = [-44, -26, -40, -40, -26, -45, -12, -42, 0, -44, 6, -34, -4, -27, -20, -26, -32, -22]; p.s(c, 0.9, 0.7, true); p.s([-32, -30, -32, -37, -22, -40, -12, -37, -12, -30], 0.9).l([-33, -30, -11, -30]).l([-26, -36, -25, -33], 0.6).l([-21, -37, -20, -34], 0.6);
+  },
+  book(p) {
+    flame(p, 26, 0, 0.9); p.s([12, 10, 26, 6, 40, 10], 1);
+    const q = [-38, 14, 6, 6, 22, 26, -22, 36]; p.f(q, 0.35).l([...q, -38, 14], 1.2); p.l([-38, 14, -38, 22, -22, 44, -22, 36]).l([-22, 44, 22, 34, 22, 26]); for (let i = 1; i < 4; i++) p.l([-21, 36 + i * 2, 21, 26 + i * 2], 0.4, 0.6);
+    p.col = '#e6d6b4'; p.l([-24, 20, 0, 15.5, 6, 23, -18, 28, -24, 20], 0.8); p.col = INK;
+    p.s([-46, -6, -44, 4, -34, 4, -32, -6]).l([-47, -6, -31, -6]).s([-26, -12, -24, -2, -14, -2, -12, -12]).l([-27, -12, -11, -12]); p.s([-39, -12, -42, -18, -37, -25], 0.6, 0.5).s([-19, -18, -22, -24, -17, -31], 0.6, 0.5);
+  },
+  road(p) {
+    p.s([-50, -4, -26, -26, -8, -10, 16, -34, 50, -2], 0.8, 0.5); p.s([-26, 48, -14, 36, -16, 18, 2, 4, -2, -10], 0.9, 0.7).s([30, 48, 26, 34, 14, 18, 14, 4, 6, -12], 0.9, 0.7);
+    const man = (x, y, s) => { const q = [x - 6 * s, y, x - 7 * s, y - 13 * s, x - 3 * s, y - 20 * s, x + 3 * s, y - 20 * s, x + 7 * s, y - 13 * s, x + 6 * s, y]; p.f(q, 1, true, '#e6d6b4').f(q, 0.5, true).s(q, 1, 0.9, true).fo(x, y - 23 * s, 4 * s, 4.4 * s, 1, '#e6d6b4').fo(x, y - 23 * s, 4 * s, 4.4 * s, 0.6).o(x, y - 23 * s, 4 * s, 4.4 * s, 0.8); };
+    { const g = p.c.createRadialGradient(8, 24, 1, 8, 24, 27); g.addColorStop(0, 'rgba(226,150,54,.62)'); g.addColorStop(1, 'rgba(226,150,54,0)'); p.c.fillStyle = g; p.c.beginPath(); p.c.arc(8, 24, 27, 0, 7); p.c.fill(); }
+    man(-1, 34, 0.95); man(19, 37, 1.3); p.l([4, 21, 8, 18, 12, 21], 0.8); lantern(p, 8, 28, 0.2, true); catShape(p, -23, 37, 0.24);
+    for (const x of [-42, -33, 41]) p.l([x, 36, x, 6], 0.9).l([x - 7, 28, x, 12, x + 7, 28], 0.8).l([x - 5, 18, x, 4, x + 5, 18], 0.8);
+    for (let i = 0; i < 14; i++) { const x = p.j(96), y = -48 + p.r() * 22; p.l([x - 1.6, y, x + 1.6, y], 0.5, 0.7).l([x, y - 1.6, x, y + 1.6], 0.5, 0.7); }
+  },
+  candle(p) {
+    p.l([-9, 30, -9, -4, -5, -8, 2, -4, 9, -7, 9, 30], 1.1).f([-9, 30, -9, -4, -5, -8, 2, -4, 9, -7, 9, 30], 0.08); p.s([-9, -2, -13, 6, -10, 14], 0.8).l([0, -6, 1, -12], 1.4);
+    p.s([1, -14, -6, -22, 5, -30, -3, -40, 3, -48], 0.8, 0.55).s([2, -15, 0, -23, 9, -30, 3, -41], 0.5, 0.4);
+    p.s([-26, 30, -10, 26, 10, 26, 26, 30, 12, 36, -12, 36], 1.1, 0.9, true).s([24, 30, 34, 24, 34, 34, 24, 33], 1); p.h(-22, 38, 46, 7, 2.4, 0.45);
+    p.c.save(); p.c.translate(0, 0); p.c.restore();
+  },
+  lantern(p) { lantern(p, 0, 8, 1.05, false); p.h(-20, 36, 42, 8, 2.4, 0.35); snow(p, 22, -46, -44, 92, 84); },
+  hand(p) {
+    p.l([-44, -28, 24, -34, 30, 34, -40, 40, -44, -28], 1.1).l([-40, 40, -38, 43, 32, 37, 30, 34], 0.7);
+    for (let i = 0; i < 7; i++) p.l([-34, -16 + i * 7, (i % 3 === 2 ? -4 : 14), -19 + i * 7], 0.5, 0.35);
+    p.f([24, -34, 6, -32, 27, -10], 0.25).l([6, -32, 11, -12, 27, -10], 0.9);
+    const f = [50, 8, 34, -2, 18, -9, 12, -14, 16, -18, 26, -16, 40, -10, 50, -8]; p.f(f, 1, true, '#e6cfa8').s(f, 1.1).s([15, -13, 18, -15, 21, -13], 0.6).s([50, 16, 40, 10, 34, 4], 1);
+  },
+  note(p) {
+    const q = [-32, -36, -8, -38, 4, -34, 30, -37, 32, 20, 24, 26, 26, 34, 8, 32, -4, 38, -14, 33, -30, 36]; p.f(q, 0.06).l([...q, -32, -36], 1.1);
+    for (let i = 0; i < 8; i++) p.s([-24, -24 + i * 7, -10, -25 + i * 7 + p.j(3), 6, -23 + i * 7 + p.j(4), i === 7 ? 0 : 22 - p.r() * 8, -24 + i * 7 + p.j(4)], 0.7, 0.55);
+    p.l([44, -30, 14, 24], 1.8).l([14, 24, 11, 31, 17, 27], 1).l([41, -31, 47, -28], 1.4); p.fo(-20, 28, 5, 3, 0.14).fo(18, -30, 3, 3, 0.16);
+  },
+  letter(p) { p.l([-40, -20, 38, -24, 41, 24, -37, 28, -40, -20], 1.1).l([-40, -20, 2, 8, 38, -24], 1).l([-37, 28, -8, 2], 0.6, 0.6).l([41, 24, 12, -1], 0.6, 0.6); p.fo(2, 7, 6, 6, 0.55, RED).o(2, 7, 6.4, 6, 0.8); p.h(-34, 32, 72, 6, 2.6, 0.35); p.o(-24, -34, 5, 4).l([-19, -34, 6, -38, 6, -34], 1); },
+  camel(p) {
+    p.s([-50, 34, -24, 26, 6, 34, 50, 26], 0.8).s([-50, 10, -30, 2, -6, 12, 20, 4, 50, 12], 0.6, 0.4);
+    const b = [-24, 14, -26, 2, -16, -14, -6, 0, 4, -14, 14, 0, 18, 10, 26, 4, 30, -14, 38, -16, 42, -10, 36, -6, 32, 10, 20, 20, -4, 20]; p.f(b, 0.2, true).s(b, 1.1, 0.9, true);
+    for (const x of [-20, -12, 10, 17]) p.l([x, 16, x - 1, 32, x + 3, 32], 1.3); p.l([34, -16, 33, -20], 1).fo(37, -12, 0.8, 0.8, 0.9); p.o(-30, -34, 6); for (let i = 0; i < 12; i++) { const x = p.j(90), y = -48 + p.r() * 26; p.fo(x, y, 0.7, 0.7, 0.7); }
+  },
+  submarine(p) {
+    const b = [-42, 10, -30, -4, 20, -6, 40, 6, 42, 12, 24, 24, -28, 24]; p.f(b, 0.28, true).s(b, 1.2, 0.9, true); p.l([-6, -5, -4, -18, 14, -18, 16, -6]).l([4, -18, 4, -36, 12, -36], 1.4);
+    for (const x of [-22, -6, 10]) p.o(x, 8, 4.4).o(x, 8, 3, 3, 0.5); p.l([-42, 10, -50, 0, -50, 22, -42, 12]); p.s([-50, -28, -36, -32, -22, -28, -8, -32, 2, -28], 0.8).s([14, -28, 28, -32, 40, -28, 50, -31], 0.8);
+    for (let i = 0; i < 7; i++) p.o(-44 + p.r() * 12, -4 - i * 3.4, 1 + p.r(), 1 + p.r(), 0.5); p.s([22, 38, 28, 34, 36, 38, 28, 42], 0.8, 0.8, true).l([22, 38, 17, 34, 17, 42, 22, 38], 0.7);
+  },
+  tower(p) {
+    p.l([-12, 44, -9, -22, 13, -22, 16, 44], 1.2).l([-14, -22, 2, -47, 18, -22, -14, -22], 1.1).f([-14, -22, 2, -47, 18, -22], 0.35).s([-3, -4, -3, -13, 2, -16, 7, -13, 7, -4, -3, -4], 1); p.f([-3, -4, -3, -13, 2, -16, 7, -13, 7, -4], 0.6); p.l([-5, -4, 9, -4, 9, -1, -5, -1, -5, -4], 0.8);
+    for (let i = 0; i < 13; i++) { const y = 2 + i * 3.2, x = -8 + p.r() * 16; p.l([x, y, x + 5, y], 0.5, 0.5); }
+    const d = [24, 44, 22, 34, 30, 26, 30, 14, 38, 10, 46, 16, 40, 20, 38, 28, 46, 36, 48, 44]; p.f(d, 0.22, true).s(d, 1.1).l([32, 12, 31, 6, 36, 10], 0.8).fo(40, 14, 0.8, 0.8, 0.9); p.s([-28, 44, -30, 32, -24, 28, -18, 32, -18, 44], 1).o(-24, 23, 4); p.s([-50, 45, 0, 43, 50, 46], 0.8);
+  },
+  cake(p) {
+    p.s([-38, 20, -20, 28, 20, 28, 38, 20, 20, 14, -20, 14], 1.1, 0.9, true).s([-30, 20, -14, 24, 14, 24, 30, 20], 0.6, 0.5); for (let i = 0; i < 9; i++) p.fo(p.j(40), 19 + p.j(6), 0.8, 0.7, 0.7); p.l([-8, 21, -4, 17, 2, 19], 1);
+    p.o(16, -18, 14, 14, 1.4).o(16, -18, 11.6, 11.6, 0.5).l([25, -7, 38, 8], 3, 0.8).s([9, -24, 14, -28, 20, -27], 0.6, 0.5); p.l([-46, 24, -44, 4, -47, -6], 1).l([-44, 4, -41, -6], 1).l([-44, 4, -44, -6], 1);
+  },
+  quill(p) { p.s([-28, 40, -4, 8, 26, -40], 1.2); const q = [-8, 12, -8, -8, 8, -30, 28, -44, 24, -24, 12, -2]; p.f(q, 0.12, true).s(q, 0.9, 0.9, true); for (let i = 0; i < 8; i++) p.l([-4 + i * 3.6, 7 - i * 6, -8 + i * 3.6, -3 - i * 5], 0.45, 0.5); p.s([16, 44, 14, 26, 20, 20, 36, 20, 42, 26, 40, 44], 1.1).f([15, 34, 41, 34, 40, 44, 16, 44], 0.6).o(28, 18, 7, 2.6); p.col = RED; p.s([-46, 22, -36, 14, -30, 24, -42, 30, -46, 22], 1, 0.7).l([-40, 34, -30, 44], 1.2, 0.7); p.col = INK; },
+  onion(p) { const on = (x, y, s) => { const q = a => a.map((v, i) => (i % 2 ? y : x) + v * s); const b = q([0, -18, -6, -10, -20, 0, -16, 16, 0, 20, 16, 16, 20, 0, 6, -10]); p.f(b, 0.1, true).s(b, 1.1, 0.9, true); for (const k of [-0.55, 0, 0.55]) p.s(q([0, -14, 18 * k, 2, 0, 19]), 0.6, 0.6); p.s(q([0, -16, -3, -26, 2, -30]), 0.9).s(q([0, -16, 4, -24]), 0.8); }; on(-22, 8, 1); on(18, 14, 1.1); on(0, -18, 0.75); p.s([40, -30, 37, -22, 41, -18, 45, -22, 40, -30], 0.8); p.s([-50, 38, 0, 36, 50, 38], 0.7, 0.5); }
+};
+function drawArt(c, name, x, y, size, seed, col) {
+  c.save(); c.translate(x, y); c.scale(size / 100, size / 100);
+  const p = new Pen(c, seed, col); p.w = 1; (ART[name] || ART.lantern)(p); c.restore();
+}
+/* 紙や画材のむらに使う雑音 */
+const noise = (() => {
+  const r = rng(99), h = new Float32Array(65536); for (let i = 0; i < h.length; i++) h[i] = r();
+  const vn = (x, y) => {
+    const xi = Math.floor(x), yi = Math.floor(y), a = x - xi, b = y - yi, u = a * a * (3 - 2 * a), v = b * b * (3 - 2 * b), at = (i, j) => h[(i & 255) + (j & 255) * 256];
+    return (at(xi, yi) * (1 - u) + at(xi + 1, yi) * u) * (1 - v) + (at(xi, yi + 1) * (1 - u) + at(xi + 1, yi + 1) * u) * v;
+  };
+  return { vn, fbm: (x, y) => vn(x, y) * 0.55 + vn(x * 2.1 + 9, y * 2.1 + 5) * 0.3 + vn(x * 4.3 + 3, y * 4.3 + 8) * 0.15 };
+})();
+/* 刷りの欠けの型。一度だけ作り、絵ごとに場所と向きを変えて使い回す */
+const FADE_N = 1024;
+let fadeTile = null;
+function makeFadeTile() {
+  const N = FADE_N, { fbm } = noise;
+  const c = document.createElement('canvas'); c.width = c.height = N;
+  const x = c.getContext('2d'), d = x.createImageData(N, N);
+  for (let j = 0, i = 3; j < N; j++) for (let k = 0; k < N; k++, i += 4) {
+    const t = clamp((fbm(k * 0.55, j * 0.22) * FADE.speck + fbm(k * 0.035, j * 0.035) * FADE.blotch - FADE.from) / (FADE.to - FADE.from), 0, 1);
+    d.data[i] = 255 * (1 - t * t * (3 - 2 * t)); // 濃い所ほど、絵から削り取る
+  }
+  x.putImageData(d, 0, 0); return c;
+}
+/* 挿絵を STYLE の画風で、本の紙に刷る。full: 止まっているページ用のくっきりした絵 */
+function printArt(c, name, x, y, size, seed, full) {
+  if (STYLE === 'fade') return printFade(c, name, x, y, size, seed);
+  const art = BRUSH[STYLE] && (baked.get(name) || (full ? bake(name) : null)); // めくっている最中に、まだ加工していない絵は線のまま出す
+  if (!art) return drawArt(c, name, x, y, size, seed);
+  const box = size / 0.84; c.save(); c.drawImage(art.color, x - box / 2, y - box / 2, box, box);
+  c.globalCompositeOperation = 'multiply'; c.drawImage(art.ink, x - box / 2, y - box / 2, box, box); c.restore();
+}
+/* かすれ：別の紙に描き、欠けの型で削ってから刷る */
+function printFade(c, name, x, y, size, seed) {
+  if (!fadeTile) fadeTile = makeFadeTile();
+  const box = size * 1.3, m = c.getTransform(), [layer, l] = sheetOf(box, box, Math.hypot(m.a, m.b));
+  drawArt(l, name, box / 2, box / 2, size, seed);
+  const q = rng(seed + 501), cut = FADE_N * 0.96, ox = q() * (FADE_N - cut), oy = q() * (FADE_N - cut);
+  l.globalCompositeOperation = 'destination-out'; l.translate(box / 2, box / 2); l.scale(q() < 0.5 ? -1 : 1, q() < 0.5 ? -1 : 1);
+  l.drawImage(fadeTile, ox, oy, cut, cut, -box / 2, -box / 2, box, box);
+  c.save(); c.drawImage(layer, x - box / 2, y - box / 2, box, box); c.globalAlpha *= FADE.darker; c.drawImage(layer, x - box / 2, y - box / 2, box, box); c.restore();
+}
+
+/* 墨・クレヨン・木版画：絵を「濃さの地図」に直してから、画材ごとに塗り直す。
+   1枚に 0.2 秒ほどかかるので、絵ごとに一度だけ作って使い回す */
+const BN = 640, baked = new Map();
+const ramp = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const mapOf = fn => { const o = new Float32Array(BN * BN); for (let y = 0, i = 0; y < BN; y++) for (let x = 0; x < BN; x++, i++) o[i] = clamp(fn(i, x, y), 0, 1); return o; };
+function blurMap(a, r) {
+  let s = a;
+  for (let pass = 0; pass < 2; pass++) for (const v of [0, 1]) {
+    const o = new Float32Array(BN * BN);
+    for (let j = 0; j < BN; j++) {
+      let sum = 0; const at = i => { const k = clamp(i, 0, BN - 1); return s[v ? k * BN + j : j * BN + k]; };
+      for (let i = -r; i <= r; i++) sum += at(i);
+      for (let i = 0; i < BN; i++) { o[v ? i * BN + j : j * BN + i] = sum / (2 * r + 1); sum += at(i + r + 1) - at(i - r); }
+    }
+    s = o;
+  }
+  return s;
+}
+const warpMap = (a, amp, f) => mapOf((i, x, y) => { // 線の輪郭を、手で描いたように揺らす
+  const u = Math.round(x + (noise.fbm(x * f, y * f) - 0.5) * amp), v = Math.round(y + (noise.fbm(x * f + 40, y * f + 70) - 0.5) * amp);
+  return u < 0 || v < 0 || u >= BN || v >= BN ? 0 : a[v * BN + u];
+});
+const BRUSH = {
+  ink: { col: [30, 26, 25], paint(d) { // 墨：太ってにじみ、刷毛の筋が残る
+    const { fbm } = noise, w = warpMap(d, 9, 0.03), body = blurMap(w, 2), halo = blurMap(w, 9);
+    return mapOf((i, x, y) => {
+      const n = fbm(x * 0.02, y * 0.02), dry = ramp(0.26, 0.46, fbm((x + y) * 0.035, (x - y) * 0.5) * 0.7 + n * 0.45);
+      return ramp(0.17 + n * 0.16, 0.34 + n * 0.16, body[i]) * (0.66 + n * 0.5) * (0.35 + 0.65 * dry) + Math.min(0.3, halo[i] * 0.75) * (0.55 + n * 0.7) * 0.75;
+    });
+  } },
+  crayon: { col: [70, 42, 30], paint(d) { // クレヨン：紙の目の出っぱりにだけ、色が乗る
+    const { fbm, vn } = noise, line = blurMap(warpMap(d, 7, 0.06), 2), wide = blurMap(line, 14), again = blurMap(warpMap(d, 14, 0.045), 2);
+    return mapOf((i, x, y) => {
+      const g = vn(x * 0.42, y * 0.42) * 0.55 + vn(x * 0.95, y * 0.95) * 0.45, way = fbm((x + y) * 0.05, (x - y) * 0.22);
+      const edge = Math.max(0, line[i] - wide[i] * 0.85) * 3.4 + Math.max(0, again[i] - wide[i]) * 1.2, fill = Math.min(0.8, wide[i] * line[i] / (wide[i] + line[i] + 0.001) * 2) * (0.7 + way * 0.7), p = Math.min(1, edge + fill);
+      return ramp(1.02 - p, 1.2 - p, g + 0.12) * 0.88;
+    });
+  } },
+  wood: { col: [40, 27, 20], paint(d) { // 木版画：濃淡をなくし、木目と欠けを入れる
+    const { fbm } = noise, body = blurMap(warpMap(d, 4, 0.05), 2);
+    return mapOf((i, x, y) => {
+      const n = fbm(x * 0.05, y * 0.05), ring = Math.sin((y + fbm(x * 0.008, y * 0.03) * 60) * 0.55) * 0.5 + 0.5;
+      return ramp(0.17, 0.22, body[i] + (n - 0.5) * 0.05) * (1 - 0.62 * ramp(0.8, 0.97, ring * (0.72 + n * 0.5))) * (1 - 0.8 * ramp(0.66, 0.74, fbm(x * 0.3 + 7, y * 0.3))) * 0.95;
+    });
+  } }
+};
+function bake(name) {
+  const [c, x] = sheetOf(BN, BN, 1), BG = [236, 220, 185], sum = BG[0] + BG[1] + BG[2];
+  x.fillStyle = `rgb(${BG})`; x.fillRect(0, 0, BN, BN); drawArt(x, name, BN / 2, BN / 2, BN * 0.84, hashName(name) % 997);
+  const im = x.getImageData(0, 0, BN, BN), p = im.data, d = new Float32Array(BN * BN);
+  for (let i = 0; i < d.length; i++) { // 火や明かりのように色のついた所は、色のまま下に敷く
+    const r = p[i * 4], g = p[i * 4 + 1], b = p[i * 4 + 2], hot = ramp(0.235, 0.33, (r - b) / (r + 1)) * ramp(120, 185, r);
+    d[i] = clamp((sum - r - g - b) / 510, 0, 1) * (1 - hot); p[i * 4 + 3] = 255 * hot;
+  }
+  x.putImageData(im, 0, 0);
+  const brush = BRUSH[STYLE], a = brush.paint(d), [ink, y] = sheetOf(BN, BN, 1), out = y.createImageData(BN, BN);
+  for (let i = 0; i < a.length; i++) { out.data[i * 4] = brush.col[0]; out.data[i * 4 + 1] = brush.col[1]; out.data[i * 4 + 2] = brush.col[2]; out.data[i * 4 + 3] = a[i] * 255; }
+  y.putImageData(out, 0, 0); const art = { color: c, ink }; baked.set(name, art); return art;
+}
+/* 読んでいる間の手の空いたときに、残りの絵を1枚ずつ加工しておく */
+function bakeAhead() {
+  if (!BRUSH[STYLE]) return;
+  const rest = [...new Set(IDS.map(id => ITEMS[id].art))].filter(n => !baked.has(n)); if (!rest.length) return;
+  if (!motion && !pointer) { bake(rest[0]); if (pages) for (let n = 1; n <= LAST; n++) if (itemAt(n).art === rest[0]) dirtyPage(n); kick(); }
+  setTimeout(bakeAhead, 120);
+}
+
+/* ============================================================
+   7. 机・紙・表紙・ページの絵（オフスクリーンに一度だけ描く）
+   ============================================================ */
+function sheetOf(w, h, scale) {
+  const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * scale)); c.height = Math.max(1, Math.round(h * scale));
+  const x = c.getContext('2d'); x.scale(c.width / w, c.height / h); return [c, x];
+}
+/* ざらつきのタイル */
+const grain = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 220;
+  const x = c.getContext('2d'), d = x.createImageData(220, 220), r = rng(7);
+  for (let i = 0; i < d.data.length; i += 4) { const v = r(); d.data[i] = 70; d.data[i + 1] = 44; d.data[i + 2] = 20; d.data[i + 3] = v > 0.93 ? 34 : v * 17; }
+  x.putImageData(d, 0, 0); return c;
+})();
+let desk, paperR, paperL, coverTex;
+function makeDesk() {
+  const { W, H, dpr } = G; let x; [desk, x] = sheetOf(W, H, Math.min(dpr, 1.5));
+  const r = rng(31), plank = Math.max(120, H / 5);
+  for (let i = 0; i * plank < H; i++) {
+    const y = i * plank, v = 40 + r() * 9;
+    x.fillStyle = `rgb(${v + 22},${v + 1},${v - 15})`; x.fillRect(0, y, W, plank + 1);
+    for (let k = 0; k < plank / 3; k++) {
+      const yy = y + r() * plank, a = 0.05 + r() * 0.13; x.strokeStyle = r() > 0.4 ? `rgba(18,9,4,${a})` : `rgba(150,96,54,${a * 0.6})`; x.lineWidth = 0.6 + r() * 1.6;
+      x.beginPath(); x.moveTo(-10, yy); x.bezierCurveTo(W * 0.3, yy + (r() - 0.5) * 16, W * 0.7, yy + (r() - 0.5) * 16, W + 10, yy + (r() - 0.5) * 8); x.stroke();
+    }
+    x.fillStyle = 'rgba(10,5,2,.55)'; x.fillRect(0, y, W, 2); x.fillStyle = 'rgba(190,130,80,.10)'; x.fillRect(0, y + 2, W, 1.5);
+  }
+  // 左上からのランタンの明かりと、まわりの暗がり
+  const m = Math.max(W, H);
+  let g = x.createRadialGradient(W * 0.42, H * 0.3, 0, W * 0.42, H * 0.3, m * 0.75);
+  g.addColorStop(0, 'rgba(255,186,104,.24)'); g.addColorStop(0.5, 'rgba(255,160,80,.05)'); g.addColorStop(1, 'rgba(0,0,0,.6)');
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+}
+function onePaper(seed, spineLeft) {
+  const { pw, ph } = G, [c, x] = sheetOf(pw, ph, Math.min(G.dpr, 1.5)), r = rng(seed);
+  x.fillStyle = '#ecdcb9'; x.fillRect(0, 0, pw, ph);
+  let g = x.createRadialGradient(pw * 0.45, ph * 0.4, pw * 0.1, pw * 0.5, ph * 0.5, ph * 0.78);
+  g.addColorStop(0, 'rgba(255,248,224,.6)'); g.addColorStop(0.6, 'rgba(236,218,180,.1)'); g.addColorStop(1, 'rgba(150,104,52,.36)');
+  x.fillStyle = g; x.fillRect(0, 0, pw, ph);
+  x.fillStyle = x.createPattern(grain, 'repeat'); x.fillRect(0, 0, pw, ph);
+  for (let i = 0; i < 90; i++) { // 繊維
+    const a = r() * 6.3, l = 4 + r() * 12, px = r() * pw, py = r() * ph; x.strokeStyle = `rgba(110,76,40,${0.05 + r() * 0.12})`; x.lineWidth = 0.6;
+    x.beginPath(); x.moveTo(px, py); x.quadraticCurveTo(px + Math.cos(a) * l * 0.5 + 2, py + Math.sin(a) * l * 0.5, px + Math.cos(a) * l, py + Math.sin(a) * l); x.stroke();
+  }
+  // 綴じ目へ落ちこむ影と、小口側の焼け
+  const sx = spineLeft ? 0 : pw, d = spineLeft ? 1 : -1;
+  g = x.createLinearGradient(sx, 0, sx + d * pw * 0.2, 0); const k = G.portrait ? 0.62 : 1;
+  g.addColorStop(0, `rgba(52,30,12,${0.62 * k})`); g.addColorStop(0.16, `rgba(72,44,18,${0.28 * k})`); g.addColorStop(0.5, `rgba(90,58,26,${0.08 * k})`); g.addColorStop(1, 'rgba(90,58,26,0)'); x.fillStyle = g; x.fillRect(0, 0, pw, ph);
+  g = x.createLinearGradient(sx + d * pw, 0, sx + d * pw * 0.93, 0); g.addColorStop(0, 'rgba(120,78,34,.30)'); g.addColorStop(1, 'rgba(120,78,34,0)'); x.fillStyle = g; x.fillRect(0, 0, pw, ph);
+  return c;
+}
+function stains(x, r, n) { // しみ
+  const { pw, ph } = G;
+  for (let i = 0; i < n; i++) {
+    const px = r() * pw, py = r() * ph, s = 5 + r() * r() * pw * 0.16, a = 0.03 + r() * 0.06, g = x.createRadialGradient(px, py, 0, px, py, s);
+    g.addColorStop(0, `rgba(140,92,40,${a * 0.7})`); g.addColorStop(0.8, `rgba(140,92,40,${a})`); g.addColorStop(0.92, `rgba(120,74,30,${a * 1.3})`); g.addColorStop(1, 'rgba(140,92,40,0)');
+    x.fillStyle = g; x.fillRect(px - s, py - s, s * 2, s * 2);
+  }
+}
+function makePaper() { paperR = onePaper(11, true); paperL = onePaper(23, false); coverTex = null; }
+
+/* ページの絵。R:右ページ（本文） L:左ページ（線画） */
+const texCache = new Map();
+function texClear() { texCache.clear(); fingerTex.clear(); coverTex = null; }
+function tex(side, n, full) {
+  if (side === 'R' && n === 0) return coverTex || (coverTex = makeCover());
+  const key = side + n + (full ? 'f' : 'm');
+  let t = texCache.get(key);
+  if (t) { if (full) { texCache.delete(key); texCache.set(key, t); } return t; }
+  const scale = full ? G.dpr : Math.min(G.dpr, 1) * 0.72;
+  t = makePage(side, n, scale, full);
+  texCache.set(key, t);
+  if (full) { const ks = [...texCache.keys()].filter(k => k.endsWith('f')); if (ks.length > 7) texCache.delete(ks[0]); }
+  return t;
+}
+function dirtyPage(n) { for (const s of 'RL') for (const f of 'fm') texCache.delete(s + n + f); }
+function makePage(side, n, scale, full) {
+  const { pw, ph } = G, [c, x] = sheetOf(pw, ph, scale);
+  x.drawImage(side === 'R' ? paperR : paperL, 0, 0, pw, ph);
+  stains(x, rng(n * 31 + (side === 'R' ? 5 : 9)), 4);
+  if (n > LAST) endpaper(x, side); else if (side === 'R') textPage(x, n, full); else artPage(x, n, full);
+  return c;
+}
+function wearMarks(x, n, side) { // よく開くページは、角から少しずつ汚れる
+  const w = S.wear[idAt(n)]; if (!w) return;
+  const a = Math.min(0.2, w.n * 0.028), px = side === 'R' ? G.pw : 0; let g = x.createRadialGradient(px, G.ph * 0.86, 0, px, G.ph * 0.86, G.pw * 0.3);
+  g.addColorStop(0, `rgba(92,60,28,${a})`); g.addColorStop(1, 'rgba(92,60,28,0)'); x.fillStyle = g; x.fillRect(0, 0, G.pw, G.ph);
+  if (w.f && side === 'R') { // 指を挟んだ癖
+    for (let i = 0; i < Math.min(3, w.f); i++) { x.strokeStyle = `rgba(90,60,30,${0.22 - i * 0.05})`; x.lineWidth = 0.9; x.beginPath(); x.moveTo(G.pw - 4 - i * 7, 0); x.quadraticCurveTo(G.pw - 34 - i * 9, G.ph * 0.4, G.pw - 6 - i * 8, G.ph); x.stroke(); }
+  }
+}
+function textPage(x, n, full) {
+  const L = layouts[n], it = itemAt(n), fs = G.fs, P = G.portrait; x.fillStyle = INK; x.textBaseline = 'alphabetic';
+  wearMarks(x, n, 'R'); x.fillStyle = INK;
+  // 項目番号
+  let hx = G.pw / 2;
+  if (P && it.fight) hx = G.pw * 0.68;
+  x.textAlign = 'center'; x.font = `${fs * 1.5}px ${MINCHO}`; x.globalAlpha = 0.92; x.fillText(String(n), hx, fs * 2.25);
+  const nw = x.measureText(String(n)).width; x.strokeStyle = INK; x.lineWidth = 0.8; x.globalAlpha = 0.5;
+  if (!(P && it.fight)) for (const d of [-1, 1]) { x.beginPath(); x.moveTo(hx + d * (nw / 2 + fs * 0.7), fs * 1.75); x.quadraticCurveTo(hx + d * (nw / 2 + fs * 1.6), fs * 1.45, hx + d * (nw / 2 + fs * 2.9), fs * 1.75); x.stroke(); x.beginPath(); x.arc(hx + d * (nw / 2 + fs * 3.15), fs * 1.78, 1.3, 0, 7); x.fill(); }
+  if (P) { x.font = `${fs * 0.78}px ${MINCHO}`; x.globalAlpha = 0.66; x.fillText(it.t, hx, fs * 3.5); }
+  if (L.art) { x.globalAlpha = 1; x.save(); printArt(x, it.art, L.art.x, L.art.y, L.art.s, n * 7 + 3, full); x.restore(); }
+  // 本文
+  x.textAlign = 'left'; x.globalAlpha = 0.94; x.font = `${fs}px ${MINCHO}`; x.fillStyle = INK;
+  for (const l of L.lines) x.fillText(l.s, l.x, l.y);
+  // 選択肢
+  for (const ch of L.choices) {
+    for (const l of ch.ls) {
+      if (ch.c.go) { x.font = `${fs * 1.12}px ${MINCHO}`; x.fillText(l.s, l.x + fs, l.y); x.font = `${fs}px ${MINCHO}`; underline(x, l.x + fs, l.y + fs * 0.3, x.measureText(l.s).width * 1.12); continue; }
+      const m = l.s.match(/^(.*?)(→\d+へ)$/); x.fillText(m ? m[1] : l.s, l.x, l.y);
+      if (m) { const mx = l.x + x.measureText(m[1]).width; x.fillText(m[2], mx, l.y); x.fillText(m[2], mx + 0.35, l.y); underline(x, mx + fs * 0.9, l.y + fs * 0.26, x.measureText(m[2]).width - fs * 0.9); }
+    }
+    if (!ch.c.go) { const by = ch.ls[0].y - fs * 0.36, bx = ch.x + fs * 0.45; x.beginPath(); x.moveTo(bx, by - fs * 0.26); x.lineTo(bx + fs * 0.24, by); x.lineTo(bx, by + fs * 0.26); x.lineTo(bx - fs * 0.24, by); x.closePath(); x.fill(); }
+  }
+  // 「おかえり。」と、ノンブル
+  if (idAt(n) === 'start' && S.laps > 0) pencilText(x, 'おかえり。', G.pw - G.mR - fs * 4.6, fs * 3.1, fs * 0.95, -0.05);
+  x.textAlign = 'center'; x.fillStyle = INK; x.globalAlpha = 0.55; x.font = `${fs * 0.72}px ${MINCHO}`; if (!(P && it.end)) x.fillText(`― ${n} ―`, G.pw / 2, G.ph - fs * 1.15);
+  if (it.end) { x.globalAlpha = 0.6; x.textAlign = 'right'; x.font = `${fs * 0.74}px ${HAND}`; x.fillStyle = PENCIL_COL; x.fillText('もう一枚、めくる', G.pw - G.mR - fs * 1.5, G.ph - fs * 1.15); x.strokeStyle = PENCIL_COL; x.lineWidth = 1.1; const ax = G.pw - G.mR - fs * 1.1, ay = G.ph - fs * 1.4; x.beginPath(); x.moveTo(ax, ay + 3); x.quadraticCurveTo(ax + fs * 0.7, ay - 6, ax + fs * 1.3, ay); x.lineTo(ax + fs * 0.95, ay - 4); x.moveTo(ax + fs * 1.3, ay); x.lineTo(ax + fs * 0.9, ay + 3); x.stroke(); }
+  x.globalAlpha = 1;
+}
+function underline(x, x0, y, w) { x.save(); x.strokeStyle = INK; x.globalAlpha = 0.55; x.lineWidth = 0.9; x.beginPath(); x.moveTo(x0, y); x.lineTo(x0 + w, y + 0.6); x.stroke(); x.restore(); }
+function pencilText(x, s, px, py, fs, rot = 0, col = PENCIL_COL, align = 'left') {
+  x.save(); x.translate(px, py); x.rotate(rot); x.textAlign = align; x.fillStyle = col; x.globalAlpha *= 0.88; x.font = `${fs}px ${HAND}`; x.fillText(s, 0, 0); x.restore();
+}
+/* 左ページ：飾り枠、線画、題、項目番号 */
+function artPage(x, n, full) {
+  const it = itemAt(n), { pw, ph, fs } = G, dice = it.fight || it.check;
+  wearMarks(x, n, 'L');
+  x.strokeStyle = INK; x.fillStyle = INK; const mx = pw * 0.095, my = ph * 0.062, w = pw - mx * 2 - pw * 0.01, h = ph - my * 2;
+  x.globalAlpha = 0.6; x.lineWidth = 1.3; x.strokeRect(mx, my, w, h); x.lineWidth = 0.6; x.strokeRect(mx + 5, my + 5, w - 10, h - 10);
+  x.globalAlpha = 0.7; // 隅の飾り
+  for (const [cx, cy, sx, sy] of [[mx, my, 1, 1], [mx + w, my, -1, 1], [mx, my + h, 1, -1], [mx + w, my + h, -1, -1]]) {
+    x.save(); x.translate(cx, cy); x.scale(sx * pw / 460, sy * pw / 460); x.lineWidth = 1; x.beginPath(); x.moveTo(8, 34); x.bezierCurveTo(10, 14, 14, 10, 34, 8); x.moveTo(8, 22); x.bezierCurveTo(18, 22, 22, 18, 22, 8); x.stroke(); x.beginPath(); x.arc(14, 14, 2, 0, 7); x.arc(37, 9, 1.4, 0, 7); x.arc(9, 37, 1.4, 0, 7); x.fill(); x.restore();
+  }
+  x.textAlign = 'center'; const cx = mx + w / 2;
+  const label = (y) => {
+    x.globalAlpha = 0.92; x.font = `${fs * 1.36}px ${MINCHO}`; let tw = 0; const ls = fs * 0.2; for (const c of it.t) tw += x.measureText(c).width + ls;
+    const s = Math.min(1, (w - 40) / tw); x.save(); x.translate(cx - tw * s / 2, y); x.scale(s, s); x.textAlign = 'left'; let p = 0; for (const c of it.t) { x.fillText(c, p, 0); p += x.measureText(c).width + ls; } x.restore();
+    x.textAlign = 'center'; x.globalAlpha = 0.62; x.font = `${fs * 0.8}px ${MINCHO}`; x.fillText(`第${kanji(n)}項`, cx, y + fs * 1.75);
+    x.globalAlpha = 0.45; x.lineWidth = 0.8; x.beginPath(); x.moveTo(cx - fs * 4, y - fs * 2.1); x.quadraticCurveTo(cx - fs, y - fs * 2.5, cx, y - fs * 2.1); x.quadraticCurveTo(cx + fs, y - fs * 1.7, cx + fs * 4, y - fs * 2.1); x.stroke();
+  };
+  x.save();
+  if (dice) {
+    x.globalAlpha = 1; printArt(x, it.art, it.fight ? pw * 0.68 : cx, my + h * (it.fight ? 0.235 : 0.22), Math.min(w * (it.fight ? 0.5 : 0.62), h * 0.36), n * 7 + 3, full); x.restore();
+    label(my + h * (it.fight ? 0.5 : 0.49));
+    const d = diceZone(), ox = -(G.spx - G.pw), oy = -G.py; x.globalAlpha = 0.4; x.lineWidth = 0.9; x.setLineDash([2, 5]); roundRect(x, d.x + ox, d.y + oy, d.w, d.h, 16); x.stroke(); x.setLineDash([]);
+  } else {
+    x.globalAlpha = 1; printArt(x, it.art, cx, my + h * 0.4, Math.min(w * 0.82, h * 0.6), n * 7 + 3, full); x.restore();
+    label(my + h * 0.85);
+  }
+  x.globalAlpha = 1; x.textAlign = 'left';
+}
+function roundRect(x, a, b, w, h, r) { x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); }
+/* 見返し（裏表紙の内側）：少し濃い紙に、薄い網目模様 */
+function endpaper(x, side) {
+  const { pw, ph } = G; x.fillStyle = 'rgba(150,100,50,.20)'; x.fillRect(0, 0, pw, ph); x.save(); x.strokeStyle = 'rgba(110,66,30,.16)'; x.lineWidth = 0.8; const st = pw / 13;
+  for (let y = -st; y < ph + st; y += st * 0.5) { x.beginPath(); for (let i = 0; i <= 26; i++) { const px = i * pw / 26, py = y + Math.sin(i * Math.PI / 2 + (Math.round(y / (st * 0.5)) % 2) * Math.PI) * st * 0.2; i ? x.lineTo(px, py) : x.moveTo(px, py); } x.stroke(); }
+  if (side === 'R') { const m = pw * 0.07; x.fillStyle = '#eddfbf'; x.shadowColor = 'rgba(60,34,12,.35)'; x.shadowBlur = 8; x.fillRect(m, m, pw - m * 2, ph - m * 2); x.shadowColor = 'transparent'; x.fillStyle = x.createPattern(grain, 'repeat'); x.fillRect(m, m, pw - m * 2, ph - m * 2); x.strokeStyle = 'rgba(90,56,28,.4)'; x.strokeRect(m + 5, m + 5, pw - m * 2 - 10, ph - m * 2 - 10); }
+  x.restore();
+}
+/* 表紙 */
+const COVER = () => { const { pw, ph } = G; const w = pw * 0.7, h = Math.max(84, Math.min(160, ph * 0.17)); return { x: (pw - w) / 2, y: ph * 0.665, w, h }; };
+function leather(x, w, h, seed) {
+  x.fillStyle = '#4d2219'; x.fillRect(0, 0, w, h); const r = rng(seed); let g = x.createRadialGradient(w * 0.4, h * 0.3, 0, w * 0.5, h * 0.5, h * 0.8); g.addColorStop(0, 'rgba(190,96,62,.34)'); g.addColorStop(1, 'rgba(16,5,3,.5)'); x.fillStyle = g; x.fillRect(0, 0, w, h);
+  for (let i = 0; i < w * h / 90; i++) { const a = r() * w, b = r() * h, s = 0.8 + r() * 2.6, t = r() * 6; x.strokeStyle = r() > 0.5 ? 'rgba(20,6,3,.17)' : 'rgba(210,130,90,.08)'; x.lineWidth = 0.7; x.beginPath(); x.arc(a, b, s, t, t + 1.5); x.stroke(); }
+}
+function makeCover() {
+  const { pw, ph, dpr } = G, [c, x] = sheetOf(pw, ph, dpr); leather(x, pw, ph, 5);
+  const gold = '#d6ac5c', r = rng(9); x.strokeStyle = x.fillStyle = gold;
+  const m = pw * 0.06; x.globalAlpha = 0.85; x.lineWidth = 2.2; x.strokeRect(m, m, pw - m * 2, ph - m * 2); x.lineWidth = 0.9; x.strokeRect(m + 6, m + 6, pw - m * 2 - 12, ph - m * 2 - 12);
+  for (const [a, b, u, v] of [[m, m, 1, 1], [pw - m, m, -1, 1], [m, ph - m, 1, -1], [pw - m, ph - m, -1, -1]]) { x.save(); x.translate(a, b); x.scale(u * pw / 420, v * pw / 420); x.lineWidth = 1.6; x.beginPath(); x.moveTo(10, 52); x.bezierCurveTo(12, 22, 22, 12, 52, 10); x.moveTo(10, 34); x.bezierCurveTo(26, 34, 34, 26, 34, 10); x.stroke(); x.beginPath(); x.arc(20, 20, 3, 0, 7); x.fill(); x.restore(); }
+  const t = '消えない火の洞窟', fs = Math.min(pw * 0.094, 60); x.globalAlpha = 0.96; x.textAlign = 'center'; x.font = `${fs}px ${MINCHO}`;
+  x.fillStyle = 'rgba(20,6,2,.6)'; x.fillText(t, pw / 2 + 1, ph * 0.185 + 2); x.fillStyle = gold; x.fillText(t, pw / 2, ph * 0.185); x.fillText(t, pw / 2 + 0.5, ph * 0.185);
+  x.globalAlpha = 0.75; x.font = `${fs * 0.42}px ${MINCHO}`; x.fillText('四十の項目でできた、薄い本', pw / 2, ph * 0.185 + fs * 1.05);
+  const as = Math.min(pw * 0.72, ph * 0.38); let g = x.createRadialGradient(pw / 2, ph * 0.46, 2, pw / 2, ph * 0.46, as * 0.6); g.addColorStop(0, 'rgba(255,190,90,.35)'); g.addColorStop(1, 'rgba(255,190,90,0)'); x.globalAlpha = 1; x.fillStyle = g; x.fillRect(0, 0, pw, ph);
+  x.save(); x.translate(pw / 2, ph * 0.445); x.scale(as / 100, as / 100); lantern(new Pen(x, 4, '#e0b767'), 0, 8, 1.12, true); x.restore();
+  // 名前を書く紙
+  const q = COVER(); x.save(); x.shadowColor = 'rgba(0,0,0,.5)'; x.shadowBlur = 6; x.shadowOffsetY = 2 * dpr; x.fillStyle = '#ecdcb9'; x.fillRect(q.x, q.y, q.w, q.h); x.restore(); x.fillStyle = x.createPattern(grain, 'repeat'); x.fillRect(q.x, q.y, q.w, q.h);
+  x.strokeStyle = 'rgba(90,56,28,.55)'; x.lineWidth = 1; x.strokeRect(q.x + 5, q.y + 5, q.w - 10, q.h - 10); x.fillStyle = INK; x.globalAlpha = 0.8; x.font = `${clamp(q.h * 0.15, 12, 23)}px ${MINCHO}`; x.fillText('この本の持ち主', pw / 2, q.y + q.h * 0.27);
+  x.globalAlpha = 0.5; x.beginPath(); x.moveTo(q.x + q.w * 0.12, q.y + q.h * 0.7); x.lineTo(q.x + q.w * 0.88, q.y + q.h * 0.7); x.strokeStyle = INK; x.stroke();
+  // すり切れた角
+  x.globalAlpha = 1; for (const [a, b] of [[0, 0], [pw, 0], [0, ph], [pw, ph]]) { g = x.createRadialGradient(a, b, 0, a, b, pw * 0.06); g.addColorStop(0, 'rgba(196,146,100,.5)'); g.addColorStop(1, 'rgba(196,146,100,0)'); x.fillStyle = g; x.fillRect(0, 0, pw, ph); }
+  for (let i = 0; i < 14; i++) { x.strokeStyle = `rgba(216,170,120,${0.06 + r() * 0.1})`; x.lineWidth = 0.7; const a = r() * pw, b = r() * ph; x.beginPath(); x.moveTo(a, b); x.lineTo(a + (r() - 0.5) * 60, b + (r() - 0.5) * 30); x.stroke(); }
+  return c;
+}
+/* 表紙の下の一言（名前を書き替えると変わる） */
+function coverNote() {
+  const got = store.get('book:' + cleanName(ownerInput.value));
+  if (got && (got.laps > 0 || (got.run && got.run.ended))) return 'おかえり。';
+  if (got && got.pos > 1) return `つづきは、${got.pos > LAST ? '裏表紙の内側' : got.pos + 'ページ'}から。`;
+  return '';
+}
+function placeInput() {
+  const q = COVER(), bx = G.portrait ? G.spx : G.spx - G.pw / 2; const f = Math.max(16, q.h * 0.25);
+  Object.assign(ownerInput.style, { left: bx + q.x + q.w * 0.12 + 'px', top: G.py + q.y + q.h * 0.335 + 'px', width: q.w * 0.76 + 'px', height: q.h * 0.36 + 'px', fontSize: f + 'px' });
+}
+
+/* ============================================================
+   8. 紙をめくる
+      leaf[i]: i枚目の紙がどこまで倒れたか（0:右 → 1:左）
+      0枚目は表紙。i枚目の表が項目i、裏は項目i+1の左ページ。
+   ============================================================ */
+const leaf = new Float64Array(LAST + 1);
+let motion = null;      // { type:'tween' | 'drag' | 'scrub', ... }
+const setLeaves = n => { for (let i = 0; i <= LAST; i++) leaf[i] = i < n ? 1 : 0; };
+const leafSum = () => { let s = 0; for (const v of leaf) s += v; return s; };
+
+/* 目的のページまでパラパラめくる */
+function riffle(to, how) {
+  to = clamp(to, 0, INSIDE);
+  if (motion) finishMotion();
+  if (to === cur) { settle(to, how); return; }
+  const n = Math.abs(to - cur), fwd = to > cur, now = performance.now(), list = [];
+  const total = T.flipMin + (T.flipMax - T.flipMin) * Math.pow(Math.min(1, (n - 1) / T.flipFar), 0.6);
+  for (let k = 0; k < n; k++) {
+    const u = n > 1 ? k / (n - 1) : 1, dur = lerp(T.leafFast, T.leafSlow, u);
+    list.push({ i: fwd ? cur + k : cur - 1 - k, a: fwd ? 0 : 1, b: fwd ? 1 : 0, t0: now + (total - T.leafSlow) * Math.pow(u, T.flipEase) * 1000, dur: dur * 1000 });
+  }
+  leaveScene();
+  motion = { type: 'tween', list, to, how }; cur = to; kick();
+}
+function finishMotion() {
+  const m = motion; if (!m) return; motion = null;
+  const to = m.type === 'tween' ? m.to : m.type === 'scrub' ? Math.round(m.P) : cur;
+  setLeaves(to); settle(to, m.how || 'hand');
+}
+let dwellTimer = 0, pendingVisit = null;
+function flushVisit() { clearTimeout(dwellTimer); if (pendingVisit) { const f = pendingVisit; pendingVisit = null; f(); } }
+/* 紙が止まった */
+function settle(n, how) {
+  cur = n; setLeaves(n);
+  if (how === 'none') { enterScene(n); kick(); return; }      // めくりかけて、戻した
+  if (how === 'pass') { enterScene(n); motionNext(); return; }  // 表紙を開いて、続きのページへ流れる
+  clearTimeout(dwellTimer); pendingVisit = null;
+  const go = () => { visit(n, how); enterEffects(n); save(); kick(); };
+  if (n > 0) { if (how === 'hand' && n <= LAST) { pendingVisit = go; dwellTimer = setTimeout(flushVisit, T.dwell * 1000); } else go(); }
+  enterScene(n); save(); prewarm();
+  if (how === 'open' && n > 0 && !store.get('help')) { help.open = true; store.set('help', 1); }
+  kick();
+}
+function motionNext() { riffle(S.pos, 'open'); }
+function enterEffects(n) { if (n === INSIDE) { inside.t0 = performance.now(); inside.word = bookWord(); } }
+
+/* 次に使いそうな小さな絵を、止まっているあいだに少しずつ作っておく */
+let warmTimer = 0;
+function prewarm() {
+  clearTimeout(warmTimer); let k = 0;
+  const step = () => {
+    if (motion || pointer) return; if (k > LAST) return;
+    const n = 1 + k++; tex('R', n, false); if (!G.portrait) tex('L', n, false); warmTimer = setTimeout(step, 24);
+  };
+  if (cur > 0) warmTimer = setTimeout(step, 500);
+}
+function updateMotion(now, dt) {
+  const m = motion; if (!m) return false;
+  if (m.type === 'tween') {
+    let done = true;
+    for (const f of m.list) { const u = clamp((now - f.t0) / f.dur, 0, 1); leaf[f.i] = lerp(f.a, f.b, m.soft ? 1 - Math.pow(1 - u, 2.4) : smooth(u)); if (u < 1) done = false; }
+    if (done) finishMotion();
+    return true;
+  }
+  if (m.type === 'scrub') {
+    if (m.release) m.P += (Math.round(m.P) - m.P) * (1 - Math.exp(-dt * 18));
+    const k = 1 - Math.exp(-dt * T.scrubFollow); let far = 0;
+    for (let i = 0; i <= LAST; i++) { const g = clamp((m.release ? Math.round(m.P) : m.P) - i, 0, 1); leaf[i] += (g - leaf[i]) * k; const d = Math.abs(g - leaf[i]); if (d < 0.002) leaf[i] = g; far = Math.max(far, Math.abs(g - leaf[i])); }
+    if (m.release && far < 0.012) finishMotion();
+    return m.release || far > 0;
+  }
+  return false;
+}
+
+/* 1枚の紙を、しなりつきで描く */
+function drawLeaf(i, p, full) {
+  const { pw, ph, py, portrait } = G, spx = spineX(), front = tex('R', i, full), back = portrait ? null : tex('L', i + 1, full);
+  const N = full ? 64 : 30, th0 = Math.PI * p, bend = i === 0 ? 0 : T.curl * Math.sin(th0), ds = pw / N, midY = py + ph * 0.5;
+  const sh = Math.sin(th0), xs = [spx], hs = [ph], ts = [midY - ph / 2], an = [];
+  for (let k = 0, x = 0, z = 0; k < N; k++) {
+    const th = th0 + bend * ((k + 0.5) / N - 0.5); x += Math.cos(th) * ds; z += Math.sin(th) * ds; const q = 1 + z * T.persp;
+    an.push(th); xs.push(spx + x * q); hs.push(ph * q); ts.push(midY - ph * q / 2 - z * 0.04);
+  }
+  // 下のページに落ちる影
+  const ex = Math.cos(th0) * pw, sw = clamp(ex * 1.18 + (ex >= 0 ? 12 : -12), portrait ? 0 : -pw, pw), sg = ctx.createLinearGradient(spx, 0, spx + ex * 1.18 + (ex >= 0 ? 12 : -12), 0);
+  sg.addColorStop(0, `rgba(30,16,6,${0.34 * sh})`); sg.addColorStop(0.8, `rgba(30,16,6,${0.2 * sh})`); sg.addColorStop(1, 'rgba(30,16,6,0)'); ctx.fillStyle = sg; ctx.fillRect(Math.min(spx, spx + sw), py, Math.abs(sw), ph);
+  // なめらかな輪郭で切り抜く。折り返したところで分け、どちらも同じ向きになぞる（重なりに穴をあけないため）
+  ctx.save(); ctx.beginPath();
+  for (let a = 0, b; a < N; a = b) {
+    const d = Math.sign(xs[a + 1] - xs[a]); b = a + 1; while (b < N && Math.sign(xs[b + 1] - xs[b]) === d) b++;
+    const f = d < 0 ? b : a, g = d < 0 ? a : b, st = d < 0 ? -1 : 1; ctx.moveTo(xs[f] - 0.3, ts[f]);
+    for (let k = f; k !== g + st; k += st) ctx.lineTo(xs[k], ts[k]); for (let k = g; k !== f - st; k -= st) ctx.lineTo(xs[k], ts[k] + hs[k]); ctx.closePath();
+  }
+  ctx.clip();
+  for (let k = 0; k < N; k++) {
+    const L = Math.min(xs[k], xs[k + 1]), w = Math.abs(xs[k + 1] - xs[k]); if (w < 0.2) continue;
+    const isFront = xs[k + 1] > xs[k], src = (isFront ? front : back) || paperL, tw = src.width / N, h = (hs[k] + hs[k + 1]) / 2 + 1.5, top = (ts[k] + ts[k + 1]) / 2 - 0.75;
+    ctx.drawImage(src, isFront ? k * tw : src.width - (k + 1) * tw, 0, tw, src.height, L - 0.35, top, w + 0.8, h);
+    const c = Math.cos(an[k]), a = isFront ? 0.34 * (1 - c) : 0.26 * (1 + c), hi = isFront ? Math.sin(an[k] * 1.4) * 0.1 : 0; // 光は左上から
+    if (a > 0.01) { ctx.fillStyle = `rgba(38,20,6,${a})`; ctx.fillRect(L - 0.35, top, w + 0.8, h); }
+    if (hi > 0.02) { ctx.fillStyle = `rgba(255,244,214,${hi})`; ctx.fillRect(L - 0.35, top, w + 0.8, h); }
+  }
+  ctx.restore();
+  // 紙の縁
+  ctx.strokeStyle = 'rgba(70,42,18,.5)'; ctx.lineWidth = i === 0 ? 4 : 1; ctx.beginPath(); ctx.moveTo(xs[N], ts[N]); ctx.lineTo(xs[N], ts[N] + hs[N]); ctx.stroke();
+}
+/* 閉じているあいだ、本は机のまんなかに寄る */
+const spineX = () => G.portrait ? G.spx : G.spx - (G.pw / 2) * (1 - smooth(clamp(leaf[0], 0, 1)));
+
+function thickness() { // 左右の厚み
+  const s = leafSum() / INSIDE, full = G.portrait ? 8 : clamp(G.pw * 0.05, 14, 30); return { l: leaf[0] > 0.5 ? 3 + (full - 3) * s : 0, r: 3 + (full - 3) * (1 - s) };
+}
+function drawBook(now) {
+  const { pw, ph, py, portrait } = G, sx = spineX(), th = thickness(), open = leaf[0] >= 1;
+  // 影と、革の台紙
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.65)'; ctx.shadowBlur = 34 * G.dpr; ctx.shadowOffsetY = 14 * G.dpr; ctx.fillStyle = '#35160f';
+  const b = 9, x0 = open && !portrait ? sx - pw - th.l - b : sx - (portrait ? 9 : 10), x1 = sx + pw + th.r + b;
+  roundRect(ctx, x0, py - b + 2, x1 - x0, ph + b * 2 + (portrait ? 28 : 2), 6); ctx.fill(); ctx.restore();
+  ctx.strokeStyle = 'rgba(200,130,84,.25)'; ctx.lineWidth = 1; roundRect(ctx, x0 + 1, py - b + 3, x1 - x0 - 2, ph + b * 2 + (portrait ? 26 : 0), 5); ctx.stroke();
+  drawStack(sx + pw, 1, th.r); if (!portrait && th.l > 0) drawStack(sx - pw, -1, th.l);
+  if (portrait) drawStrip();
+  tabs();
+  drawFingers(now, false);
+  // 動いていない紙
+  let hi = -1, lo = INSIDE; for (let i = 0; i <= LAST; i++) { if (leaf[i] > 0) hi = i; if (leaf[i] < 1 && lo === INSIDE) lo = i; }
+  const right = hi + 1, left = lo, moving = !!motion, few = right - left <= 2;
+  const blit = (t, x) => ctx.drawImage(t, x, py, pw, ph);
+  blit(tex('R', right, !moving || few), sx);
+  if (!portrait && left > 0) blit(tex('L', left, !moving || few), sx - pw);
+  // 宙に浮いた紙
+  let air = []; for (let i = left; i < right; i++) if (leaf[i] > 0 && leaf[i] < 1) air.push(i);
+  if (air.length > T.leafMax) { const k = air.length / T.leafMax, death = pages.num.death; air = air.filter((v, j) => j === 0 || j === air.length - 1 || v === death || Math.floor(j / k) !== Math.floor((j - 1) / k)); }
+  for (let j = air.length - 1; j >= 0; j--) if (leaf[air[j]] < 0.5) drawLeaf(air[j], leaf[air[j]], few);
+  for (const i of air) if (leaf[i] >= 0.5) drawLeaf(i, leaf[i], few);
+  // 綴じ目
+  if (!portrait && open) { const g = ctx.createLinearGradient(sx - 10, 0, sx + 10, 0); g.addColorStop(0, 'rgba(30,14,4,0)'); g.addColorStop(0.5, 'rgba(30,14,4,.55)'); g.addColorStop(1, 'rgba(30,14,4,0)'); ctx.fillStyle = g; ctx.fillRect(sx - 10, py, 20, ph); }
+  if (portrait) { ctx.fillStyle = '#35160f'; ctx.fillRect(sx - 9, py - 7, 9, ph + 14); ctx.fillStyle = 'rgba(210,140,90,.16)'; ctx.fillRect(sx - 7, py - 7, 1.5, ph + 14); }
+}
+/* 紙の重なり */
+function drawStack(x, d, w) {
+  const { py, ph } = G; ctx.save(); ctx.fillStyle = '#c9ae7c'; ctx.fillRect(d > 0 ? x - 1 : x - w + 1, py + 2, w, ph - 1);
+  const r = rng(d > 0 ? 3 : 4), hot = hover === 'edge' || (motion && motion.type === 'scrub'); for (let i = 0; i < w; i += 1.7) { ctx.strokeStyle = `rgba(${r() > 0.5 ? '92,60,28' : '244,228,190'},${0.25 + r() * 0.4})`; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(x + d * i, py + 2 + i * 0.12); ctx.lineTo(x + d * i, py + ph + 1 - i * 0.12); ctx.stroke(); }
+  const g = ctx.createLinearGradient(x, 0, x + d * w, 0); g.addColorStop(0, 'rgba(50,28,10,.5)'); g.addColorStop(0.4, 'rgba(50,28,10,.05)'); g.addColorStop(1, 'rgba(50,28,10,.35)'); ctx.fillStyle = g; ctx.fillRect(d > 0 ? x : x - w, py + 2, w, ph - 1);
+  if (hot) { ctx.fillStyle = 'rgba(255,236,190,.22)'; ctx.fillRect(d > 0 ? x : x - w, py + 2, w, ph - 1); } ctx.restore();
+}
+/* 縦画面：本の下端の厚み。左が最初、右が最後のページ */
+const stripX = n => G.strip.x + 8 + (G.strip.w - 16) * clamp((n - 1) / (INSIDE - 1), 0, 1);
+function drawStrip() {
+  const s = G.strip, r = rng(12); ctx.fillStyle = '#cdb383'; ctx.fillRect(s.x, s.y, G.pw + 4, s.h);
+  for (let y = 0; y < s.h; y += 1.8) { ctx.strokeStyle = `rgba(${r() > 0.5 ? '92,60,28' : '246,232,196'},${0.2 + r() * 0.35})`; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(s.x, s.y + y + r()); ctx.lineTo(s.x + G.pw + 4, s.y + y + r()); ctx.stroke(); }
+  let g = ctx.createLinearGradient(0, s.y, 0, s.y + s.h); g.addColorStop(0, 'rgba(40,20,6,.5)'); g.addColorStop(0.3, 'rgba(40,20,6,0)'); g.addColorStop(1, 'rgba(40,20,6,.28)'); ctx.fillStyle = g; ctx.fillRect(s.x, s.y, G.pw + 4, s.h);
+  if (leaf[0] < 1) return;
+  // いま開いている所のすきま
+  const x = stripX(leafSum()), hot = motion && motion.type === 'scrub'; ctx.fillStyle = 'rgba(36,18,6,.85)'; ctx.beginPath(); ctx.moveTo(x - (hot ? 7 : 4.5), s.y); ctx.lineTo(x + (hot ? 7 : 4.5), s.y); ctx.lineTo(x, s.y + s.h); ctx.fill();
+  ctx.strokeStyle = 'rgba(60,34,14,.6)'; ctx.lineWidth = 1.2; for (const d of [-1, 1]) { const ax = x + d * 17; ctx.beginPath(); ctx.moveTo(ax - d * 3, s.y + s.h / 2 - 5); ctx.lineTo(ax + d * 2, s.y + s.h / 2); ctx.lineTo(ax - d * 3, s.y + s.h / 2 + 5); ctx.stroke(); }
+}
+
+/* ============================================================
+   9. 本に挟む指
+   ============================================================ */
+const fingerAnim = new Map();   // ページ番号 → { t: 入りぐあい, out: 抜けていく途中か }
+function toggleFinger(n) {
+  if (n < 1 || n > LAST) return;
+  const i = S.fingers.indexOf(n);
+  if (i >= 0) { pullFinger(n); return; }
+  if (S.fingers.length >= T.fingerMax) { sayNote('もう、指が足りない'); return; }
+  S.fingers.push(n); S.run.fingers++; (S.wear[idAt(n)] || (S.wear[idAt(n)] = { n: 0, f: 0 })).f++; fingerAnim.set(n, { t: 0 });
+  if (S.wear[idAt(n)].f <= 3) dirtyPage(n); save(); kick();
+}
+function pullFinger(n) { const i = S.fingers.indexOf(n); if (i < 0) return; const pose = fingerPose(n, i); S.fingers.splice(i, 1); fingerAnim.delete(n); ghosts.push({ pose, t: 0 }); save(); kick(); }
+const ghosts = [];              // 抜けていく指
+function fingerPose(n, slot) {
+  const w = (G.portrait ? 27 : 28) * G.ss, a = fingerAnim.get(n), here = n === cur && !motion, inn = a ? smooth(clamp(a.t, 0, 1)) : 1, p = leaf[n] || 0;
+  let pull = 0; if (pointer && pointer.kind === 'finger' && pointer.n === n) pull = Math.max(0, G.portrait ? pointer.y - pointer.y0 : (pointer.x - pointer.x0) * pointer.side);
+  if (G.portrait) {
+    // 近いページどうしは、少しずらして並べる
+    const order = [...S.fingers].sort((u, v) => u - v), xs = order.map(stripX);
+    for (let k = 1; k < xs.length; k++) xs[k] = Math.max(xs[k], xs[k - 1] + w + 5);
+    const over = xs[xs.length - 1] - (G.strip.x + G.strip.w - w * 0.4); if (over > 0) for (let k = xs.length - 1; k >= 0; k--) xs[k] = Math.min(xs[k], G.strip.x + G.strip.w - w * 0.4 - (xs.length - 1 - k) * (w + 5));
+    const x = xs[order.indexOf(n)], y = G.strip.y + (here ? -15 : 7) + (1 - inn) * 70 + pull; return { x, y, ang: Math.PI / 2, len: G.H - y + 24, w, here, n, side: 1 };
+  }
+  const th = thickness(), side = p < 0.5 ? 1 : -1, sx = spineX(), out = Math.sin(Math.PI * p) * 60 + (1 - inn) * 90 + pull;
+  const edge = side > 0 ? sx + G.pw : sx - G.pw, y = G.py + G.ph * (0.2 + slot * 0.125);
+  return { x: edge + side * ((here ? -w * 1.05 : -2) + out), y, ang: side > 0 ? 0.05 : Math.PI - 0.05, len: (side > 0 ? th.r : th.l) + 96 * G.ss + (here ? w : 0), w, here, n, side };
+}
+const fingerTex = new Map();
+function fingerPicture(q) {
+  const key = [Math.round(q.len), q.w, q.here, q.n, q.side].join(); let c = fingerTex.get(key); if (c) return c;
+  if (fingerTex.size > 40) fingerTex.clear();
+  const { len, w } = q, pad = 12; let x; [c, x] = sheetOf(len + pad * 2, w * 2 + pad, G.dpr); x.translate(pad, w + pad / 2); const flip = q.side < 0 ? -1 : 1; x.scale(1, flip);
+  const shape = () => { x.beginPath(); x.moveTo(len + 9, -w * 0.56); x.bezierCurveTo(len * 0.7, -w * 0.5, w * 1.9, -w * 0.58, w * 1.35, -w * 0.5); x.bezierCurveTo(w * 0.8, -w * 0.46, w * 0.1, -w * 0.5, 0, 0); x.bezierCurveTo(w * 0.1, w * 0.5, w * 0.8, w * 0.5, w * 1.35, w * 0.52); x.bezierCurveTo(w * 1.9, w * 0.6, len * 0.7, w * 0.54, len + 9, w * 0.6); };
+  x.save(); x.shadowColor = 'rgba(20,8,2,.55)'; x.shadowBlur = 7 * G.dpr; x.shadowOffsetY = 4 * G.dpr; shape(); x.fillStyle = '#deb288'; x.fill(); x.restore();
+  x.save(); shape(); x.clip(); const g = x.createLinearGradient(0, -w * 0.55, 0, w * 0.6); g.addColorStop(0, 'rgba(255,230,192,.6)'); g.addColorStop(0.45, 'rgba(255,220,180,0)'); g.addColorStop(1, 'rgba(120,62,28,.58)'); x.fillStyle = g; x.fillRect(-2, -w, len + 14, w * 2); x.restore();
+  shape(); x.strokeStyle = 'rgba(92,50,26,.9)'; x.lineWidth = 1.3; x.stroke();
+  x.strokeStyle = 'rgba(110,60,32,.6)'; x.lineWidth = 1; for (const [a, k] of [[w * 1.35, 0.3], [w * 1.46, 0.22], [w * 2.95, 0.26], [w * 3.05, 0.18]]) { x.beginPath(); x.moveTo(a, -w * k); x.quadraticCurveTo(a + 3, 0, a, w * k); x.stroke(); }
+  if (q.here) { x.beginPath(); x.ellipse(w * 0.46, -w * 0.03, w * 0.35, w * 0.29, 0, 0, 7); x.fillStyle = '#f0d2b4'; x.fill(); x.strokeStyle = 'rgba(120,70,40,.7)'; x.stroke(); x.beginPath(); x.arc(w * 0.72, -w * 0.03, w * 0.16, 1.9, 4.4); x.stroke(); }
+  // 指の背に、ページ番号の覚え書き
+  x.save(); x.translate(w * (G.portrait && !q.here ? 0.98 : 2.15), 0); x.scale(1, flip); x.rotate(-q.ang); x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = 'rgba(48,36,60,.85)'; x.font = `${w * 0.56}px ${HAND}`; x.fillText(String(q.n), 0, 0); x.restore();
+  if (!G.portrait) { const m = x.createLinearGradient(0, 0, len, 0); m.addColorStop(0.5, 'rgba(0,0,0,1)'); m.addColorStop(1, 'rgba(0,0,0,0)'); x.globalCompositeOperation = 'destination-in'; x.fillStyle = m; x.fillRect(-pad, -w * 2, len + pad * 3, w * 4); }
+  fingerTex.set(key, c); return c;
+}
+function drawFinger(q, alpha = 1) {
+  const c = fingerPicture(q), pad = 12; ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(q.ang); ctx.globalAlpha = alpha; ctx.drawImage(c, -pad, -q.w - pad / 2, q.len + pad * 2, q.w * 2 + pad); ctx.restore();
+}
+function drawFingers(now, top) { // top: いま開いているページの上に乗っている指
+  if (leaf[0] < 1) return;
+  S.fingers.forEach((n, i) => { const q = fingerPose(n, i); if (q.here === top) drawFinger(q); if (top && !q.here && !motion && !G.portrait) { // 紙ごしのふくらみ
+      const s = q.side; ctx.save(); ctx.beginPath(); ctx.rect(s > 0 ? spineX() : spineX() - G.pw, G.py, G.pw, G.ph); ctx.clip(); const g = ctx.createRadialGradient(q.x - s * 10, q.y, 2, q.x - s * 10, q.y, 46); g.addColorStop(0, 'rgba(90,52,20,.30)'); g.addColorStop(0.45, 'rgba(90,52,20,.12)'); g.addColorStop(1, 'rgba(90,52,20,0)'); ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(q.x - s * 4, q.y + 3, 46, 19, 0, 0, 7); ctx.fill(); ctx.restore(); } });
+  if (top) for (const h of ghosts) { const q = Object.assign({}, h.pose), k = smooth(h.t) * 110; if (G.portrait) q.y += k; else q.x += q.side * k; drawFinger(q, 1 - h.t); }
+}
+function hitFinger(x, y) {
+  for (let i = S.fingers.length - 1; i >= 0; i--) { const q = fingerPose(S.fingers[i], i), pad = 7; if (G.portrait) { if (Math.abs(x - q.x) < q.w / 2 + 4 && y > q.y - 4 + (q.here ? 0 : 12)) return q; } else { const d = (x - q.x) * q.side; if (d > -6 && d < q.len && Math.abs(y - q.y) < q.w / 2 + pad) return q; } }
+  return null;
+}
+/* ページの右上の角：つつくと指を挟む */
+const cornerK = () => clamp(G.ss, 0.9, 1.5);
+const cornerBox = () => { const k = cornerK(); return { x: spineX() + G.pw - 62 * k, y: G.py - 4, w: 62 * k + 4, h: 62 * k }; };
+function drawCorner() {
+  const x = spineX() + G.pw, y = G.py, k = cornerK(), s = (hover === 'corner' ? 27 : 21) * k, held = S.fingers.includes(cur); ctx.save();
+  ctx.beginPath(); ctx.moveTo(x - s, y - 0.5); ctx.lineTo(x + 0.5, y - 0.5); ctx.lineTo(x + 0.5, y + s); ctx.closePath(); ctx.fillStyle = '#a88a58'; ctx.fill();
+  ctx.beginPath(); ctx.moveTo(x - s, y); ctx.lineTo(x - s * 0.86, y + s * 0.86); ctx.lineTo(x, y + s); ctx.closePath(); const g = ctx.createLinearGradient(x - s, y + s, x, y); g.addColorStop(0, '#f3e6c8'); g.addColorStop(1, '#c4a673'); ctx.shadowColor = 'rgba(50,26,8,.5)'; ctx.shadowBlur = 5; ctx.shadowOffsetX = -2; ctx.shadowOffsetY = 2; ctx.fillStyle = g; ctx.fill(); ctx.shadowColor = 'transparent'; ctx.strokeStyle = 'rgba(80,50,22,.5)'; ctx.lineWidth = 0.8; ctx.stroke();
+  // 小さな手の線画
+  ctx.globalAlpha = hover === 'corner' ? 0.9 : 0.55; ctx.strokeStyle = PENCIL_COL; ctx.lineWidth = 1.2; ctx.lineJoin = 'round'; ctx.translate(x - 42 * k, y + 25 * k); ctx.rotate(-0.42); ctx.scale(k, k); ctx.beginPath(); ctx.moveTo(-13, -4.6); ctx.lineTo(8, -4.2); ctx.quadraticCurveTo(14, -3.6, 14, 0); ctx.quadraticCurveTo(14, 3.6, 8, 4.2); ctx.lineTo(-13, 4.6); ctx.moveTo(13, -1.8); ctx.quadraticCurveTo(7, -3, 7, 0); ctx.quadraticCurveTo(7, 2.6, 13, 1.8); ctx.moveTo(-2, -2.4); ctx.quadraticCurveTo(-1, 0, -2, 2.4); ctx.moveTo(-5, -2); ctx.quadraticCurveTo(-4, 0, -5, 2); ctx.stroke(); ctx.restore();
+  if (!held && S.run.fingers === 0 && S.laps === 0 && !(G.portrait && scene.kind === 'battle')) { ctx.save(); ctx.globalAlpha = 0.62; pencilText(ctx, '指を挟む', x - 60 * k, y + 24 * k, clamp(G.fs * 0.66, 11, 19), 0, PENCIL_COL, 'right'); ctx.restore(); }
+}
+
+/* ============================================================
+   10. キャラシート（一枚の紙）
+   ============================================================ */
+const sheet = { x: 0, y: 0, rot: 0, mode: 'hide', free: null, w: 300, h: 318, mark: {}, handKey: '', handAt: 0, bump: 0, vx: 0, vy: 0, ready: false };
+const ROW = { skill: 74, hp: 112, luck: 150 };
+const sheetScale = () => sheet.sc || G.ss;
+function sheetPlace(mode) { // それぞれの置き場所
+  const { W, H, pw, ph, py, spx, portrait, ss } = G, fight = scene.kind === 'battle';
+  const tight = portrait && ph < 620; sheet.rows = tight ? 2 : 3; sheet.h = fight ? (tight ? 236 : 278) : 306; let sc = portrait ? ss : ss * 1.02;
+  if (mode === 'hide') return { x: W + 40, y: H + 30, r: 0.2, sc };
+  if (mode === 'peek') return portrait ? { x: W - 112 * ss, y: H - Math.min(G.zone - 6, 88 * ss), r: -0.035, sc } : { x: Math.max(spx + pw + 40 * ss, W - 178 * ss), y: H - 104 * ss, r: -0.05, sc };
+  if (mode === 'cover') { // 「勝ったなら」の頭だけを残して、選択肢の上に乗る
+    const L = layouts[cur], x = spx + L.x0 + G.fs * 1.3 + G.fs * 3.35; if (portrait) sc = Math.min(sc, (W - x - 3) / sheet.w, ph * (tight ? 0.44 : 0.5) / 278); else sc = Math.min(sc * 1.08, ph * 0.52 / sheet.h);
+    return { x, y: py + ph - sheet.h * sc + (portrait ? 4 : 12), r: portrait ? 0 : 0.012, sc };
+  }
+  return portrait ? { x: W - sheet.w * sc - 8, y: H - sheet.h * sc - 8, r: 0, sc } : { x: W - sheet.w * sc - 18, y: H - sheet.h * sc - 14, r: 0.01, sc };
+}
+function bumpSheet() { sheet.bump = performance.now(); }
+function sheetGoal() { const g = sheetPlace(sheet.mode === 'free' ? (scene.kind === 'battle' ? 'cover' : 'out') : sheet.mode); if (sheet.mode === 'free' && sheet.free) { g.x = sheet.free.x; g.y = sheet.free.y; } return g; }
+function updateSheet(now, dt) {
+  if (pointer && pointer.kind === 'sheet' && pointer.moved) return true;
+  const g = sheetGoal(), k = 1 - Math.exp(-dt * T.paperFollow); let { x, y } = g; const b = (now - sheet.bump) / 1500;
+  if (sheet.bump && b < 1 && sheet.mode === 'peek') { y -= Math.sin(b * Math.PI) * 74 * G.ss; } // 書き込みがあったら、ひょいと顔を出す
+  if (sheet.nudge) { const u = (now - sheet.nudge) / 620; if (u < 1) x += Math.sin(u * Math.PI) * 16; else sheet.nudge = 0; }
+  if (!sheet.ready) { sheet.x = x; sheet.y = y; sheet.rot = g.r; sheet.sc = g.sc; sheet.ready = true; }
+  sheet.x += (x - sheet.x) * k; sheet.y += (y - sheet.y) * k; sheet.rot += (g.r - sheet.rot) * k; sheet.sc += (g.sc - sheet.sc) * k;
+  const busy = Object.values(sheet.mark).some(t => now - t < 700);
+  return Math.abs(x - sheet.x) + Math.abs(y - sheet.y) > 0.3 || (sheet.bump && b < 1) || !!sheet.nudge || busy;
+}
+function toSheet(x, y) { const c = Math.cos(-sheet.rot), s = Math.sin(-sheet.rot), dx = x - sheet.x, dy = y - sheet.y; return [(dx * c - dy * s) / sheet.sc, (dx * s + dy * c) / sheet.sc]; }
+function hitSheet(x, y) {
+  if (sheet.mode === 'hide') return null; const [u, v] = toSheet(x, y); if (u < -6 || v < -6 || u > sheet.w + 6 || v > sheet.h + 6) return null;
+  if (sheet.mode !== 'peek') {
+    for (const k in ROW) if (Math.abs(v - (ROW[k] - 6)) < 19) { if (u > 212 && u < 251) return { part: 'eraser', k }; if (u >= 251) return { part: 'pencil', k }; }
+    if (scene.kind === 'battle' && scene.undoAt && Math.abs(v - scene.undoAt) < 16 && u > 262) return { part: 'undo' };
+  }
+  return { part: 'paper' };
+}
+function drawPencil(x, y, s, a) { ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.scale(s, s); ctx.lineWidth = 0.8; ctx.strokeStyle = 'rgba(60,34,14,.8)'; ctx.fillStyle = '#c98a3a'; ctx.beginPath(); ctx.rect(7, -3, 22, 6); ctx.fill(); ctx.stroke(); ctx.fillStyle = 'rgba(255,230,170,.45)'; ctx.fillRect(7, -2.4, 22, 1.8); ctx.fillStyle = '#ecd2a2'; ctx.beginPath(); ctx.moveTo(7, -3); ctx.lineTo(0, 0); ctx.lineTo(7, 3); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#3a3532'; ctx.beginPath(); ctx.moveTo(2.6, -1.2); ctx.lineTo(0, 0); ctx.lineTo(2.6, 1.2); ctx.fill(); ctx.fillStyle = '#9a4a36'; ctx.fillRect(27, -3, 4, 6); ctx.restore(); }
+function drawEraser(x, y, s, a) { ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.scale(s, s); ctx.lineWidth = 0.8; ctx.strokeStyle = 'rgba(60,34,14,.7)'; roundRect(ctx, -10, -5.5, 20, 11, 2.5); ctx.fillStyle = '#efe6da'; ctx.fill(); ctx.stroke(); ctx.fillStyle = '#6f7f86'; ctx.fillRect(-3, -5.5, 13, 11); ctx.strokeRect(-3, -5.5, 13, 11); ctx.fillStyle = 'rgba(90,80,70,.35)'; ctx.fillRect(-10, 2, 5, 3); ctx.restore(); }
+function strike(x, y, w, seed) { const r = rng(seed); ctx.strokeStyle = PENCIL_COL; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(x - 4, y + 2 + r() * 2); ctx.quadraticCurveTo(x + w / 2, y - 2 + r() * 3, x + w + 5, y - 3 - r() * 2); ctx.stroke(); }
+/* 鉛筆書きの数字。古い数字には線が引かれ、右へ書き足される */
+function pencilNumbers(hist, v, x, y, fs, keep, mark, now) {
+  const old = hist.slice(-keep); let px = x; ctx.fillStyle = PENCIL_COL; ctx.font = `${fs * 0.84}px ${HAND}`; ctx.textAlign = 'left';
+  old.forEach((o, i) => { ctx.globalAlpha = 0.62; const w = ctx.measureText(o).width; ctx.fillText(o, px, y); ctx.globalAlpha = 0.6; strike(px, y - fs * 0.27, w, o * 7 + i + hist.length); px += w + 8; });
+  const u = mark ? clamp((now - mark) / 420, 0, 1) : 1; ctx.globalAlpha = 0.92; ctx.font = `${fs}px ${HAND}`; const w = ctx.measureText(v).width; ctx.save(); ctx.beginPath(); ctx.rect(px - 2, y - fs * 1.2, (w + 6) * u, fs * 1.7); ctx.clip(); ctx.fillText(v, px, y); ctx.restore(); if (u < 1) drawPencil(px + w * u, y - fs * 0.2 + Math.sin(u * 18) * 4, 0.95, -0.7); ctx.globalAlpha = 1; return px + w;
+}
+function paperPiece(w, h, seed, tone, torn) { // 紙きれの形
+  const r = rng(seed); ctx.beginPath(); ctx.moveTo(0, 0); if (torn) { ctx.lineTo(w, r() * 3); for (let y = 8; y < h; y += 8) ctx.lineTo(w - r() * 5, y); for (let x = w; x > 0; x -= 9) ctx.lineTo(x, h - r() * 6); } else { ctx.lineTo(w, 0); ctx.lineTo(w, h); ctx.lineTo(0, h); } ctx.closePath();
+  ctx.save(); ctx.shadowColor = 'rgba(24,10,2,.55)'; ctx.shadowBlur = 16 * G.dpr; ctx.shadowOffsetY = 5 * G.dpr; ctx.fillStyle = tone; ctx.fill(); ctx.restore(); ctx.save(); ctx.clip(); ctx.fillStyle = grainFill(); ctx.fillRect(0, 0, w, h); ctx.restore(); ctx.strokeStyle = 'rgba(100,66,30,.45)'; ctx.lineWidth = 0.8; ctx.stroke();
+}
+let grainPat = null; const grainFill = () => grainPat || (grainPat = ctx.createPattern(grain, 'repeat'));
+function drawSheet(now) {
+  if (sheet.mode === 'hide' && sheet.x > G.W) return; const w = sheet.w, h = sheet.h, st = S.sheet.st, fight = scene.kind === 'battle';
+  ctx.save(); ctx.translate(sheet.x, sheet.y); ctx.rotate(sheet.rot); ctx.scale(sheet.sc, sheet.sc); paperPiece(w, h, 2, '#f1e8d2');
+  ctx.strokeStyle = 'rgba(120,84,46,.5)'; ctx.lineWidth = 1; ctx.strokeRect(6.5, 6.5, w - 13, h - 13);
+  ctx.fillStyle = INK; ctx.textAlign = 'left'; ctx.globalAlpha = 0.75; ctx.font = `12px ${MINCHO}`; ctx.fillText('名前', 18, 31); ctx.globalAlpha = 1; pencilText(ctx, owner, 54, 33, owner.length > 7 ? 16 : 19);
+  ctx.strokeStyle = 'rgba(90,58,28,.45)'; ctx.beginPath(); ctx.moveTo(50, 39); ctx.lineTo(w - 18, 39); ctx.stroke();
+  for (const k in ROW) {
+    const y = ROW[k]; ctx.fillStyle = INK; ctx.globalAlpha = 0.85; ctx.font = `15px ${MINCHO}`; ctx.fillText(STAT_NAMES[k], 18, y); ctx.globalAlpha = 0.3; ctx.beginPath(); ctx.moveTo(18, y + 10); ctx.lineTo(w - 18, y + 10); ctx.stroke(); ctx.globalAlpha = 1;
+    if (S.sheet.st[k].hist.length) { ctx.fillStyle = 'rgba(120,110,100,.10)'; ctx.beginPath(); ctx.ellipse(112, y - 6, 30, 9, -0.1, 0, 7); ctx.fill(); } // 消し跡
+    pencilNumbers(st[k].hist, st[k].v, 82, y + 1, 23, 4, sheet.mark[k], now); drawEraser(231, y - 6, 1, -0.35); drawPencil(262, y + 1, 0.8, -0.75);
+  }
+  if (!fight) {
+    ctx.fillStyle = INK; ctx.globalAlpha = 0.85; ctx.font = `15px ${MINCHO}`; ctx.fillText('持ち物', 18, 190); ctx.globalAlpha = 1; for (let i = 0; i < 4; i++) { ctx.strokeStyle = 'rgba(90,58,28,.28)'; ctx.beginPath(); ctx.moveTo(26, 217 + i * 23); ctx.lineTo(w - 24, 217 + i * 23); ctx.stroke(); } S.sheet.items.forEach((s, i) => pencilText(ctx, s, 34, 212 + i * 23, 17, -0.01));
+  } else drawLog(now);
+  ctx.restore();
+}
+/* シートの下半分：たたかいの覚え */
+function drawLog(now) {
+  const b = battleOf(scene.id), w = sheet.w, y0 = 200, step = 22, wr = scene.phase === 'write' ? scene.write : null, all = b.rounds.slice(); if (wr && !wr.done) all.push(wr.r);
+  ctx.fillStyle = INK; ctx.globalAlpha = 0.7; ctx.font = `12px ${MINCHO}`; ctx.fillText('たたかいの覚え', 18, 180); ctx.globalAlpha = 1; for (let i = 0; i < sheet.rows; i++) { ctx.strokeStyle = 'rgba(90,58,28,.25)'; ctx.beginPath(); ctx.moveTo(18, y0 + 5 + i * step); ctx.lineTo(w - 18, y0 + 5 + i * step); ctx.stroke(); }
+  scene.undoAt = 0; const show = all.slice(-sheet.rows), base = all.length - show.length;
+  show.forEach((r, i) => {
+    const y = y0 + i * step, last = i === show.length - 1, u = last && wr ? clamp((wr.u - 0.55) / 0.35, 0, 1) : 1, s = `${base + i + 1}. ${r.a} 対 ${r.b}　${r.res > 0 ? foeName() + 'の体力 −2' : r.res < 0 ? 'あなたの体力 −2' : '引き分け'}`;
+    ctx.save(); ctx.beginPath(); ctx.rect(14, y - 16, (w - 60) * u, 24); ctx.clip(); pencilText(ctx, s, 20, y, 15); ctx.restore(); if (u > 0 && u < 1) drawPencil(16 + (w - 60) * u * 0.85, y - 4 + Math.sin(u * 40) * 3, 0.95, -0.7);
+    if (last && u >= 1 && !(wr && wr.u < 0.95)) { drawEraser(w - 24, y - 5, 1, 0.3); scene.undoAt = y - 5; }
+  });
+  if (!all.length) { ctx.globalAlpha = 0.55; pencilText(ctx, 'ダイスを、つまんで投げる', 20, y0, 14); ctx.globalAlpha = 1; }
+}
+const foeName = () => scene.id === 'battle' ? '番人' : '獣';
+
+/* ============================================================
+   11. 戦闘と判定の道具（敵のメモ、ダイス）
+   ============================================================ */
+let scene = { kind: null, id: null, dice: [], phase: 'rest', t0: 0 };
+function enterScene(n) {
+  const it = n >= 1 && n <= LAST ? itemAt(n) : null, id = n >= 1 && n <= LAST ? idAt(n) : null, now = performance.now();
+  scene = { kind: it && it.fight ? 'battle' : it && it.check ? 'check' : null, id, dice: [], phase: 'rest', t0: now, write: null };
+  sheet.mode = n === 0 ? 'hide' : scene.kind === 'battle' ? 'cover' : 'peek'; sheet.free = null;
+  if (scene.kind === 'battle') {
+    const b = battleOf(id); if (!b.rounds.length) b.hp0 = S.sheet.st.hp.v;
+  }
+  if (scene.kind) { const m = scene.kind === 'battle' ? 4 : 2; for (let i = 0; i < m; i++) { const v = d6(), s = diceSlot(i, m); scene.dice.push({ foe: i > 1, v, x: s.x, y: s.y, z: 0, R: faceUp(v, (Math.random() - 0.5) * 1.1), in: 0 }); } }
+}
+function leaveScene() {
+  if (scene.phase === 'write') finishWrite();
+  scene = { kind: null, id: null, dice: [], phase: 'rest', t0: 0 }; sheet.free = null; if (cur > 0) sheet.mode = 'peek'; hover = null;
+}
+function layoutScene() { sheet.ready = false; scene.dice.forEach((d, i) => { if (scene.phase === 'rest' || scene.phase === 'write') Object.assign(d, diceSlot(i, scene.dice.length)); }); }
+function diceZone() {
+  const { spx, py, pw, ph, portrait } = G;
+  if (!portrait) return { x: spx - pw + pw * 0.135, y: py + ph * 0.62, w: pw * 0.72, h: ph * 0.265 };
+  const L = layouts[cur] || layouts[pages.num.battle], d = L.dice || { x: 20, y: ph * 0.5, w: pw - 40, h: 100 }; let y = py + d.y, h = d.h;
+  if (scene.kind === 'battle') { const g = sheetPlace('cover'); h = Math.max(86, g.y - y - 4); if (y + h > g.y) y = Math.max(py + ph * 0.3, g.y - h - 6); }
+  return { x: spx + d.x, y, w: d.w, h: Math.min(h, 190) };
+}
+const dieSize = () => clamp(G.fs * (sheet.rows === 2 ? 0.86 : 0.98), 13.5, 30);
+function diceSlot(i, m) { const z = diceZone(), t = m === 4 ? [0.13, 0.35, 0.65, 0.87][i] : [0.36, 0.64][i]; return { x: z.x + z.w * t, y: z.y + (z.h - 34) * ((z.h > 104 ? 0.42 : 0.56) + (i % 2) * 0.16) }; }
+/* 3×3の回転行列 */
+const mul = (a, b) => { const r = new Array(9); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) r[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]; return r; };
+const rotX = a => { const c = Math.cos(a), s = Math.sin(a); return [1, 0, 0, 0, c, -s, 0, s, c]; }, rotY = a => { const c = Math.cos(a), s = Math.sin(a); return [c, 0, s, 0, 1, 0, -s, 0, c]; }, rotZ = a => { const c = Math.cos(a), s = Math.sin(a); return [c, -s, 0, s, c, 0, 0, 0, 1]; };
+const rotAx = (x, y, z, a) => { const c = Math.cos(a), s = Math.sin(a), t = 1 - c; return [t * x * x + c, t * x * y - s * z, t * x * z + s * y, t * x * y + s * z, t * y * y + c, t * y * z - s * x, t * x * z - s * y, t * y * z + s * x, t * z * z + c]; };
+const FACES = { 1: [0, 0, 1], 6: [0, 0, -1], 2: [0, -1, 0], 5: [0, 1, 0], 3: [1, 0, 0], 4: [-1, 0, 0] }, FACE_UP = { 1: rotX(0), 6: rotX(Math.PI), 2: rotX(-Math.PI / 2), 5: rotX(Math.PI / 2), 3: rotY(-Math.PI / 2), 4: rotY(Math.PI / 2) };
+const PIPS = { 1: [[0, 0]], 2: [[-1, -1], [1, 1]], 3: [[-1, -1], [0, 0], [1, 1]], 4: [[-1, -1], [1, -1], [-1, 1], [1, 1]], 5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]], 6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]] };
+const faceUp = (v, yaw) => mul(rotZ(yaw), FACE_UP[v]), CAM = rotX(0.46);
+function drawDie(d) {
+  const s = dieSize() * (d.scale || 1), R = mul(CAM, d.R), y = d.y - d.z * 0.8; ctx.save();
+  ctx.fillStyle = `rgba(28,12,2,${0.42 / (1 + d.z / 34)})`; ctx.beginPath(); ctx.ellipse(d.x + 4 + d.z * 0.35, d.y + s * 0.55 + d.z * 0.12, s * 1.28 + d.z * 0.12, s * 0.95 + d.z * 0.08, 0.1, 0, 7); ctx.filter = 'none'; ctx.fill();
+  const base = d.foe ? [92, 34, 26] : [240, 228, 200], pip = d.foe ? '#f0d9ae' : '#3a2417', list = [];
+  for (const k in FACES) { const f = FACES[k], n = [0, 1, 2].map(i => R[i * 3] * f[0] + R[i * 3 + 1] * f[1] + R[i * 3 + 2] * f[2]); if (n[2] > 0.02) list.push([+k, f, n]); }
+  list.sort((a, b) => a[2][2] - b[2][2]);
+  for (const [k, f, n] of list) {
+    const u0 = f[0] ? [0, 1, 0] : [1, 0, 0], v0 = [f[1] * u0[2] - f[2] * u0[1], f[2] * u0[0] - f[0] * u0[2], f[0] * u0[1] - f[1] * u0[0]], ap = v => [R[0] * v[0] + R[1] * v[1] + R[2] * v[2], R[3] * v[0] + R[4] * v[1] + R[5] * v[2]], u = ap(u0), v = ap(v0), lum = clamp(0.62 + 0.42 * (n[2] * 0.75 - n[1] * 0.42 - n[0] * 0.3), 0.4, 1.06);
+    ctx.save(); ctx.transform(u[0] * s, u[1] * s, v[0] * s, v[1] * s, d.x + n[0] * s, y + n[1] * s); roundRect(ctx, -1, -1, 2, 2, 0.24); ctx.fillStyle = `rgb(${base.map(c => Math.min(255, c * lum) | 0)})`; ctx.fill(); ctx.lineWidth = 0.07; ctx.strokeStyle = d.foe ? 'rgba(30,8,4,.7)' : 'rgba(110,76,40,.75)'; ctx.stroke();
+    ctx.fillStyle = k === 1 && !d.foe ? '#9c3524' : pip; for (const [a, b] of PIPS[k]) { ctx.beginPath(); ctx.arc(a * 0.5, b * 0.5, k === 1 ? 0.27 : 0.18, 0, 7); ctx.fill(); } ctx.restore();
+  }
+  ctx.restore();
+}
+function hitDice(x, y) { if (!scene.kind) return false; const s = dieSize() * 1.9; return scene.dice.some(d => Math.hypot(x - d.x, y - d.y) < Math.max(s, 27)); }
+/* つまむ */
+function holdDice(again) {
+  const run = S.run;
+  if (scene.phase === 'write') { const w = scene.write; if (scene.kind === 'battle' && w.done) eraseRound(scene.id); if (!w.idle) run.rerolls++; } else if (scene.phase === 'roll') { if (!scene.idle) run.rerolls++; } else if (scene.kind === 'check' && scene.result) run.rerolls++;
+  scene.write = null; scene.result = null; scene.phase = 'held'; scene.dice.forEach(d => { d.sp = [Math.random() * 7 + 5, Math.random() * 7 + 5]; }); kick();
+}
+/* 投げる：止まる場所と出目を先に決め、壁で跳ね返る道のりをそこへ合わせる */
+function throwDice(vx, vy) {
+  const z = diceZone(), m = scene.dice.length, sp = Math.hypot(vx, vy), now = performance.now(); if (sp < 120) { const a = -0.4 + Math.random() * 0.8 + (Math.random() < 0.5 ? Math.PI : 0); vx = Math.cos(a) * 700; vy = Math.sin(a) * 420; }
+  const dir = Math.atan2(vy, vx), want = clamp(Math.hypot(vx, vy) * 0.55, T.diceFar * 0.6, T.diceFar * 1.5); S.run.rolls++;
+  scene.phase = 'roll'; scene.idle = scene.kind === 'battle' && roundOver();
+  scene.dice.forEach((d, i) => {
+    const e = diceSlot(i, m); e.x += (Math.random() - 0.5) * z.w * 0.07; e.y += (Math.random() - 0.5) * (z.h - 34) * 0.2; d.v = d6();
+    const sx = clamp(d.x, z.x, z.x + z.w), sy = clamp(d.y, z.y, z.y + z.h); let best = null;
+    for (let kx = -3; kx <= 3; kx++) for (let ky = -3; ky <= 3; ky++) { const X = z.x + kx * z.w + (kx % 2 ? z.w - (e.x - z.x) : e.x - z.x), Y = z.y + ky * z.h + (ky % 2 ? z.h - (e.y - z.y) : e.y - z.y), dx = X - sx, dy = Y - sy, L = Math.hypot(dx, dy); let da = Math.abs(Math.atan2(dy, dx) - dir); if (da > Math.PI) da = Math.PI * 2 - da; const cost = da * 1.6 + Math.abs(L - want) / want * 1.3; if (!best || cost < best.cost) best = { cost, dx, dy, L }; }
+    d.path = { sx, sy, ox: d.x - sx, oy: d.y - sy, dx: best.dx, dy: best.dy, t0: now, T: (T.diceTime + (i / m) * T.diceSpread + Math.random() * 0.08) * 1000, hop: T.diceHop * (0.8 + Math.random() * 0.4), hops: 3.5, ax: [-best.dy / best.L, best.dx / best.L], spin: Math.round(best.L / (dieSize() * 2.1)) * 0.95, Rf: faceUp(d.v, (Math.random() - 0.5) * 1.2), z, z0: d.z };
+  }); kick();
+}
+const roundOver = () => { const b = battleOf(scene.id), l = b.rounds[b.rounds.length - 1]; return b.hp <= 0 || (S.sheet.st.hp.v <= 0 && !!l && l.res < 0); };
+const fold = (v, a, w) => { let t = ((v - a) % (2 * w) + 2 * w) % (2 * w); return a + (t > w ? 2 * w - t : t); };
+function updateDice(now, dt) {
+  if (!scene.kind) return false; let act = false;
+  if (scene.phase === 'held' && pointer) {
+    act = true; scene.dice.forEach((d, i) => { const a = i / scene.dice.length * 6.28 + now / 260, r = scene.dice.length > 2 ? 23 : 17, k = 1 - Math.exp(-dt * 20); d.x += (pointer.x + Math.cos(a) * r - d.x) * k; d.y += (pointer.y - 6 + Math.sin(a) * r * 0.7 - d.y) * k; d.z += (34 - d.z) * k; d.R = mul(rotAx(0.8, 0.6, 0, dt * d.sp[0]), mul(rotZ(dt * d.sp[1] * 0.5), d.R)); });
+  } else if (scene.phase === 'roll') {
+    act = true; let done = true;
+    for (const d of scene.dice) { const q = d.path, u = clamp((now - q.t0) / q.T, 0, 1), e = 1 - Math.pow(1 - u, T.diceEase), rem = 1 - e, off = Math.max(0, 1 - u * 7); d.x = fold(q.sx + q.dx * e, q.z.x, q.z.w) + q.ox * off; d.y = fold(q.sy + q.dy * e, q.z.y, q.z.h) + q.oy * off; d.z = Math.abs(Math.cos(Math.pow(u, 0.72) * Math.PI * q.hops)) * q.hop * Math.pow(rem, 1.15); if (u > 0.93) d.z *= (1 - u) / 0.07; d.R = mul(rotAx(q.ax[0], q.ax[1], 0, -rem * q.spin * Math.PI * 0.5), q.Rf); if (u < 1) done = false; else d.R = q.Rf; }
+    if (done) diceRest(now);
+  } else if (scene.phase === 'write') {
+    const w = scene.write; w.u = clamp((now - w.t0) / (T.writeTime * 1000), 0, 1); act = true; if (w.u > 0.72 && !w.done) commitWrite(); if (w.u >= 1) finishWrite();
+  }
+  return act || now - scene.t0 < 700;
+}
+function diceRest(now) {
+  const v = scene.dice.map(d => d.v);
+  if (scene.kind === 'battle') { if (scene.idle) { scene.phase = 'rest'; return; } scene.write = { t0: now, u: 0, r: makeRound(scene.id, v), done: false }; }
+  else scene.write = { t0: now, u: 0, r: { d: v, sum: v[0] + v[1] }, done: false };
+  scene.phase = 'write';
+}
+function commitWrite() {
+  const w = scene.write; if (!w || w.done) return; w.done = true;
+  if (scene.kind === 'battle') { const b = battleOf(scene.id), f = ITEMS[scene.id].fight.id; if (!b.rounds.length && !b.met) { b.met = true; S.run.fights[f] = (S.run.fights[f] || 0) + 1; } commitRound(scene.id, w.r); }
+  else { const c = ITEMS[scene.id].check, st = S.sheet.st[c.stat], old = S.run.checks[scene.id]; const lim = old ? old.lim : st.v; if (c.cost && !old) setStat(c.stat, st.v - c.cost), bumpSheet(); w.r.lim = lim; w.r.ok = w.r.sum <= lim; S.run.checks[scene.id] = { lim, sum: w.r.sum }; }
+  save();
+}
+function finishWrite() { if (!scene.write) return; commitWrite(); scene.write.u = 1; scene.result = scene.write.r; scene.write = null; scene.phase = 'rest'; if (scene.kind === 'battle' && roundOver()) sheet.nudge = performance.now(); kick(); }
+/* ダイスの下に、計算の内訳を鉛筆で書く */
+function drawSums(now) {
+  const w = scene.write, r = w ? w.r : scene.result, z = diceZone(); if (!r) { if (scene.phase === 'rest') { ctx.save(); ctx.globalAlpha = 0.55; pencilText(ctx, 'つまんで、投げる', z.x + z.w / 2, z.y + z.h - 7, clamp(G.fs * 0.74, 12, 22), 0, PENCIL_COL, 'center'); ctx.restore(); } return; }
+  const u = w ? w.u : 1, fs = clamp(G.fs * 0.86, 13, 27), y = z.y + z.h - 6;
+  const part = (s, x, a, b, size = fs, align = 'center') => { const k = clamp((u - a) / (b - a), 0, 1); if (k <= 0) return; ctx.font = `${size}px ${HAND}`; const tw = ctx.measureText(s).width, x0 = align === 'center' ? x - tw / 2 : x; ctx.save(); ctx.beginPath(); ctx.rect(x0 - 3, y - size * 2.6, (tw + 8) * k, size * 4); ctx.clip(); pencilText(ctx, s, x0, y, size); ctx.restore(); if (k < 1) drawPencil(x0 + tw * k, y - size * 0.3 + Math.sin(k * 30) * 4, 1.15, -0.75); };
+  if (scene.kind === 'battle') {
+    const f = ITEMS[scene.id].fight; part(`${r.d[0]}+${r.d[1]}+技${r.sk}=${r.a}`, z.x + z.w * 0.23, 0, 0.3); part(`${r.d[2]}+${r.d[3]}+技${f.skill}=${r.b}`, z.x + z.w * 0.77, 0.25, 0.52); part(r.res > 0 ? '＞' : r.res < 0 ? '＜' : '＝', z.x + z.w * 0.5, 0.48, 0.58, fs * 1.25);
+    if (z.h > 104) { ctx.save(); ctx.globalAlpha = 0.6 * clamp(u * 6, 0, 1); const yy = z.y + 6; pencilText(ctx, 'あなた', z.x + z.w * 0.23, yy, fs * 0.8, 0, PENCIL_COL, 'center'); pencilText(ctx, foeName(), z.x + z.w * 0.77, yy, fs * 0.8, 0, PENCIL_COL, 'center'); ctx.restore(); }
+  } else {
+    const c = ITEMS[scene.id].check, lim = r.lim === undefined ? (S.run.checks[scene.id] ? S.run.checks[scene.id].lim : S.sheet.st[c.stat].v) : r.lim, ok = r.sum <= lim; part(`${r.d[0]}+${r.d[1]}=${r.sum}　${ok ? '≦' : '＞'}　${STAT_NAMES[c.stat]} ${lim}`, z.x + z.w / 2, 0, 0.62, fs * 1.08);
+    if (u > 0.72) { const ch = layouts[cur].choices[ok ? 0 : 1], k = clamp((u - 0.72) / 0.28, 0, 1), x = spineX() + ch.x + G.fs * 0.45, yy = G.py + ch.ls[0].y - G.fs * 0.36, R = G.fs * 0.82; ctx.save(); ctx.strokeStyle = PENCIL_COL; ctx.globalAlpha = 0.8; ctx.lineWidth = 1.7; ctx.beginPath(); for (let i = 0; i <= 40 * k; i++) { const a = -1.2 + i / 40 * 6.9, q = R * (1 + i * 0.004); i ? ctx.lineTo(x + Math.cos(a) * q, yy + Math.sin(a) * q * 0.9) : ctx.moveTo(x + Math.cos(a) * q, yy + Math.sin(a) * q * 0.9); } ctx.stroke(); ctx.restore(); }
+  }
+}
+/* 敵のメモの切れ端 */
+function drawSlip(id, x, y, s, rot, now, small) {
+  const f = ITEMS[id].fight, b = battleOf(id), w = 172, h = small ? 104 : 98; ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.scale(s, s); paperPiece(w, h, id.length * 13, '#e8dcc0', true);
+  ctx.fillStyle = 'rgba(80,70,60,.12)'; ctx.fillRect(w * 0.3, -7, 44, 15); pencilText(ctx, small ? f.real : f.name, 14, 28, 18); ctx.strokeStyle = PENCIL_COL; ctx.globalAlpha = 0.4; ctx.beginPath(); ctx.moveTo(12, 35); ctx.lineTo(w - 22, 33.5); ctx.stroke(); ctx.globalAlpha = 1;
+  pencilText(ctx, `技術点　${f.skill}`, 14, 57, 15); pencilText(ctx, '体力', 14, 83, 15); pencilNumbers(b.hist, b.hp, 54, 84, 20, 3, 0, now);
+  if (b.hp <= 0) { ctx.strokeStyle = RED; ctx.globalAlpha = 0.6; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(10, 24); ctx.quadraticCurveTo(w * 0.35, 17, w * 0.66, 22); ctx.stroke(); ctx.globalAlpha = 0.85; pencilText(ctx, id === 'battle' ? '座った' : 'ごろん', w - 62, 64, 15, -0.12, RED); } else if (small) { ctx.globalAlpha = 0.8; pencilText(ctx, b.done ? '勝ち' : '', w - 48, 62, 15, -0.12, RED); }
+  ctx.restore();
+}
+const slipIds = () => Object.keys(S.run.battles).filter(k => S.run.battles[k].done || S.run.battles[k].rounds.length);
+function tabs() { // 本に挟まって残っている切れ端
+  if (leaf[0] < 1 || motion || cur === INSIDE) return; slipIds().forEach((id, k) => { const n = pages.num[id]; if (n === cur) return; const x = spineX() + (G.portrait ? G.pw * (0.56 + k * 0.1) : (n > cur ? G.pw * (0.42 + k * 0.12) : -G.pw * (0.62 + k * 0.12))); ctx.save(); ctx.translate(x, G.py - 13); ctx.rotate(0.05 - k * 0.09); ctx.fillStyle = '#e4d6b6'; ctx.fillRect(0, 0, 30, 24); ctx.strokeStyle = 'rgba(80,50,24,.5)'; ctx.lineWidth = 0.8; ctx.strokeRect(0, 0, 30, 24); ctx.fillStyle = PENCIL_COL; ctx.globalAlpha = 0.5; ctx.fillRect(5, 6, 16, 1.2); ctx.restore(); });
+}
+
+/* ============================================================
+   12. しおり（触りかたの覚え書き）と、裏表紙の内側
+   ============================================================ */
+const help = { t: 0, open: false, w: 300, h: 300 };
+const tabK = () => G.portrait ? 1 : clamp(G.ss, 0.9, 1.4);
+const helpTab = () => ({ x: G.portrait ? G.spx + G.pw * 0.07 : G.spx - G.pw * 0.34, y: G.py - 30 * tabK(), w: 62 * tabK(), h: 34 * tabK() });
+function helpPose() {
+  const s = G.portrait ? Math.min(1.08, (G.pw - 20) / help.w) : clamp(G.ss * 1.02, 0.6, 1.35), t = smooth(help.t), b = helpTab();
+  const X = G.portrait ? G.spx + (G.pw - help.w * s) / 2 : G.spx - G.pw / 2 - help.w * s / 2, Y = G.portrait ? G.py + G.ph - help.h * s - 16 : G.py + (G.ph - help.h * s) / 2;
+  return { x: lerp(b.x, X, t), y: lerp(b.y, Y, t), s: lerp(s * 0.2, s, t), rot: lerp(0, -0.02, t) };
+}
+const HELP_ROWS = [['flip', '紙を横へ引く', '一枚めくる'], ['stack', null, 'ぱらぱらめくる'], ['finger', '右上の角をつつく', '指を挟む。指をつつけば戻る'], ['sheet', '右下の紙', '引き出す、ずらす、書き直す'], ['dice', 'ダイス', 'つまんで、投げる']];
+function drawHelp() {
+  if (cur === 0 && !motion || leaf[0] < 1) return; const b = helpTab();
+  if (help.t < 0.02) return;
+  const p = helpPose(); ctx.save(); ctx.globalAlpha = clamp(help.t * 3, 0, 1); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.scale(p.s, p.s); paperPiece(help.w, help.h, 6, '#e3cfa2'); ctx.strokeStyle = 'rgba(138,51,36,.55)'; ctx.lineWidth = 1.4; ctx.strokeRect(8, 8, help.w - 16, help.h - 16);
+  ctx.fillStyle = INK; ctx.textAlign = 'center'; ctx.font = `17px ${MINCHO}`; ctx.fillText('この本の触りかた', help.w / 2, 38); ctx.textAlign = 'left';
+  HELP_ROWS.forEach(([ic, a, c], i) => {
+    const y = 70 + i * 40; ctx.save(); ctx.translate(36, y - 2); ctx.strokeStyle = INK; ctx.lineWidth = 1.2; ctx.lineJoin = 'round'; ctx.beginPath();
+    if (ic === 'flip') { ctx.rect(-14, -11, 28, 22); ctx.moveTo(0, -11); ctx.lineTo(0, 11); ctx.moveTo(0, -11); ctx.quadraticCurveTo(10, -19, 11, -8); ctx.lineTo(9, 13); ctx.quadraticCurveTo(6, 6, 0, 11); }
+    if (ic === 'stack') { for (let k = 0; k < 5; k++) { ctx.moveTo(-14, -7 + k * 4); ctx.lineTo(14, -7 + k * 4); } ctx.moveTo(-6, 15); ctx.lineTo(8, 15); ctx.lineTo(4, 12); ctx.moveTo(8, 15); ctx.lineTo(4, 18); }
+    if (ic === 'finger') { ctx.rect(-14, -11, 20, 22); ctx.moveTo(16, -4); ctx.lineTo(4, -4); ctx.quadraticCurveTo(-2, 0, 4, 4); ctx.lineTo(16, 4); }
+    if (ic === 'sheet') { ctx.rect(-10, -12, 22, 25); for (let k = 0; k < 3; k++) { ctx.moveTo(-6, -5 + k * 6); ctx.lineTo(7, -5 + k * 6); } }
+    if (ic === 'dice') { ctx.rect(-9, -9, 19, 19); } ctx.stroke(); if (ic === 'dice') { ctx.fillStyle = INK; for (const [u, v] of PIPS[5]) { ctx.beginPath(); ctx.arc(0.5 + u * 5, 0.5 + v * 5, 1.5, 0, 7); ctx.fill(); } } ctx.restore();
+    ctx.fillStyle = INK; ctx.globalAlpha *= 0.95; ctx.font = `14px ${MINCHO}`; ctx.fillText(a || (G.portrait ? '下の厚みを横へ引く' : '左右の端の厚みを引く'), 64, y - 4); ctx.font = `12.5px ${MINCHO}`; ctx.fillStyle = RED; ctx.fillText(c, 72, y + 13);
+  });
+  ctx.fillStyle = INK; ctx.textAlign = 'center'; ctx.font = `12.5px ${MINCHO}`; ctx.fillText('読みかたに、決まりはありません。', help.w / 2, 278); ctx.restore();
+}
+function drawHelpTab() { if (leaf[0] < 1 || help.t > 0.5) return; const b = helpTab(), up = hover === 'help' ? 4 : 0; ctx.save(); ctx.translate(b.x, b.y - up); ctx.shadowColor = 'rgba(0,0,0,.4)'; ctx.shadowBlur = 5; ctx.fillStyle = '#dcc592'; ctx.fillRect(0, 0, b.w, b.h + 10); ctx.shadowColor = 'transparent'; ctx.strokeStyle = 'rgba(138,51,36,.6)'; ctx.strokeRect(3, 3, b.w - 6, b.h + 10); ctx.fillStyle = INK; ctx.textAlign = 'center'; ctx.font = `${12.5 * tabK()}px ${MINCHO}`; ctx.fillText('しおり', b.w / 2, G.portrait ? 19 : 17 * tabK()); ctx.restore(); }
+
+const inside = { t0: 0, word: '', btn: null };
+function wrapHand(s, fs, w) { return breakLines(s, fs, w, 0).map(l => l.s); }
+function drawInside(now) { // 記録は、手書きで少しずつ浮かぶ
+  if (cur !== INSIDE || motion) return; const r = S.run, { pw, ph, py, portrait } = G, sx = spineX(), t = (now - inside.t0) / 1000; const fs = Math.min(portrait ? pw / 20.5 : pw / 23, ph / 27), x = sx + pw * 0.15, w = pw * 0.7; let y = py + ph * 0.07 + fs * 3; inside.btn = null;
+  let at = 0.15; const wr = (s, px, size, col, dt = 0.32, align) => { const a = clamp((t - at) / 0.7, 0, 1); at += dt; if (a <= 0) return; ctx.save(); ctx.globalAlpha = a; ctx.font = `${size}px ${HAND}`; const tw = ctx.measureText(s).width, x0 = align === 'right' ? px - tw : px; ctx.beginPath(); ctx.rect(x0 - 4, y - size * 1.4, (tw + 10) * a, size * 2); ctx.clip(); pencilText(ctx, s, x0, y, size, 0, col); ctx.restore(); };
+  if (!r.seenEnd) {
+    for (const s of ['ここは、裏表紙の内側。', '読み終えると、なにかが浮かぶ場所だ。', 'まだ、なにも書かれていない。', 'もちろん、先に覗いても構わない。', '紙は、見られるのが好きなのだ。']) for (const l of wrapHand(s, fs * 1.05, w)) { wr(l, x, fs * 1.05, PENCIL_COL); y += fs * 2; } return;
+  }
+  for (const l of wrapHand(`${owner}の読んだ記録`, fs * 1.24, w)) { wr(l, x, fs * 1.24, PENCIL_COL); y += fs * 1.6; } y += fs * 0.7;
+  const names = { beast: '大きな猫', guardian: '番人' }, rows = [
+    ['読んだ項目', `${r.items.length}`], ...(r.strays.length ? [['　道のない項目', `${r.strays.length}`]] : []), ['振ったダイス', `${r.rolls}回`], ['倒した敵', r.wins.length ? `${r.wins.length}（${r.wins.map(k => names[k]).join('、')}）` : '0'],
+    ['指を挟んだ回数', `${r.fingers}回`], ['死んだ回数', `${r.deaths}回`], ...(r.deaths ? [['　なかったことになった', `${r.undone}回`]] : []), ['結末', { A: '火を持ち帰った', B: '番を代わった' }[r.seenEnd]]];
+  for (const [a, b] of rows) { const a0 = at; wr(a, x, fs, PENCIL_COL, 0.1); wr(b, x + w, fs, PENCIL_COL, 0.13, 'right'); if (t > a0 + 0.2) { ctx.save(); ctx.globalAlpha = 0.25; ctx.strokeStyle = PENCIL_COL; ctx.setLineDash([1, 4]); ctx.font = `${fs}px ${HAND}`; const l = ctx.measureText(a).width, m = ctx.measureText(b).width; if (w - l - m > 20) { ctx.beginPath(); ctx.moveTo(x + l + 8, y - fs * 0.3); ctx.lineTo(x + w - m - 8, y - fs * 0.3); ctx.stroke(); } ctx.restore(); } y += fs * 1.72; }
+  y += fs * 1.5; at += 0.35; const ws = fs * 1.2; const ls = wrapHand(inside.word, ws, w); for (const l of ls) { wr(l, x, ws, RED, 0.5); y += ws * 1.62; }
+  // もう一度
+  const low = py + ph * 0.93, slipS = G.ss * 0.72; y = Math.max(y + fs * 0.9, low - (portrait ? 98 * slipS + fs * 2.6 : fs * 3)); at += 0.2; const s = 'もう一度、はじめから　→1へ'; wr(s, x, fs, INK, 0.3); inside.btn = { x: x - 10, y: y - fs * 1.6, w: w + 20, h: Math.max(44, fs * 2.6) }; if (t > at) { ctx.font = `${fs}px ${HAND}`; underline(ctx, x, y + fs * 0.4, ctx.measureText(s).width); }
+  inside.end = at + 1;
+  // 切れ端
+  const ids = slipIds(); if (!portrait) ids.forEach((id, k) => drawSlip(id, sx - pw * 0.8 + k * pw * 0.12, py + ph * (0.16 + k * 0.24), G.ss * 1.15, k ? 0.06 : -0.07, now, true)); else ids.forEach((id, k) => drawSlip(id, sx + pw * (0.12 + k * 0.42), low - 98 * slipS, slipS, k ? 0.05 : -0.05, now, true));
+}
+/* もう一周。本はそのまま、記録とキャラシートだけ新しくなる */
+function readAgain() { S.laps++; S.run = newRun(); S.sheet = newSheet(); S.fingers = []; dirtyPage(1); riffle(1, 'again'); }
+
+/* ============================================================
+   13. 画面を描く
+   ============================================================ */
+let note = null; const sayNote = s => { note = { s, t: performance.now() }; kick(); };
+let hover = null;
+function draw(now) {
+  const { dpr, W, H } = G; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = 1; ctx.drawImage(desk, 0, 0, W, H);
+  if (cur > 0 || motion) drawHelpTab(); drawBook(now);
+  const still = !motion;
+  if (still && cur === 0) drawCoverHints();
+  if (still && cur > 0) {
+    if (cur <= LAST) { drawChoiceGlow(); drawCorner(); }
+    drawInside(now); drawFingers(now, true);
+    if (scene.kind) {
+      const t = 1 - Math.pow(1 - clamp((now - scene.t0) / 520, 0, 1), 3); drawSums(now);
+      if (scene.kind === 'battle') { const s = G.ss * (G.portrait ? 0.98 : 1.08), x = G.portrait ? G.spx + 6 : G.spx - G.pw - 16 * G.ss, y = G.portrait ? G.py + 6 : G.py - 10; drawSlip(scene.id, x - (1 - t) * 240, y - (1 - t) * 40, s, -0.045 - (1 - t) * 0.3, now); }
+      ctx.globalAlpha = 1; for (const d of [...scene.dice].sort((a, b) => a.y - b.y)) { d.scale = 0.4 + 0.6 * t; drawDie(d); }
+    }
+  }
+  if (leaf[0] >= 1) { drawHelp(); }
+  drawSheet(now);
+  if (note) { const u = (now - note.t) / 1800; if (u < 1) { ctx.save(); ctx.globalAlpha = Math.sin(Math.min(1, u * 1.2) * Math.PI) * 0.9; pencilText(ctx, note.s, spineX() + G.pw - G.mR, G.py + G.ph - G.fs * 1.15, clamp(G.fs * 0.8, 13, 18), 0, RED, 'right'); ctx.restore(); } else note = null; }
+}
+function drawChoiceGlow() { // 触れている選択肢の下に、鉛筆のかすれ
+  const on = pointer && pointer.choice && !pointer.moved ? pointer.choice : hover && hover.c ? hover : null; if (!on) return; ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = `rgba(176,120,52,${pointer && pointer.choice ? 0.26 : 0.13})`; roundRect(ctx, spineX() + on.x - 8, G.py + on.y + 1, on.w + 16, on.h - 2, 9); ctx.fill(); ctx.restore();
+}
+function drawCoverHints() {
+  const sx = spineX(), { pw, ph, py } = G, q = COVER(), s = coverNote(), fs = clamp(pw * 0.036, 13, 26); ctx.save(); ctx.textAlign = 'center'; ctx.fillStyle = '#e2bd74'; ctx.globalAlpha = 0.9; ctx.font = `${fs}px ${MINCHO}`; ctx.fillText('表紙をめくる', sx + pw / 2, py + ph * 0.905);
+  ctx.strokeStyle = '#e2bd74'; ctx.lineWidth = 1.2; ctx.beginPath(); const ax = sx + pw / 2 + fs * 3.7, ay = py + ph * 0.905 - fs * 0.36; ctx.moveTo(ax + fs * 1.5, ay); ctx.quadraticCurveTo(ax + fs * 0.8, ay - fs * 0.7, ax, ay); ctx.lineTo(ax + fs * 0.45, ay - fs * 0.34); ctx.moveTo(ax, ay); ctx.lineTo(ax + fs * 0.42, ay + fs * 0.28); ctx.stroke();
+  if (s) { ctx.globalAlpha = 1; pencilText(ctx, s, sx + q.x + q.w * 0.92, py + q.y + q.h * 0.885, clamp(q.h * 0.15, 12, 21), -0.02, RED, 'right'); } ctx.restore();
+}
+
+let looping = false, lastT = 0;
+function kick() { if (!looping) { looping = true; lastT = performance.now(); requestAnimationFrame(frame); } }
+function frame() { // 動くものがあるあいだだけ描き続ける
+  const now = performance.now(), dt = Math.min(0.05, (now - lastT) / 1000); lastT = now; let act = updateMotion(now, dt); act = updateDice(now, dt) || act; act = updateSheet(now, dt) || act;
+  for (const [, a] of fingerAnim) if (a.t < 1) { a.t += dt * 4.5; act = true; } for (let i = ghosts.length - 1; i >= 0; i--) { ghosts[i].t += dt * 3.6; act = true; if (ghosts[i].t >= 1) ghosts.splice(i, 1); }
+  const ht = help.open ? 1 : 0; if (help.t !== ht) { help.t = ht > help.t ? Math.min(1, help.t + dt * 3) : Math.max(0, help.t - dt * 4.4); act = true; }
+  if (cur === INSIDE && now - inside.t0 < ((inside.end || 8) + 1) * 1000) act = true; if (note) act = true;
+  draw(now); const showInput = cur === 0 && !motion; if ((ownerInput.style.display === 'block') !== showInput) ownerInput.style.display = showInput ? 'block' : 'none';
+  if (act || motion || (pointer && pointer.moved)) requestAnimationFrame(frame); else looping = false;
+}
+
+/* ============================================================
+   14. 触る（マウスもタッチも同じ道を通る）
+   ============================================================ */
+let pointer = null;
+const inBox = (x, y, b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+function hitChoice(x, y) { if (cur < 1 || cur > LAST || motion) return null; const px = x - spineX(), py = y - G.py; return layouts[cur].choices.find(c => px > c.x - 12 && px < c.x + c.w + 12 && py >= c.y && py <= c.y + c.h) || null; }
+function hitEdge(x, y) {
+  if (cur < 1) return 0; if (G.portrait) return y > G.strip.y - 5 && y < G.strip.y + G.strip.h + 16 && x < G.strip.x + G.strip.w + 10 ? 1 : 0;
+  if (y < G.py - 10 || y > G.py + G.ph + 14) return 0; const th = thickness(), r = G.spx + G.pw, l = G.spx - G.pw; if (x > r - T.edgeInner && x < r + th.r + T.edgeOuter) return 1; if (x < l + T.edgeInner && x > l - th.l - T.edgeOuter) return -1; return 0;
+}
+/* 上に乗っている物から順に調べる */
+function what(x, y) {
+  if (cur === 0 && !motion) return { kind: 'cover' };
+  if (help.open) { const p = helpPose(); if (x > p.x && x < p.x + help.w * p.s && y > p.y && y < p.y + help.h * p.s) return { kind: 'help' }; }
+  const s = hitSheet(x, y); if (s) return { kind: 'sheet', part: s.part, k: s.k };
+  if (!motion && hitDice(x, y)) return { kind: 'dice' };
+  if (!motion) { const f = hitFinger(x, y); if (f) return { kind: 'finger', n: f.n, side: f.side }; }
+  const b = helpTab(); if (inBox(x, y, { x: b.x - 6, y: b.y - 16, w: b.w + 12, h: b.h + 14 })) return { kind: 'help' };
+  if (!motion && cur >= 1 && cur <= LAST && inBox(x, y, cornerBox())) return { kind: 'corner' };
+  if (!motion && cur === INSIDE && inside.btn && inBox(x, y, inside.btn)) return { kind: 'again' };
+  const e = hitEdge(x, y); if (e) return { kind: 'edge', side: e };
+  return { kind: 'page', choice: hitChoice(x, y) };
+}
+cv.addEventListener('pointerdown', e => {
+  if (pointer) return; e.preventDefault(); if (document.activeElement === ownerInput) ownerInput.blur(); try { cv.setPointerCapture(e.pointerId); } catch (err) { /* なくても動く */ }
+  const x = e.clientX, y = e.clientY; if (motion) finishMotion(); const h = what(x, y); pointer = Object.assign(h, { id: e.pointerId, x0: x, y0: y, x, y, moved: false, trail: [[performance.now(), x, y]], cur0: cur });
+  if (h.kind === 'dice' && scene.phase === 'rest') holdDice();
+  if (h.kind === 'sheet') { pointer.gx = x - sheet.x; pointer.gy = y - sheet.y; }
+  kick();
+});
+cv.addEventListener('pointermove', e => {
+  if (!pointer) { if (e.pointerType === 'mouse') hoverAt(e.clientX, e.clientY); return; } if (e.pointerId !== pointer.id) return;
+  const p = pointer; p.x = e.clientX; p.y = e.clientY; p.trail.push([performance.now(), p.x, p.y]); if (p.trail.length > 8) p.trail.shift(); const dx = p.x - p.x0, dy = p.y - p.y0;
+  if (!p.moved && Math.hypot(dx, dy) > T.dragStart) { p.moved = true; startDrag(p, dx, dy); } if (p.moved) drag(p, dx, dy); kick();
+});
+function speed(p) { const now = performance.now(), a = p.trail.find(q => now - q[0] < 110); if (!a) return [0, 0]; const dt = Math.max(0.016, (now - a[0]) / 1000); return [(p.x - a[1]) / dt, (p.y - a[2]) / dt]; }
+function startDrag(p, dx, dy) {
+  if (p.kind === 'cover') p.kind = 'page';
+  if (p.kind === 'page') { if (Math.abs(dx) < Math.abs(dy) * 0.8) { p.kind = 'none'; return; } beginLeaf(p, dx < 0 ? 1 : -1); }
+  else if (p.kind === 'edge') { flushVisit(); leaveScene(); motion = { type: 'scrub', P: cur, how: 'hand' }; }
+  else if (p.kind === 'dice' && scene.phase !== 'held') holdDice();
+  else if (p.kind === 'sheet') { sheet.free = { x: sheet.x, y: sheet.y }; }
+}
+/* 紙を1枚つまむ。番を代わる結末のあとは、残りの紙がまとめてついてくる */
+function beginLeaf(p, dir) {
+  if ((dir > 0 && cur >= INSIDE) || (dir < 0 && cur <= 0)) { p.kind = 'none'; return; } if (cur === 0) takeName(true);
+  const rest = dir > 0 && cur <= LAST && idAt(cur) === 'endB' && S.run.ended === 'B'; let a = dir > 0 ? cur : cur - 1, b = a, to = cur + dir; if (rest) { b = LAST; to = INSIDE; } if (cur === 0 && dir > 0) to = 1;
+  leaveScene(); p.leaf = { dir, a, b, to }; motion = { type: 'drag', how: 'none' }; p.kind = 'leaf';
+}
+function drag(p, dx, dy) {
+  if (p.kind === 'leaf') {
+    const { dir, a, b } = p.leaf, sx = G.spx, onOwn = !G.portrait && (dir > 0 ? p.x0 > sx : p.x0 < sx); let q;
+    if (onOwn) { const r = Math.max(Math.abs(p.x0 - sx), G.pw * 0.45), c = clamp((p.x - sx) / r, -1, 1); q = Math.acos(c) / Math.PI; const k = clamp(Math.abs(dx) / 40, 0, 1); q = dir > 0 ? q * k : 1 - (1 - q) * k; }
+    else { const d = dir * -dx / (G.pw * (G.portrait ? 1.25 : 1.6)); q = G.portrait && dir < 0 ? 0.5 - clamp(d, 0, 1) * 0.5 : dir > 0 ? clamp(d, 0, 1) : 1 - clamp(d, 0, 1); }
+    for (let i = a; i <= b; i++) leaf[i] = clamp(q - (i - a) * 0.004 * Math.sin(Math.PI * q), 0.0001, 0.9999);
+  } else if (p.kind === 'edge' && motion && motion.type === 'scrub') { const per = G.portrait ? (G.strip.w - 16) / (INSIDE - 1) : -G.pw * T.edgeSpan / INSIDE; motion.P = clamp(p.cur0 + dx / per, 1, INSIDE); }
+  else if (p.kind === 'sheet') { sheet.x = p.x - p.gx; sheet.y = p.y - p.gy; }
+}
+function up(e, cancel) {
+  if (!pointer || e.pointerId !== pointer.id) return; const p = pointer, [vx, vy] = speed(p); pointer = null; const dx = p.x - p.x0, dy = p.y - p.y0; kick();
+  if (p.kind === 'leaf') {
+    const { dir, a, b, to } = p.leaf, go = !cancel && (dir * -dx > G.pw * T.dragCommit || dir * -vx > T.dragFlick) && dir * -vx > -T.dragFlick * 0.6, end = go === (dir > 0) ? 1 : 0, now = performance.now(), list = [];
+    const span = b - a + 1; for (let i = a; i <= b; i++) list.push({ i, a: leaf[i], b: end, t0: now + (span > 1 ? (i - a) / span * 260 : 0), dur: (0.1 + T.dragSettle * Math.abs(end - leaf[a])) * 1000 });
+    let goal = go ? to : cur, how = go ? 'hand' : 'none'; if (go && cur === 0) { const n = S.pos; motion = { type: 'tween', list, to: 1, how: n === 1 ? 'open' : 'pass', soft: true, next: n }; cur = 1; return; }
+    motion = { type: 'tween', list, to: goal, how, soft: true }; cur = goal; return;
+  }
+  if (p.kind === 'edge') { if (p.moved) { if (motion && motion.type === 'scrub') motion.release = true; } else if (G.portrait) riffle(Math.round(1 + (INSIDE - 1) * clamp((p.x - G.strip.x - 8) / (G.strip.w - 16), 0, 1)), 'hand'); else riffle(clamp(cur + p.side, 1, INSIDE), 'hand'); return; }
+  if (p.kind === 'sheet') { dropSheet(p, dx, dy, vx, vy, cancel); return; }
+  if (p.kind === 'dice') { if (scene.phase === 'held') throwDice(vx, vy); else if (scene.phase === 'write' && !p.moved) finishWrite(); return; }
+  if (cancel) return;
+  if (p.kind === 'finger') { const out = G.portrait ? dy : dx * p.side; if (out > T.fingerPull) pullFinger(p.n); else if (!p.moved || Math.hypot(dx, dy) < 14) { if (p.n === cur) pullFinger(p.n); else riffle(p.n, 'finger'); } return; }
+  if (p.kind === 'help') { help.open = !help.open; store.set('help', 1); return; }
+  if (p.moved) return;
+  if (p.kind === 'cover') { takeName(); riffle(S.pos, 'open'); }
+  else if (p.kind === 'corner') toggleFinger(cur);
+  else if (p.kind === 'again') readAgain();
+  else if (p.choice) { flushVisit(); choose(cur, p.choice.c); riffle(pages.num[p.choice.c.to], 'choice'); }
+}
+cv.addEventListener('pointerup', e => up(e, false));
+cv.addEventListener('pointercancel', e => up(e, true));
+cv.addEventListener('lostpointercapture', e => up(e, true));
+cv.addEventListener('contextmenu', e => e.preventDefault());
+
+function dropSheet(p, dx, dy, vx, vy, cancel) {
+  if (!p.moved) {
+    if (p.part === 'pencil' || p.part === 'eraser') { setStat(p.k, S.sheet.st[p.k].v + (p.part === 'pencil' ? 1 : -1), true); save(); }
+    else if (p.part === 'undo') { if (scene.phase === 'write') { finishWrite(); } if (eraseRound(scene.id)) { S.run.rerolls++; scene.result = null; save(); } }
+    else if (sheet.mode === 'peek') { sheet.mode = scene.kind === 'battle' ? 'cover' : 'out'; sheet.free = null; }
+    else if (scene.kind !== 'battle' || sheet.mode === 'free') { sheet.mode = 'peek'; sheet.free = null; }
+    else sheet.nudge = performance.now();
+    return;
+  }
+  const w = sheet.w * sheet.sc, h = sheet.h * sheet.sc, tx = sheet.x + vx * 0.16, ty = sheet.y + vy * 0.16;
+  if (sheet.mode === 'peek') { if (dx < -12 || dy < -12) { const o = sheetPlace(scene.kind === 'battle' ? 'cover' : 'out'); sheet.mode = Math.hypot(dx, dy) > h * 0.9 ? 'free' : scene.kind === 'battle' ? 'cover' : 'out'; sheet.free = { x: Math.min(sheet.x, G.W - w * 0.9), y: Math.min(sheet.y, G.H - h * 0.8) }; } return; }
+  if (Math.hypot(dx, dy) < T.paperKeep && Math.hypot(vx, vy) < 200) { if (sheet.mode === 'free') sheet.free = { x: sheet.x, y: sheet.y }; return; }
+  if (vx > T.paperFlick || vy > T.paperFlick || tx > G.W - w * 0.5 || ty > G.H - h * 0.5) { sheet.mode = 'peek'; sheet.free = null; return; }  // 右や下へ払えば、しまわれる
+  sheet.mode = 'free'; sheet.free = { x: clamp(tx, 74 - w, G.W - 74), y: clamp(ty, 54 - h, G.H - 60) };
+}
+function hoverAt(x, y) {
+  const h = what(x, y), id = h.kind === 'page' ? h.choice : h.kind === 'help' && !help.open ? 'help' : h.kind;
+  cv.style.cursor = h.kind === 'dice' || h.kind === 'edge' || (h.kind === 'sheet' && h.part === 'paper') ? 'grab' : h.kind === 'page' && !h.choice ? 'default' : 'pointer';
+  if (id !== hover) { hover = id; if (!motion) kick(); }
+}
+cv.addEventListener('pointerleave', () => { if (!pointer && hover) { hover = null; kick(); } });
+
+/* 表紙の名前から本を開く */
+function takeName() { const nm = cleanName(ownerInput.value); if (nm !== owner || !takeName.done) { openBookOf(nm); takeName.done = true; fitFont(); fingerAnim.clear(); sheet.ready = false; } if (S.pos < 1 || S.pos > INSIDE) S.pos = 1; ownerInput.blur(); }
+ownerInput.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); takeName(); riffle(S.pos, 'open'); } });
+ownerInput.addEventListener('input', kick);
+addEventListener('keydown', e => {
+  if (document.activeElement === ownerInput || pointer) return; const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+  if (d) { e.preventDefault(); if (motion) finishMotion(); if (cur === 0) { if (d > 0) { takeName(); riffle(S.pos, 'open'); } return; } const jump = d > 0 && cur <= LAST && idAt(cur) === 'endB' && S.run.ended === 'B'; if (cur + d >= 0 && cur + d <= INSIDE) riffle(jump ? INSIDE : cur + d, 'hand'); }
+  if ((e.key === 'f' || e.key === 'F') && !motion) toggleFinger(cur);
+});
+let sizeT = 0;
+addEventListener('resize', () => { // 文字入力のために画面が縮んだだけなら、組み直さない
+  if (document.activeElement === ownerInput && innerWidth === G.W) return; clearTimeout(sizeT); sizeT = setTimeout(() => { if (motion) finishMotion(); computeLayout(); kick(); }, 60);
+});
+addEventListener('pagehide', () => { flushVisit(); if (cur > 0) save(); });
+
+/* ============================================================
+   15. はじまり
+   ============================================================ */
+ownerInput.value = (() => { const l = store.get('last'); return typeof l === 'string' && l !== '名無し' ? l : ''; })();
+computeLayout(); setLeaves(0); enterScene(0); kick(); setTimeout(bakeAhead, 400);
+
+/* 確かめるときのための、読むだけの窓 */
+window.__book = Object.freeze({
+  items: ITEMS, assign: assignPages, page: () => cur, busy: () => !!motion, id: () => idAt(cur) || null, num: id => pages.num[id], fontSize: () => G.fs, geometry: () => Object.assign({}, G),
+  overflow: () => layouts.filter(l => l && l.over).map(l => l.n), layout: n => layouts[n], record: () => JSON.parse(JSON.stringify(S)), word: () => inside.word, again: () => inside.btn, corner: cornerBox,
+  choices: () => cur >= 1 && cur <= LAST ? layouts[cur].choices.map(c => ({ to: c.c.to, x: spineX() + c.x, y: G.py + c.y, w: c.w, h: c.h })) : [],
+  sheet: () => ({ mode: sheet.mode, x: sheet.x, y: sheet.y, w: sheet.w * sheet.sc, h: sheet.h * sheet.sc, sc: sheet.sc }), scene: () => ({ kind: scene.kind, phase: scene.phase, dice: scene.dice.map(d => ({ x: d.x, y: d.y, v: d.v, foe: d.foe })) }), fingers: () => S.fingers.map((n, i) => fingerPose(n, i)), help: () => help.open
+});
+</script>
+</body>
+</html>

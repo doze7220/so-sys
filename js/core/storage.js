@@ -3,7 +3,7 @@
  */
 
 /**
- * 端末に残す名前の頭に付ける文字。試作（index.html）の 'usui_hon:' とは重ならない。
+ * 端末に残す名前の頭に付ける文字。試作（proto/index.html）の 'usui_hon:' とは重ならない。
  */
 const PREFIX = 'so-sys:';
 

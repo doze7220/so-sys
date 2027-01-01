@@ -1,21 +1,14 @@
 <!DOCTYPE html>
-<!-- エンジンの入口。画面のキャンバス1枚を置き、『消えない火の洞窟』を開く。 -->
+<!-- 公開ページ（index.html）へ移るだけのページ。 -->
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>so-sys</title>
-<style>
-  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #1d130c; user-select: none; -webkit-user-select: none; }
-  canvas { display: block; position: fixed; left: 0; top: 0; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>消えない火の洞窟</title>
+<link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
+<script>location.replace('./');</script>
 </head>
 <body>
-<canvas id="screen"></canvas>
-<script type="module">
-  import { startBook } from './js/main.js';
-
-  startBook({ canvas: document.getElementById('screen'), bookDir: './books/kienai-hi' });
-</script>
+<p><a href="./">『消えない火の洞窟』を開く</a></p>
 </body>
 </html>
