@@ -1,0 +1,8 @@
+<!-- 開いた本の、ブラウザのタブのアイコン。 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect x="1" y="6" width="30" height="23" rx="2" fill="#8c3f26"/>
+  <path d="M16 8C12 4 7 4 3 5V25C7 24 12 24 16 27Z" fill="#f4ead2"/>
+  <path d="M16 8C20 4 25 4 29 5V25C25 24 20 24 16 27Z" fill="#f4ead2"/>
+  <path d="M16 8V27" stroke="#8c3f26" stroke-width="2"/>
+  <path d="M7 9V20M11.5 9.5V20.5M20.5 9.5V20.5M25 9V20" stroke="#a08a6c" stroke-width="2"/>
+</svg>
