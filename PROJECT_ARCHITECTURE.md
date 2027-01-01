@@ -17,15 +17,16 @@
 AIは新規にファイルを作成、あるいはログを記録する際、必ずこの構造に準拠すること。
 
 ```
-index.html     公開ページの入口
-system.html    エンジンの入口。『消えない火の洞窟』を開く
+index.html     公開ページの入口。『消えない火の洞窟』を開く
+system.html    index.html へ移るだけのページ
+proto/         試作（3章を参照）
 js/            エンジン（本の器）。特定の本の内容を持たない
   main.js      起動と、各層の組み立て
   core/        どの層からも使う土台（設定、手触りの数字、乱数、時間、保存、行分け、漢数字）
   data/        本のデータ（絵のデータを含む）の読み込みと検査、項目をページに並べて本にする計算、文章と絵のファイルから本のデータを作る規則
   book/        本の状態と規則（本の開け閉め、めくり、指、折り目、記録、冒険の記憶、シート、判定と戦闘、ダイス）。描画を知らない
   view/        画面への配置と描画。本の状態を読むだけで変えない
-  input/       ポインタとキーの受け取りと、名前の入力欄。操作を、本の状態と、見え方の状態（`view/` が持つ、動きや段階の状態。ダイスの動きと、戦闘のときのシートの置き方を含む）の変更に訳す
+  input/       ポインタとキーの受け取りと、名前の入力欄。操作を、本の状態と、見え方の状態（`view/` が持つ、動きや段階の状態）の変更に訳す
 books/         本の内容（1冊1フォルダ）。データと素材だけを置く。文章のファイル（story.txt）から作る本の book.json は、story.txt と絵のファイル（art.json）から道具で作り、手で直さない
 assets/        エンジンの共通の素材（フォントなど）
 tools/         開発用ツール。公開ページからは読み込まない
@@ -36,7 +37,7 @@ _secret/       公開しない資料。リポジトリに登録しない
 ```
 
 * import してよい向き：`main.js` → すべての層。`input/` → `view/`（どこに何が描かれているかを尋ねるときと、見え方の状態を動かすときだけ）・`book/`・`core/`。`view/` → `book/`（読み取りだけ）・`core/`。`book/` → `data/`・`core/`。`data/` → `core/`。`core/` は、ほかの層を import しない。
-* `system.html` → `js/main.js` だけ。`tools/` → `js/` のすべての層。`js/` は `tools/` を import しない。
+* `index.html` → `js/main.js` だけ。`system.html` と `proto/` は、どのファイルも import しない。`tools/` → `js/` のすべての層。`js/` は `tools/` を import しない。
 * `js/` は `books/` のファイルを import しない（読む本の場所は `main.js` が `data/` に渡す）。
 * `main.js` から import をたどって着くファイルは、`data/` の `story*.js` と `fontChars.js`（道具とテストが使う部品）を import しない。
 * `test/` → `js/book/`・`js/data/`・`js/core/` と、`books/` の本のデータ（`book.json`）。`js/` は `test/` を import しない。
@@ -47,62 +48,62 @@ _secret/       公開しない資料。リポジトリに登録しない
 どのファイルにも書けてしまいそうで、かつ1か所に置かないと壊れる概念だけを、1行ずつ挙げる。
 ここに挙げた概念を、持ち主の外で書いてはならない（監査で責務違反として扱う）。理由と細かい決まりは、持ち主のファイルの先頭とドキュメントコメントに書く。
 
-* 紙面の値（縦横比、1ページの字数・行数、余白） → `js/core/pageSpec.js` だけ
-* キャラシートの紙の幅、各部の高さ、列の横の範囲と、名前の長さ・欄の数の上限 → `js/core/charSheetSpec.js` だけ
-* アイテムの大きさと余白、アイテムのある項目の行と数の上限 → `js/core/thingSpec.js` だけ
-* 判定と戦闘で振るダイスの数と、紙面に収めるための上限 → `js/core/trialSpec.js` だけ
-* 手触りの数字（めくりの秒数、たわみの強さ、指の本数など、触り心地で調整する値） → `js/core/feel.js` だけ
-* 乱数を引く → `js/core/rng.js` だけ
-* 時刻の取得、時間を待つこと、描画ループの開始・停止 → `js/core/loop.js` だけ
-* 端末への保存 → `js/core/storage.js` だけ
-* 画面の大きさから、片面・見開きと、本の各部（ページ、綴じ目など）の位置を決めることと、端末の帯の余地（下の帯の高さ、右の帯やカメラの穴の幅） → `js/view/layout.js` だけ
-* 紙の枚数の数え方（紙の番号、表と裏のページ、左右に積まれた枚数、1つの面に見えるページ。片面と見開きでの違いを含む） → `js/book/sheetOrder.js` だけ
-* 持ち主の名前のそろえ方と長さ → `js/data/ownerName.js` だけ
-* 名前から項目の番号を決める手順 → `js/data/itemOrder.js` だけ
-* 見開きで向かい合うページの組 → `js/data/pageOrder.js` だけ
-* 項目の番号や選択肢の行き先と、紙の順のページ番号の対応（扉、絵、巻末のページを含む）と、初めて表紙を開いたときに開くページ → `js/data/bookPages.js` だけ
-* 項目の番号・見出し・本文・選択肢・行き先の番号と、巻末の一言を、1ページの行のどこに置くか（どの行がどの選択肢かを含む） → `js/data/itemLayout.js` だけ
-* 文章のファイルの書き方（行の種類と欄） → `js/data/storyText.js` だけ
-* 絵の描き方の種類の名前と、種類ごとの値 → `js/core/pictureKind.js` だけ
-* 絵のデータの形の検査 → `js/data/pictureFormat.js` だけ
-* 本のデータのキャラシートの形と検査、数字の範囲 → `js/data/charSheetFormat.js` だけ
-* 本のデータの、項目の判定と戦闘の形と数の範囲 → `js/data/trialFormat.js` だけ
-* 本が閉じているか・開いているか（表紙・裏表紙）と、次に表紙をめくると開くページ → `js/book/bookState.js` だけ
-* めくっている途中の紙と、その進み具合・速さ → `js/book/pageTurn.js` だけ
-* 続けてめくれる動きの、紙の分け方と、浮く時刻・倒れる時間 → `js/book/riffleTiming.js` だけ
-* 挟んだ指（どのページか） → `js/book/bookFingers.js` だけ
-* 折り目とシワ（どの紙か、どのページで折ったか、どの面にどれが見えるか） → `js/book/bookFolds.js` だけ
-* 端末に残す記録の形と版、読んだ記録の検査 → `js/book/bookRecord.js` だけ
-* いま居る場面、ルールを破ったか、冒険した回数、累計、決まった巻末の一言、今回の冒険で着いた項目と、その判定 → `js/book/bookMemory.js` だけ
-* 今回の冒険で文を表示した項目の集まり → `js/book/shownItems.js` だけ
-* シートの数字、前の数字、本当の値、初めの数字、持ち物、取ったアイテムの印、書き直しが済んだ項目と、選択肢を選んだときにそれらを変える順 → `js/book/charSheet.js` だけ
-* 判定と戦闘の途中と結果、たたかいの覚え、戦闘の前の数字、得な道を選べる結果が出ているか → `js/book/trials.js` だけ
-* 判定と戦闘のダイスの目を決めること → `js/book/dice.js` だけ
-* 片面表示で本を左右にずらしている状態と、その動き → `js/view/bookShift.js` だけ
-* 指を出し入れしている途中の位置 → `js/view/fingerSlide.js` だけ
-* 挟んだページを覗いている度合い → `js/view/fingerPeek.js` だけ
-* 本の各部（挟んだ指と隙間を含む）をいま描く位置と、見せる厚み、机に落ちる影の範囲 → `js/view/bookPose.js` だけ
-* 動いている途中の角（折れた度合い） → `js/view/cornerMotion.js` だけ
+* 紙面の値（縦横比、1ページの字数・行数、余白） → `js/core/pageSpec.js`
+* キャラシートの紙の幅、各部の高さ、列の横の範囲と、名前の長さ・欄の数の上限 → `js/core/charSheetSpec.js`
+* アイテムの大きさと余白、アイテムのある項目の行と数の上限 → `js/core/thingSpec.js`
+* 判定と戦闘で振るダイスの数と、紙面に収めるための上限 → `js/core/trialSpec.js`
+* 手触りの数字（めくりの秒数、たわみの強さ、指の本数など、触り心地で調整する値） → `js/core/feel.js`
+* 乱数を引く → `js/core/rng.js`
+* 時刻の取得、時間を待つこと、描画ループの開始・停止 → `js/core/loop.js`
+* 端末への保存 → `js/core/storage.js`
+* 画面の大きさから、片面・見開きと、本の各部（ページ、綴じ目など）の位置を決めることと、端末の帯の余地（下の帯の高さ、右の帯やカメラの穴の幅） → `js/view/layout.js`
+* 紙の枚数の数え方（片面と見開きでの違いを含む） → `js/book/sheetOrder.js`
+* 持ち主の名前のそろえ方と長さ → `js/data/ownerName.js`
+* 名前から項目の番号を決める手順 → `js/data/itemOrder.js`
+* 見開きで向かい合うページの組 → `js/data/pageOrder.js`
+* 項目の番号や選択肢の行き先と、紙の順のページ番号の対応（扉、絵、巻末のページを含む）と、初めて表紙を開いたときに開くページ → `js/data/bookPages.js`
+* 項目の番号・見出し・本文・選択肢・行き先の番号と、巻末の一言を、1ページの行のどこに置くか（どの行がどの選択肢かを含む） → `js/data/itemLayout.js`
+* 文章のファイルの書き方（行の種類と欄） → `js/data/storyText.js`
+* 絵の描き方の種類の名前と、種類ごとの値 → `js/core/pictureKind.js`
+* 絵のデータの形の検査 → `js/data/pictureFormat.js`
+* 本のデータのキャラシートの形と検査、数字の範囲 → `js/data/charSheetFormat.js`
+* 本のデータの、項目の判定と戦闘の形と数の範囲 → `js/data/trialFormat.js`
+* 本が閉じているか・開いているか（表紙・裏表紙）と、次に表紙をめくると開くページ → `js/book/bookState.js`
+* めくっている途中の紙と、その進み具合・速さ → `js/book/pageTurn.js`
+* 続けてめくれる動きの、紙の分け方と、浮く時刻・倒れる時間 → `js/book/riffleTiming.js`
+* 挟んだ指（どのページか） → `js/book/bookFingers.js`
+* 折り目とシワ（どの紙か、どのページで折ったか、どの面にどれが見えるか） → `js/book/bookFolds.js`
+* 端末に残す記録の形と版、読んだ記録の検査 → `js/book/bookRecord.js`
+* いま居る場面、ルールを破ったか、冒険した回数、累計、決まった巻末の一言、今回の冒険で着いた項目と、その判定 → `js/book/bookMemory.js`
+* 今回の冒険で文を表示した項目の集まり → `js/book/shownItems.js`
+* シートの数字、前の数字、本当の値、初めの数字、持ち物、取ったアイテムの印、書き直しが済んだ項目と、選択肢を選んだときにそれらを変える順 → `js/book/charSheet.js`
+* 判定と戦闘の途中と結果、たたかいの覚え、戦闘の前の数字、得な道を選べる結果が出ているか → `js/book/trials.js`
+* 判定と戦闘のダイスの目を決めること → `js/book/dice.js`
+* 片面表示で本を左右にずらしている状態と、その動き → `js/view/bookShift.js`
+* 指を出し入れしている途中の位置 → `js/view/fingerSlide.js`
+* 挟んだページを覗いている度合い → `js/view/fingerPeek.js`
+* 本の各部（挟んだ指と隙間を含む）をいま描く位置と、見せる厚み、机に落ちる影の範囲 → `js/view/bookPose.js`
+* 動いている途中の角（折れた度合い） → `js/view/cornerMotion.js`
 * 本や紙きれの上の物の、画面の位置と、触れられる範囲 → `js/view/` の `…Place.js` だけ（物ごとに1ファイル。何の位置かは、各ファイルの先頭）
-* 薄い線を出している選択肢 → `js/view/choiceMark.js` だけ
-* どのページの画像を、どちらの細かさで、いつ作り、足りないとき何で代えるか → `js/view/imagePicker.js` だけ
-* 読者に見せる画面の DOM 要素（名前の入力欄） → `js/input/nameInput.js` だけ
-* 折り目の一覧の開閉と送り → `js/view/foldList.js` だけ
-* 説明のメモの出入り → `js/view/foldNote.js` だけ
-* 巻末の一言が浮かび上がる段階と進み具合 → `js/view/epilogueFade.js` だけ
+* 薄い線を出している選択肢 → `js/view/choiceMark.js`
+* どのページの画像を、どちらの細かさで、いつ作り、足りないとき何で代えるか → `js/view/imagePicker.js`
+* 読者に見せる画面の DOM 要素（名前の入力欄） → `js/input/nameInput.js`
+* 折り目の一覧の開閉と送り → `js/view/foldList.js`
+* 説明のメモの出入り → `js/view/foldNote.js`
+* 巻末の一言が浮かび上がる段階と進み具合 → `js/view/epilogueFade.js`
 * 項目のページの姿（絵だけ、薄い絵と文など）の中身と、どの場面でどの姿にするか → `js/view/itemFace.js` だけ（いま開いているページの姿は、文の出方の段階から `js/view/textFade.js` が答える）
-* いま開いているページの、文の出方の段階と進み具合 → `js/view/textFade.js` だけ
-* 絵のかすれの模様と加工 → `js/view/pictureFade.js` だけ
-* 上下に払う操作を始めてはいけない所 → `js/input/textInput.js` だけ
-* キャラシートの出入り → `js/view/charSheetSlide.js` だけ
-* 戦闘のときのシートの、乗せ具合とずらした量と揺れ → `js/view/charSheetLay.js` だけ
-* ダイスの動きの段階と位置 → `js/view/diceMotion.js` だけ
-* 浮かんだアイテムの段階と上下の動き → `js/view/thingFloat.js` だけ
-* 取ったアイテムが、シートへ動いて書き足される途中 → `js/view/thingFlight.js` だけ
+* いま開いているページの、文の出方の段階と進み具合 → `js/view/textFade.js`
+* 絵のかすれの模様と加工 → `js/view/pictureFade.js`
+* 上下に払う操作を始めてはいけない所 → `js/input/textInput.js`
+* キャラシートの出入り → `js/view/charSheetSlide.js`
+* 戦闘のときのシートの、乗せ具合とずらした量と揺れ → `js/view/charSheetLay.js`
+* ダイスの動きの段階と位置 → `js/view/diceMotion.js`
+* 浮かんだアイテムの段階と上下の動き → `js/view/thingFloat.js`
+* 取ったアイテムが、シートへ動いて書き足される途中 → `js/view/thingFlight.js`
 
 ---
 
 ### 3. ソースの引き方
 * **ファイルの一覧と責務**：各ソースファイルの先頭の責務定義（3行以内）を並べて読む。`for f in $(git ls-files 'js/*.js' 'tools/*.js' 'tools/*.mjs'); do echo "== $f"; head -5 "$f"; done`
 * **複数のファイルに書き足す手順**：その種類の一覧・表を持つファイルの先頭のコメントにある。
-* **試作**：`index.html` は、1ファイルで動く試作『消えない火の洞窟』である。本資料の層の地図・責務の持ち主と、憲法3章の決まりの対象外とする。REQ で明示されない限り変更しない。
+* **試作**：`proto/index.html` は、1ファイルで動く試作『消えない火の洞窟』である。本資料の層の地図・責務の持ち主と、憲法3章の決まりの対象外とする。REQ で明示されない限り変更しない。
